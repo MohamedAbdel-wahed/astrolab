@@ -1,0 +1,109 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Astrolab\Client;
+
+use Astrolab\Exceptions\EngineUnavailable;
+use Astrolab\Exceptions\ProtocolError;
+use Astrolab\Exceptions\RequestTooLarge;
+use Astrolab\Support\ErrorMapper;
+use Astrolab\Support\Json;
+
+/**
+ * Runs the engine binary as a child process.
+ *
+ * Two rules, both from `docs/security-and-limits.md` section 6:
+ *  - the command is an ARGUMENT ARRAY handed to proc_open, so no shell ever parses it, and
+ *  - the payload goes over STDIN, so a spec (or a batch of events) never appears in `ps`,
+ *    shell history or an audit log.
+ */
+final class CliTransport implements Transport
+{
+    public function __construct(
+        private readonly string $binary,
+        private readonly int $timeoutMs = 6_000,
+        private readonly int $maxResponseBytes = 8_388_608,
+    ) {}
+
+    public function send(string $op, array $payload): Response
+    {
+        [$args, $stdin] = $this->commandFor($op, $payload);
+
+        if (! is_file($this->binary) || ! is_executable($this->binary)) {
+            throw new EngineUnavailable('The Astrolab engine binary is missing or not executable (check astrolab.engine.binary).');
+        }
+
+        [$exit, $stdout] = ProcessRunner::run([$this->binary, ...$args], $stdin, $this->timeoutMs, $this->maxResponseBytes);
+
+        $decoded = trim($stdout) === '' ? [] : $this->decodeOutput($stdout);
+
+        // An engine error is reported by CODE even when the exit status is non-zero.
+        if (isset($decoded['error']) && is_array($decoded['error'])) {
+            throw ErrorMapper::fromErrorObject($decoded['error']);
+        }
+        if (($decoded['ok'] ?? null) === false) {
+            throw new ProtocolError('Engine reported a failure without an error object.');
+        }
+        if ($exit !== 0) {
+            throw new EngineUnavailable(sprintf('The Astrolab engine exited with status %d.', $exit));
+        }
+
+        // Accept either a bare `{rows, meta}` or the daemon's `{ok, result}` envelope.
+        $result = isset($decoded['result']) && is_array($decoded['result']) ? $decoded['result'] : $decoded;
+
+        if ($op === 'query' && ! isset($result['rows'], $result['meta'])) {
+            throw new ProtocolError('Engine output has no "rows" and "meta".');
+        }
+
+        return new Response($result, 'cli');
+    }
+
+    /**
+     * The argument vector and stdin for an op. Subcommand names mirror the daemon's `op` enum.
+     *
+     * @param  array<mixed>  $payload
+     * @return array{0: list<string>, 1: string}
+     */
+    private function commandFor(string $op, array $payload): array
+    {
+        return match ($op) {
+            // A spec carrying `output` is an export; the engine decides from the spec itself.
+            'query', 'export' => [['query', '--format', 'json'], Json::encode($payload)],
+            // One NDJSON line per event; one process per FLUSH, never per event.
+            'ingest' => [['ingest'], $this->ndjson($payload)],
+            'compact', 'aggregate', 'prune' => [[$op], ''],
+            'ping', 'version' => [['version', '--format', 'json'], ''],
+            default => throw new ProtocolError(sprintf('Unknown op "%s".', $op)),
+        };
+    }
+
+    /**
+     * @param  array<mixed>  $payload
+     */
+    private function ndjson(array $payload): string
+    {
+        $events = $payload['events'] ?? [];
+        if (! is_array($events)) {
+            throw new ProtocolError('ingest payload needs an "events" list.');
+        }
+
+        $lines = '';
+        foreach ($events as $event) {
+            $lines .= Json::encode((array) $event)."\n";
+        }
+        if (strlen($lines) > Protocol::MAX_REQUEST_BYTES) {
+            throw new RequestTooLarge('Ingest batch exceeds the 256 KiB frame cap.');
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function decodeOutput(string $stdout): array
+    {
+        return Json::decode($stdout);
+    }
+}

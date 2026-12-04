@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Astrolab\Support;
+
+/**
+ * Typed, read-only view of `config/astrolab.php`. Config is the only place a path, a limit or an
+ * allowlist is named (docs/configuration.md); callers cannot influence any of it.
+ */
+final class Settings
+{
+    /**
+     * @param  array<string, mixed>  $config  The `astrolab` config array.
+     * @param  string  $basePath  Relative paths in config are resolved against this.
+     */
+    public function __construct(
+        private readonly array $config,
+        private readonly string $basePath = '',
+    ) {}
+
+    /** @return array<string, mixed> */
+    public function all(): array
+    {
+        return $this->config;
+    }
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        $value = $this->config;
+        foreach (explode('.', $key) as $segment) {
+            if (! is_array($value) || ! array_key_exists($segment, $value)) {
+                return $default;
+            }
+            $value = $value[$segment];
+        }
+
+        return $value;
+    }
+
+    public function path(string $configured): string
+    {
+        if ($configured === '' || $configured[0] === '/' || preg_match('#^[A-Za-z]:[\\\\/]#', $configured) === 1) {
+            return $configured;
+        }
+
+        return rtrim($this->basePath, '/').'/'.$configured;
+    }
+
+    public function engineMode(): string
+    {
+        $mode = $this->get('engine.mode', 'auto');
+
+        return in_array($mode, ['auto', 'daemon', 'cli'], true) ? $mode : 'auto';
+    }
+
+    public function binary(): string
+    {
+        return $this->path((string) $this->get('engine.binary', 'storage/astrolab/bin/astrolab'));
+    }
+
+    public function socket(): string
+    {
+        return $this->path((string) $this->get('engine.socket', 'storage/astrolab/astrolab.sock'));
+    }
+
+    public function connectTimeoutMs(): int
+    {
+        return max(1, (int) $this->get('engine.connect_timeout_ms', 250));
+    }
+
+    /** Client-side wait for an answer: the engine's own timeout plus a second of grace. */
+    public function readTimeoutMs(): int
+    {
+        return max(1, (int) $this->get('limits.timeout_ms', 5_000)) + 1_000;
+    }
+
+    public function maxResponseBytes(): int
+    {
+        return max(1, (int) $this->get('limits.max_response_bytes', 8_388_608));
+    }
+
+    public function defaultCacheTtl(): int
+    {
+        return max(0, (int) $this->get('cache.default_ttl', 0));
+    }
+
+    public function cacheKeyPrefix(): string
+    {
+        return (string) $this->get('cache.key_prefix', 'astrolab');
+    }
+
+    public function reportsPath(): string
+    {
+        return $this->path((string) $this->get('reports.path', 'app/Reports'));
+    }
+
+    public function autoDiscoverReports(): bool
+    {
+        return (bool) $this->get('reports.auto_discover', true);
+    }
+
+    /**
+     * Money fields declared on any event source (`sources.<name>.money.<field>`). `track()` checks
+     * these locally so a float for money fails at the call site, not at request end.
+     *
+     * @return list<string>
+     */
+    public function moneyFields(): array
+    {
+        $fields = [];
+        $sources = $this->get('sources', []);
+        if (is_array($sources)) {
+            foreach ($sources as $source) {
+                if (is_array($source) && ($source['kind'] ?? null) === 'events' && isset($source['money']) && is_array($source['money'])) {
+                    foreach (array_keys($source['money']) as $field) {
+                        $fields[(string) $field] = true;
+                    }
+                }
+            }
+        }
+
+        return array_keys($fields);
+    }
+
+    /** `logs`, `events` or null when the name is not a declared source. */
+    public function sourceKind(string $name): ?string
+    {
+        $sources = $this->config['sources'] ?? null;
+        $kind = is_array($sources) && is_array($sources[$name] ?? null) ? ($sources[$name]['kind'] ?? null) : null;
+
+        return is_string($kind) ? $kind : null;
+    }
+}

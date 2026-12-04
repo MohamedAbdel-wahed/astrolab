@@ -92,8 +92,22 @@ check1() {
   else record "1c cargo test" FAIL "see /tmp/ast-test.log"; fail=1; fi
 
   if [ -f adapters/laravel-php/composer.json ]; then
-    if (cd adapters/laravel-php && ./vendor/bin/pest >/tmp/ast-pest.log 2>&1); then
-      record "1d pest" PASS ""; else record "1d pest" FAIL "see /tmp/ast-pest.log"; fail=1; fi
+    # vendor/ is gitignored, so a fresh checkout has no pest binary. Install first rather
+    # than reporting a dependency gap as a test failure.
+    if [ ! -x adapters/laravel-php/vendor/bin/pest ]; then
+      if ! (cd adapters/laravel-php && composer install --no-interaction --no-progress \
+              >/tmp/ast-composer.log 2>&1); then
+        record "1d pest" FAIL "composer install failed — see /tmp/ast-composer.log"; fail=1
+      fi
+    fi
+    if [ -x adapters/laravel-php/vendor/bin/pest ]; then
+      if (cd adapters/laravel-php && ./vendor/bin/pest >/tmp/ast-pest.log 2>&1); then
+        local np ns
+        np=$(grep -oE '[0-9]+ passed' /tmp/ast-pest.log | tail -1 | awk '{print $1}')
+        ns=$(grep -oE '[0-9]+ skipped' /tmp/ast-pest.log | tail -1 | awk '{print $1}')
+        record "1d pest" PASS "${np:-?} passed${ns:+, $ns skipped (engine-dependent)}"
+      else record "1d pest" FAIL "see /tmp/ast-pest.log"; fail=1; fi
+    fi
   else record "1d pest" SKIP "no PHP adapter yet (phase 3)"; fi
 
   if [ -f adapters/go/go.mod ]; then

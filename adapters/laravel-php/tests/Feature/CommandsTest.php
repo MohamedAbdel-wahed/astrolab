@@ -1,0 +1,217 @@
+<?php
+
+declare(strict_types=1);
+
+use Astrolab\Tests\Support\Engine;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Artisan;
+
+beforeEach(function () {
+    $this->storage = config('astrolab.storage.root');
+    Engine::remove($this->storage);
+    mkdir($this->storage.'/bin', 0750, true);
+    $this->binary = Engine::installCli($this->storage.'/bin');
+    $this->reportsDir = Engine::dir('-reports');
+    config(['astrolab.reports.path' => $this->reportsDir, 'astrolab.engine.mode' => 'cli']);
+    // singletons built by earlier tests hold the previous config
+    app()->forgetInstance('astrolab');
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    app()->forgetInstance(\Astrolab\Client\Transport::class);
+    app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
+});
+
+afterEach(function () {
+    foreach (['FAKE_ENGINE_ERROR', 'FAKE_ENGINE_VERSION', 'FAKE_ENGINE_LOG'] as $var) {
+        putenv($var);
+    }
+    Engine::remove($this->storage);
+});
+
+// ---- make-report ------------------------------------------------------------------------------
+
+it('make-report writes a valid Report class to the configured directory', function () {
+    $this->artisan('astrolab:make-report', ['name' => 'DailyRevenue'])->assertSuccessful();
+
+    $file = $this->reportsDir.'/DailyRevenue.php';
+    expect(file_exists($file))->toBeTrue();
+
+    $source = (string) file_get_contents($file);
+    expect($source)->toContain('namespace App\\Reports;')
+        ->toContain('class DailyRevenue extends Report')
+        ->toContain('public function query(Query $q): Query');
+
+    // it is syntactically valid PHP (linted with an argument array, like everything else here)
+    $lint = proc_open([PHP_BINARY, '-l', $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]);
+    proc_close($lint);
+    expect($out)->toContain('No syntax errors');
+});
+
+it('make-report refuses to overwrite without --force and rejects non-class names', function () {
+    $this->artisan('astrolab:make-report', ['name' => 'Same'])->assertSuccessful();
+    file_put_contents($this->reportsDir.'/Same.php', '<?php // edited');
+
+    $this->artisan('astrolab:make-report', ['name' => 'Same'])->assertFailed();
+    expect(file_get_contents($this->reportsDir.'/Same.php'))->toBe('<?php // edited');
+
+    $this->artisan('astrolab:make-report', ['name' => 'Same', '--force' => true])->assertSuccessful();
+
+    foreach (['../Evil', 'lower', 'Has Space', 'With/Slash', '1Digit', ''] as $bad) {
+        $this->artisan('astrolab:make-report', ['name' => $bad])->assertFailed();
+    }
+    expect(glob($this->reportsDir.'/*'))->toHaveCount(1);
+});
+
+// ---- maintenance ------------------------------------------------------------------------------
+
+it('compact, aggregate and prune call the engine and report success', function (string $command, string $op) {
+    putenv('FAKE_ENGINE_LOG='.$this->storage.'/log');
+
+    $this->artisan($command)->expectsOutputToContain($op)->assertSuccessful();
+
+    expect(Engine::readLog($this->storage.'/log')[0]['argv'])->toBe([$op]);
+})->with([
+    ['astrolab:compact', 'compact'],
+    ['astrolab:aggregate', 'aggregate'],
+    ['astrolab:prune', 'prune'],
+]);
+
+it('exits non-zero and shows the CODE when the engine fails', function () {
+    putenv('FAKE_ENGINE_ERROR=io_error');
+
+    $this->artisan('astrolab:compact')->expectsOutputToContain('[io_error]')->assertFailed();
+});
+
+it('daemon runs the engine in the foreground and returns its status', function () {
+    $this->artisan('astrolab:daemon')->assertSuccessful();
+
+    unlink($this->binary);
+    $this->artisan('astrolab:daemon')->assertFailed();
+});
+
+// ---- install ----------------------------------------------------------------------------------
+
+it('install creates storage with the configured mode and verifies the binary SHA-256', function () {
+    Engine::remove($this->storage);
+    mkdir($this->storage.'/bin', 0750, true);
+    $binary = Engine::installCli($this->storage.'/bin');
+    config(['astrolab.engine.sha256' => hash_file('sha256', $binary)]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:install', ['--no-publish' => true])
+        ->expectsOutputToContain('SHA-256 verified')
+        ->assertSuccessful();
+
+    expect(fileperms($this->storage) & 0777)->toBe(0750)
+        ->and(is_dir(config('astrolab.storage.export_dir')))->toBeTrue()
+        ->and(fileperms(config('astrolab.storage.export_dir')) & 0777)->toBe(0750);
+});
+
+it('install fails on a SHA-256 mismatch and on a missing binary', function () {
+    config(['astrolab.engine.sha256' => str_repeat('0', 64)]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    $this->artisan('astrolab:install', ['--no-publish' => true])->expectsOutputToContain('does not match')->assertFailed();
+
+    unlink($this->binary);
+    config(['astrolab.engine.sha256' => null]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    $this->artisan('astrolab:install', ['--no-publish' => true])->expectsOutputToContain('not found')->assertFailed();
+});
+
+// ---- doctor -----------------------------------------------------------------------------------
+
+it('doctor reports a healthy setup and lists the discovered reports and money fields', function () {
+    config([
+        'astrolab.reports.path' => __DIR__.'/../Fixtures/Reports',
+        'astrolab.engine.sha256' => hash_file('sha256', $this->binary),
+        'astrolab.sources.nginx.base_dir' => $this->storage,
+    ]);
+    chmod($this->storage, 0750);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('reports: checkout, daily-revenue')
+        ->expectsOutputToContain('money events.amount: EGP, scale 2')
+        ->expectsOutputToContain('containment: openat2')
+        ->assertSuccessful();
+});
+
+it('doctor FAILS on a version mismatch, a bad hash key setup, and inconsistent limits', function () {
+    putenv('FAKE_ENGINE_VERSION=9.9.9');
+    config([
+        'astrolab.ingest.privacy.ip_strategy' => 'hash',
+        'astrolab.limits.max_result_rows' => 100,
+        'astrolab.limits.max_rows_scanned' => 10,
+    ]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('binary is 9.9.9 but astrolab.engine.version pins 0.1.0')
+        ->expectsOutputToContain('ASTROLAB_HASH_KEY is not set')
+        ->expectsOutputToContain('max_result_rows exceeds max_rows_scanned')
+        ->assertFailed();
+});
+
+it('doctor FAILS when storage sits under the public directory', function () {
+    $public = public_path();
+    if (! is_dir($public)) {
+        mkdir($public, 0755, true);
+    }
+    $inside = $public.'/astrolab-test-storage';
+    mkdir($inside, 0750, true);
+    config(['astrolab.storage.root' => $inside]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    try {
+        $this->artisan('astrolab:doctor')->expectsOutputToContain('resolves under the web-served public directory')->assertFailed();
+    } finally {
+        rmdir($inside);
+    }
+});
+
+it('doctor names both classes of a report collision', function () {
+    config(['astrolab.reports.path' => __DIR__.'/../Fixtures/ReportsCollision']);
+    app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
+
+    $this->artisan('astrolab:doctor')->expectsOutputToContain('ReportsCollision\\A\\DailyRevenue')->assertFailed();
+});
+
+it('doctor FAILS with no engine binary', function () {
+    unlink($this->binary);
+
+    $this->artisan('astrolab:doctor')->expectsOutputToContain('missing or not executable')->assertFailed();
+});
+
+// ---- scheduling and registration --------------------------------------------------------------
+
+it('registers the commands and the schedule', function () {
+    $names = array_keys(Artisan::all());
+    foreach (['install', 'make-report', 'compact', 'aggregate', 'prune', 'daemon', 'doctor'] as $command) {
+        expect($names)->toContain('astrolab:'.$command);
+    }
+
+    $scheduled = array_map(fn ($e) => $e->command, app(Schedule::class)->events());
+    expect(implode(' ', $scheduled))->toContain('astrolab:compact')->toContain('astrolab:aggregate');
+});
+
+it('publishes config/astrolab.php under the astrolab-config tag', function () {
+    $paths = \Illuminate\Support\ServiceProvider::pathsToPublish(\Astrolab\AstrolabServiceProvider::class, 'astrolab-config');
+
+    expect(array_keys($paths))->toHaveCount(1)
+        ->and(basename((string) array_key_first($paths)))->toBe('astrolab.php');
+});
+
+it('ships a config that mirrors every top-level key of docs/configuration.md', function () {
+    $config = require __DIR__.'/../../config/astrolab.php';
+
+    foreach (['engine', 'storage', 'limits', 'ingest', 'sources', 'security', 'reports', 'cache', 'dashboard'] as $section) {
+        expect($config)->toHaveKey($section);
+    }
+    expect(array_keys($config['engine']))->toBe(['binary', 'version', 'sha256', 'signature', 'mode', 'socket', 'connect_timeout_ms'])
+        ->and($config['engine']['mode'])->toBe('auto')
+        ->and($config['limits']['max_spec_bytes'])->toBe(262_144)
+        ->and($config['ingest']['on_oversize'])->toBe('truncate_and_warn')
+        ->and($config['sources']['events']['money']['amount'])->toBe(['currency' => 'EGP', 'scale' => 2])
+        ->and($config['dashboard']['enabled'])->toBeFalse();
+});

@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+namespace {{ namespace }};
+
+use Astrolab\Query;
+use Astrolab\Report;
+
+class {{ class }} extends Report
+{
+    public function query(Query $q): Query
+    {
+        // The caller chooses the window: Astrolab::report('name')->lastDays(30)->get()
+        return $q->events('your_event')->count();
+    }
+}
