@@ -169,6 +169,10 @@ pub struct Ingest {
     pub max_event_bytes: u64,
     /// Operator `on_oversize` setting.
     pub on_oversize: OnOversize,
+    /// Stable writer identity used for raw filenames and `ingest_seq` ordering.
+    pub writer_id: String,
+    /// Per-event property allowlists; unlisted events allow any property.
+    pub allowlist: BTreeMap<Ident, Vec<Ident>>,
     /// Operator `privacy` setting.
     pub privacy: Privacy,
 }
@@ -180,6 +184,14 @@ impl Default for Ingest {
             max_value_bytes: 1024,
             max_event_bytes: 8192,
             on_oversize: OnOversize::TruncateAndWarn,
+            writer_id: "web-1".into(),
+            allowlist: BTreeMap::from([(
+                Ident::new("order_paid").expect("documented identifier is valid"),
+                ["amount", "city", "user_id"]
+                    .into_iter()
+                    .map(|name| Ident::new(name).expect("documented identifier is valid"))
+                    .collect(),
+            )]),
             privacy: Privacy::default(),
         }
     }
@@ -319,6 +331,20 @@ fn other_endpoint() -> EndpointFallback {
     EndpointFallback::Other
 }
 
+/// App field names mapped onto the four canonical JSON-lines log fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldMap {
+    /// App field holding the timestamp.
+    pub ts: String,
+    /// App field holding the severity.
+    pub level: String,
+    /// App field holding the channel or logger name.
+    pub channel: String,
+    /// App field holding the message.
+    pub message: String,
+}
+
 /// Configured named source. This type does not open or resolve any source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -339,6 +365,12 @@ pub enum SourceConfig {
     Logs {
         /// Closed log parser choice.
         parser: LogParser,
+        /// Optional nginx `log_format` directive string.
+        #[serde(default)]
+        log_format: Option<String>,
+        /// Optional app-to-canonical field remapping for the JSON-lines parser.
+        #[serde(default)]
+        field_map: Option<FieldMap>,
         /// Operator directory; never included in errors.
         base_dir: String,
         /// Operator file glob.

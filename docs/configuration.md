@@ -99,17 +99,23 @@ match = "/users/:id"
 [[sources.nginx.endpoint_rules]]
 match = "/orders/:id/items/:item_id"
 
-[sources.app_log]
+[sources.app_log]                  # Laravel PHP's own log format
 kind     = "logs"
-parser   = "laravel"               # or "jsonl" for Laravel Rust / Go apps
+parser   = "laravel"
 base_dir = "storage/logs"
 glob     = "laravel*.log"          # single-component glob: only * and ?, and a leading * does
                                    # not match a dotfile
 
-[sources.app_log.field_map]        # "jsonl" parser only: map this app's field names onto the
-ts      = "time"                   # canonical four, so one report works across all three
-level   = "severity"               # ecosystems (tracing / slog / Monolog all differ)
-channel = "logger"
+[sources.app_log_json]             # a Laravel Rust (tracing) or Go (slog) app's JSON lines
+kind     = "logs"
+parser   = "jsonl"
+base_dir = "storage/logs"
+glob     = "app*.ndjson"
+
+[sources.app_log_json.field_map]   # consulted by the "jsonl" parser ONLY; the "laravel" parser
+ts      = "time"                   # has a fixed format and ignores it. Maps this app's field
+level   = "severity"               # names onto the canonical four, so one report works across
+channel = "logger"                 # all three ecosystems (tracing / slog / Monolog all differ).
 message = "msg"
 
 [sources.reporting]                # optional, requires the sqlx cargo feature
