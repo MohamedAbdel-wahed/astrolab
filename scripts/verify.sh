@@ -8,25 +8,7 @@ ROOT=$PWD
 TOOLS=$ROOT/tools/bin
 export PATH=$TOOLS:$PATH
 
-# Goravel v1.18 needs Go >= 1.25 (docs/upstream-versions.md). Resolve a suitable Go WITHOUT
-# relying on PATH order: on this host /usr/bin/go is a 1.24 distro symlink that shadows a newer
-# /usr/local/go. We pick a toolchain; we never modify the user's PATH or symlinks.
-go_at_least_125() {
-  local bin="$1" v
-  [ -x "$bin" ] || return 1
-  v=$("$bin" version 2>/dev/null | sed -nE 's/.*go([0-9]+)\.([0-9]+).*/\1 \2/p')
-  [ -n "$v" ] || return 1
-  set -- $v
-  [ "$1" -gt 1 ] && return 0
-  [ "$1" -eq 1 ] && [ "$2" -ge 25 ] && return 0
-  return 1
-}
-GO=""
-for cand in /usr/local/go/bin/go "$(command -v go 2>/dev/null)"; do
-  [ -n "$cand" ] || continue
-  if go_at_least_125 "$cand"; then GO="$cand"; break; fi
-done
-export GO
+
 
 NAMES=(); STATES=(); DETAILS=()
 ONLY=""; LIST=0
@@ -78,6 +60,14 @@ check0() {
       record "0b real target -> count" PASS "$t ran $n tests"
     else record "0b real target -> count" FAIL "$t returned '$n'"; fail=1; fi
   else record "0b real target -> count" SKIP "no integration tests yet"; fi
+  # Environment sanity. A full disk made eight checks fail with unrelated-looking errors and
+  # the suite gave no hint why; cargo cannot write, so tests "fail" for no visible reason.
+  local avail_kb min_kb=5242880   # 5 GiB: a Polars debug tree needs real headroom
+  avail_kb=$(df -Pk . | awk 'NR==2{print $4}')
+  if [ "${avail_kb:-0}" -lt "$min_kb" ]; then
+    record "0d free disk >= 5GiB" FAIL "only $((avail_kb/1024))MiB free — build failures below are likely disk, not code"; fail=1
+  else record "0d free disk >= 5GiB" PASS "$((avail_kb/1048576))GiB free"; fi
+
   # A filter-style invocation must NOT be used anywhere: it exits 0 on zero matches.
   if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$0" | grep -v 'cargo test --all >' | grep -q .; then
     record "0c no filter-based test checks" FAIL "a name-filtered cargo test can pass vacuously"; fail=1
@@ -107,15 +97,14 @@ check1() {
   else record "1d pest" SKIP "no PHP adapter yet (phase 3)"; fi
 
   if [ -f adapters/go/go.mod ]; then
-    if [ -z "$GO" ]; then
-      record "1e go test -race" FAIL "no Go >= 1.25 found (Goravel v1.18 requires it)"; fail=1
-    elif (cd adapters/go && "$GO" test -race ./... >/tmp/ast-go.log 2>&1); then
-      record "1e go test -race" PASS "$("$GO" version | awk '{print $3}')"
+    if ! command -v go >/dev/null 2>&1; then
+      record "1e go test -race" FAIL "go not on PATH"; fail=1
+    elif ! go version | grep -qE 'go1\.(2[5-9]|[3-9][0-9])|go[2-9]\.'; then
+      record "1e go test -race" FAIL "$(go version | awk '{print $3}') < go1.25 (Goravel v1.18)"; fail=1
+    elif (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
+      record "1e go test -race" PASS "$(go version | awk '{print $3}')"
     else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
-  else
-    if [ -n "$GO" ]; then record "1e go test -race" SKIP "no Go adapter yet (phase 5); toolchain ready: $("$GO" version | awk '{print $3}')"
-    else record "1e go test -race" SKIP "no Go adapter yet (phase 5); NOTE no Go >= 1.25 resolvable"; fi
-  fi
+  else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
 
   # Supply-chain gates (Constitution, Security Requirements item 4). Repo-local tools (A12).
   if command -v cargo-audit >/dev/null 2>&1; then

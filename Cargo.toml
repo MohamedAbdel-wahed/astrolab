@@ -1,3 +1,14 @@
 [workspace]
 members = ["core"]
 resolver = "3"
+
+# Debug info dominates target/ size once Polars is in the tree, and a full DWARF build
+# exhausted this machine's disk. line-tables-only keeps panic backtraces useful.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false          # dependencies never need debug info for our own backtraces

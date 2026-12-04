@@ -2,9 +2,6 @@
 use crate::spec::SpecLimits;
 use serde::{Deserialize, Serialize};
 
-pub(crate) mod runtime;
-pub use runtime::CancellationToken;
-
 /// Effective resource limits, also serialized into result metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
