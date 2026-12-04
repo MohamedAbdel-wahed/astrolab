@@ -315,7 +315,11 @@ fn threshold_window_modes_match_the_schema() {
     let mut doc = threshold();
     doc["query"]["window_mode"] = json!("tumbling");
     accepted(&doc);
+    // A sliding threshold has no measure column (section 7), so the example's `order_by` on the
+    // measure is rejected for it; `order_by` keys are checked per kind in `order_by_keys_per_kind`.
     doc["query"]["window_mode"] = json!("sliding");
+    stricter(&doc, "order_key_invalid");
+    doc["query"]["order_by"] = json!([]);
     accepted(&doc);
     let spec = parse(&doc).unwrap();
     let Query::Threshold(q) = &spec.query else {
@@ -640,4 +644,190 @@ fn spec_limits_cannot_request_config_only_limits() {
         doc["limits"] = json!({ key: 1 });
         accepted(&doc);
     }
+}
+
+#[test]
+fn order_by_keys_per_kind() {
+    let with = |mode: Option<&str>, keys: &[&str]| {
+        let mut doc = threshold();
+        if let Some(mode) = mode {
+            doc["query"]["window_mode"] = json!(mode);
+        }
+        doc["query"]["order_by"] = Value::Array(keys.iter().map(|k| json!({"key":k})).collect());
+        doc
+    };
+    // tumbling (the default and explicit): measure, dimension, window_start, window_end.
+    for mode in [None, Some("tumbling")] {
+        accepted(&with(
+            mode,
+            &["failed_logins", "remote_addr", "window_start", "window_end"],
+        ));
+        for bad in [
+            "first_breach_at",
+            "peak",
+            "breached",
+            "bucket",
+            "missing",
+            "Window_Start",
+        ] {
+            stricter(&with(mode, &[bad]), "order_key_invalid");
+        }
+    }
+    // sliding: dimension, first_breach_at, peak. No measure column, no window columns.
+    accepted(&with(
+        Some("sliding"),
+        &["remote_addr", "first_breach_at", "peak"],
+    ));
+    for bad in [
+        "failed_logins",
+        "window_start",
+        "window_end",
+        "breached",
+        "bucket",
+        "peak_window_start",
+    ] {
+        stricter(&with(Some("sliding"), &[bad]), "order_key_invalid");
+    }
+    // aggregate: measure, dimension, bucket (only when bucketing).
+    let mut doc = aggregate();
+    doc["query"]["order_by"] = json!([{"key":"amount_sum"},{"key":"city"},{"key":"bucket"}]);
+    accepted(&doc);
+    for bad in ["window_start", "step", "peak"] {
+        doc["query"]["order_by"] = json!([{ "key": bad }]);
+        stricter(&doc, "order_key_invalid");
+    }
+    doc["time"]["bucket"] = json!("none");
+    doc["query"]["order_by"] = json!([{"key":"bucket"}]);
+    stricter(&doc, "order_key_invalid");
+    // funnel and retention accept no order_by at all.
+    for mut doc in [funnel(), retention()] {
+        doc["query"]["order_by"] = json!([{"key":"step"}]);
+        assert!(!schema().is_valid(&doc));
+        assert!(parse(&doc).is_err());
+    }
+}
+
+fn relative(window: Value) -> Value {
+    let mut doc = aggregate();
+    doc["time"] = json!({"last": window, "bucket":"day","timezone":"Africa/Cairo"});
+    doc
+}
+
+#[test]
+fn relative_windows_deserialize_and_round_trip() {
+    for window in [
+        json!({"minutes":1}),
+        json!({"minutes":525600}),
+        json!({"hours":8760}),
+        json!({"days":30}),
+        json!({"days":3650}),
+        json!({"weeks":520}),
+        json!({"months":120}),
+    ] {
+        let doc = relative(window.clone());
+        accepted(&doc);
+        let spec = parse(&doc).unwrap();
+        let wire = serde_json::to_value(&spec).unwrap();
+        assert_eq!(wire["time"]["last"], window);
+        assert!(wire["time"].get("from").is_none() && wire["time"].get("to").is_none());
+        // Re-encoding is accepted by both sides.
+        accepted(&wire);
+        parse(&wire).unwrap();
+    }
+    // The other branch is unchanged.
+    let spec = parse(&aggregate()).unwrap();
+    assert!(matches!(
+        spec.time.window,
+        astrolab::spec::TimeWindow::Absolute { .. }
+    ));
+}
+
+#[test]
+fn relative_windows_are_closed_and_exclusive() {
+    // Bounds, wrong units, two units, none, wrong types.
+    for bad in [
+        json!({}),
+        json!({"days":0}),
+        json!({"days":3651}),
+        json!({"minutes":525601}),
+        json!({"hours":8761}),
+        json!({"weeks":521}),
+        json!({"months":121}),
+        json!({"days":-1}),
+        json!({"days":1.5}),
+        json!({"days":"3"}),
+        json!({"days":null}),
+        json!({"days":1,"hours":1}),
+        json!({"years":1}),
+        json!({"fortnights":1}),
+        json!({"days":1,"extra":true}),
+        json!([]),
+        json!(3),
+        json!(null),
+    ] {
+        let doc = relative(bad.clone());
+        assert!(!schema().is_valid(&doc), "schema accepted {bad}");
+        assert!(parse(&doc).is_err(), "Rust accepted {bad}");
+    }
+}
+
+#[test]
+fn integer_valued_float_unit_counts_are_rejected_by_rust_only() {
+    // The schema counts 1.0 as an integer; the wire profile (section 14) does not.
+    let doc = relative(json!({"days":1.0}));
+    assert!(schema().is_valid(&doc));
+    assert!(parse(&doc).is_err());
+}
+
+#[test]
+fn from_to_and_last_together_are_refused_with_a_distinct_reason() {
+    for time in [
+        json!({"from":"2026-11-04T00:00:00Z","to":"2026-12-04T00:00:00Z","last":{"days":3}}),
+        json!({"from":"2026-11-04T00:00:00Z","last":{"days":3}}),
+        json!({"to":"2026-12-04T00:00:00Z","last":{"days":3}}),
+    ] {
+        let mut doc = aggregate();
+        doc["time"] = time;
+        assert!(!schema().is_valid(&doc), "{doc}");
+        assert_eq!(reason(&doc), "time_window_ambiguous", "{doc}");
+    }
+    for time in [
+        json!({}),
+        json!({"bucket":"day"}),
+        json!({"from":"2026-11-04T00:00:00Z"}),
+        json!({"to":"2026-12-04T00:00:00Z"}),
+    ] {
+        let mut doc = aggregate();
+        doc["time"] = time;
+        assert!(!schema().is_valid(&doc), "{doc}");
+        assert_eq!(reason(&doc), "time_window_incomplete", "{doc}");
+    }
+    let mut doc = aggregate();
+    doc["time"]["unknown"] = json!(1);
+    assert!(!schema().is_valid(&doc));
+    assert!(parse(&doc).is_err());
+    let mut doc = relative(json!({"days":1}));
+    doc["time"]["unknown"] = json!(1);
+    assert!(!schema().is_valid(&doc));
+    assert!(parse(&doc).is_err());
+}
+
+#[test]
+fn relative_window_keeps_bucket_zone_week_start_and_field() {
+    let mut doc = relative(json!({"weeks":4}));
+    doc["time"]["week_start"] = json!("sunday");
+    doc["time"]["field"] = json!("created_at");
+    accepted(&doc);
+    let spec = parse(&doc).unwrap();
+    assert_eq!(spec.time.timezone, "Africa/Cairo");
+    assert_eq!(spec.time.week_start, astrolab::spec::TimeWeekStart::Sunday);
+    assert_eq!(spec.time.field.as_ref().unwrap().as_str(), "created_at");
+    // An unknown zone is still an error for a relative window.
+    let mut doc = relative(json!({"days":1}));
+    doc["time"]["timezone"] = json!("Not/AZone");
+    assert_eq!(reason(&doc), "timezone_invalid");
+    // time.bucket rule still applies.
+    let mut doc = funnel();
+    doc["time"] = json!({"last":{"days":3},"bucket":"day"});
+    stricter(&doc, "time_bucket_not_applicable");
 }

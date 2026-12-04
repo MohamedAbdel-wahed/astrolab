@@ -27,12 +27,12 @@ fn with_filter_value(literal: &str) -> String {
 }
 
 #[test]
-fn control_document_is_accepted() {
+fn wire_profile_control_document_is_accepted() {
     from_slice(BASE.as_bytes()).unwrap();
 }
 
 #[test]
-fn every_json_profile_fixture_is_rejected_with_its_reason() {
+fn wire_profile_every_json_profile_fixture_is_rejected_with_its_reason() {
     let dir = spec_dir().join("conformance/fixtures/json-profile");
     // The README table is the mapping: file -> reason.
     let readme = fs::read_to_string(dir.join("README.md")).unwrap();
@@ -68,7 +68,7 @@ fn every_json_profile_fixture_is_rejected_with_its_reason() {
 }
 
 #[test]
-fn schema_accepts_several_fixtures_so_the_profile_is_stricter_than_json_schema() {
+fn wire_profile_schema_accepts_several_fixtures_so_the_profile_is_stricter_than_json_schema() {
     // These are the documents a JSON Schema validator lets through. If one of them were
     // accepted by Rust, Principle II would be fine, but the profile row would be pointless.
     let validator = {
@@ -104,7 +104,7 @@ fn schema_accepts_several_fixtures_so_the_profile_is_stricter_than_json_schema()
 }
 
 #[test]
-fn boundary_values_that_must_still_be_accepted() {
+fn wire_profile_boundary_values_that_must_still_be_accepted() {
     for literal in [
         "9007199254740992",
         "-9007199254740992",
@@ -129,7 +129,7 @@ fn boundary_values_that_must_still_be_accepted() {
 }
 
 #[test]
-fn each_row_is_rejected_with_the_expected_reason() {
+fn wire_profile_each_row_is_rejected_with_the_expected_reason() {
     let cases: &[(&str, &str)] = &[
         ("9007199254740993", "json_integer_beyond_2_53"),
         ("-9007199254740993", "json_integer_beyond_2_53"),
@@ -170,7 +170,7 @@ fn each_row_is_rejected_with_the_expected_reason() {
 }
 
 #[test]
-fn structural_rows() {
+fn wire_profile_structural_rows() {
     assert_eq!(
         reason(&[&[0xEF, 0xBB, 0xBF][..], BASE.as_bytes()].concat()),
         "json_byte_order_mark"
@@ -209,7 +209,7 @@ fn structural_rows() {
 }
 
 #[test]
-fn duplicate_keys_are_rejected_at_every_depth_and_after_unescaping() {
+fn wire_profile_duplicate_keys_are_rejected_at_every_depth_and_after_unescaping() {
     for doc in [
         r#"{"spec_version":"1.0","spec_version":"1.0"}"#.to_owned(),
         BASE.replace(r#""kind":"events""#, r#""kind":"events","kind":"events""#),
@@ -224,7 +224,7 @@ fn duplicate_keys_are_rejected_at_every_depth_and_after_unescaping() {
 }
 
 #[test]
-fn nesting_is_bounded_without_stack_overflow() {
+fn wire_profile_nesting_is_bounded_without_stack_overflow() {
     let deep = format!("{{\"x\":{}1{}}}", "[".repeat(20_000), "]".repeat(20_000));
     assert_eq!(reason(deep.as_bytes()), "json_nesting_exceeded");
     let deep_object = format!(
@@ -236,7 +236,7 @@ fn nesting_is_bounded_without_stack_overflow() {
 }
 
 #[test]
-fn errors_name_the_construct_and_never_echo_input() {
+fn wire_profile_errors_name_the_construct_and_never_echo_input() {
     let secret = "SUPER_SECRET_PASSWORD";
     let doc = BASE.replace(
         r#""select""#,
@@ -249,7 +249,7 @@ fn errors_name_the_construct_and_never_echo_input() {
 }
 
 #[test]
-fn integer_positions_cover_every_schema_integer() {
+fn wire_profile_integer_positions_cover_every_schema_integer() {
     // Each of these is `integer` in the schema; `N.0` must be refused in all of them.
     let in_limits =
         |k: &str| BASE.replace(r#""query""#, &format!(r#""limits":{{"{k}":16.0}},"query""#));
@@ -289,7 +289,7 @@ fn integer_positions_cover_every_schema_integer() {
 }
 
 #[test]
-fn scanner_check_number_unit_cases() {
+fn wire_profile_scanner_check_number_unit_cases() {
     use astrolab::error::SpecIssue::*;
     assert_eq!(profile::check_number("1", true), Ok(()));
     assert_eq!(profile::check_number("1.0", true), Err(JsonIntegerFloat));
@@ -307,7 +307,7 @@ fn scanner_check_number_unit_cases() {
 }
 
 #[test]
-fn wrong_json_types_that_serde_would_tolerate_are_named() {
+fn wire_profile_wrong_json_types_that_serde_would_tolerate_are_named() {
     // serde fills a struct from a positional array and resolves an enum tag from an integer;
     // the schema accepts neither. Found by the differential test.
     for doc in [

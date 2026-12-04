@@ -125,6 +125,12 @@ pub enum SpecIssue {
     /// Validation failed: `sliding_measure_unsupported`.
     #[serde(rename = "sliding_measure_unsupported")]
     SlidingMeasureUnsupported,
+    /// Validation failed: `time_window_ambiguous` (both `from`/`to` and `last`).
+    #[serde(rename = "time_window_ambiguous")]
+    TimeWindowAmbiguous,
+    /// Validation failed: `time_window_incomplete` (neither a full `from`/`to` pair nor `last`).
+    #[serde(rename = "time_window_incomplete")]
+    TimeWindowIncomplete,
 }
 
 impl SpecIssue {
@@ -169,6 +175,8 @@ impl SpecIssue {
         Self::PredicateRangeReversed,
         Self::PredicateSetMixedTypes,
         Self::SlidingMeasureUnsupported,
+        Self::TimeWindowAmbiguous,
+        Self::TimeWindowIncomplete,
     ];
     /// The stable machine-readable reason code, identical to the serialized form.
     pub const fn as_str(self) -> &'static str {
@@ -212,6 +220,8 @@ impl SpecIssue {
             Self::PredicateRangeReversed => "predicate_range_reversed",
             Self::PredicateSetMixedTypes => "predicate_set_mixed_types",
             Self::SlidingMeasureUnsupported => "sliding_measure_unsupported",
+            Self::TimeWindowAmbiguous => "time_window_ambiguous",
+            Self::TimeWindowIncomplete => "time_window_incomplete",
         }
     }
     /// Looks a reason up by its stable code.

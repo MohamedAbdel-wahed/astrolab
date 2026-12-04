@@ -424,7 +424,8 @@ four must apply the same profile, so it is fixed here and enforced by the core b
 | **Integer-valued floats** where an integer is required (`1.0` for `max_rows_scanned`) | **Rejected.** JSON Schema counts `1.0` as an integer; serde does not. Rust's stricter behaviour is the rule. |
 | **Non-finite literals** (`1e400`, `-1e400`) | **Rejected.** |
 | `NaN`, `Infinity` bare words | **Rejected** — not JSON. |
-| **Lone surrogates** (`"\ud800"`) | **Rejected**; input must be well-formed UTF-8. |
+| **Lone surrogates** (`"\ud800"`) | **Rejected** — an escape that does not form a valid Unicode scalar value. |
+| **Malformed UTF-8 bytes** (e.g. a raw `0xFF` inside a string) | **Rejected** before parsing; a spec must be well-formed UTF-8. Distinct from a lone surrogate escape, which is syntactically valid JSON. |
 | **Integers outside i64** | **Rejected.** |
 | **Integers outside ±2^53** | **Rejected everywhere in a spec.** A spec cannot name a money field — money is declared in config only (§11) — so there is no reachable exception here: *every* integer token in a spec is bounded by ±2^53. The bound exists because Go would decode a larger value to `float64` and PHP's behaviour is build-dependent. Money itself is never a JSON number: it travels as a string, and only in *results*. |
 | **Leading zeros, `+` signs, hex** | **Rejected** — not JSON. |

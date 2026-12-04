@@ -28,7 +28,7 @@ They are deliberately **not** run through `check-jsonschema` (several are not JS
 | `lone-surrogate-high.json` | Lone surrogates (`"\ud800"`) | `json_lone_surrogate` |
 | `lone-surrogate-low.json` | Lone surrogates (`"\udc00"`) | `json_lone_surrogate` |
 | `lone-surrogate-high-then-ascii.json` | Lone surrogates (high not followed by a low) | `json_lone_surrogate` |
-| `invalid-utf8.json` | Lone surrogates row: input must be well-formed UTF-8 (a raw `0xFF` byte) | `json_invalid_utf8` |
+| `invalid-utf8.json` | Malformed UTF-8 (a raw `0xFF` byte inside a string) | `json_invalid_utf8` |
 | `integer-above-i64.json` | Integers outside i64 (`2^63`) | `json_integer_out_of_i64` |
 | `integer-below-i64.json` | Integers outside i64 (`-2^63 - 1`) | `json_integer_out_of_i64` |
 | `integer-above-2-53-within-i64.json` | Integers outside +-2^53 in a non-money field (`2^53 + 1`) | `json_integer_beyond_2_53` |
@@ -44,7 +44,7 @@ They are deliberately **not** run through `check-jsonschema` (several are not JS
 | `trailing-comma-object.json` | Trailing commas, in an object | `json_trailing_comma` |
 | `trailing-comma-array.json` | Trailing commas, in an array | `json_trailing_comma` |
 
-The Rust core's test `wire_profile::every_json_profile_fixture_is_rejected_with_its_reason` reads
+The Rust core's test `wire_profile_every_json_profile_fixture_is_rejected_with_its_reason` (in `core/tests/wire_profile.rs`) reads
 this directory, asserts every file in it is listed in the table above with the stated reason, and
 asserts that no file is accepted. Adding a file without adding a row fails that test.
 

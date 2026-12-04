@@ -47,6 +47,8 @@ fn json_profile_reasons_are_all_present() {
         "predicate_range_reversed",
         "predicate_set_mixed_types",
         "sliding_measure_unsupported",
+        "time_window_ambiguous",
+        "time_window_incomplete",
     ] {
         assert!(SpecIssue::from_code(code).is_some(), "{code}");
     }

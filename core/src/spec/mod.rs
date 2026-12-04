@@ -165,38 +165,146 @@ pub enum TimeWeekStart {
     Sunday,
 }
 
-/// Absolute time window and bucketing. Relative windows (lastDays(30), between(...)) are resolved to absolute instants by the ADAPTER, so a spec is reproducible, cacheable and conformance-testable.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// An unresolved relative window: exactly one unit and a count (semantics section 16). The
+/// **core** resolves it in `time.timezone`; adapters never do calendar arithmetic (D16, A3).
+/// The enum shape makes "exactly one unit" unrepresentable to violate, and it serializes as
+/// `{"days":30}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RelativeWindow {
+    /// `{"minutes": 1..=525600}`.
+    Minutes(#[serde(deserialize_with = "de_last_minutes")] u32),
+    /// `{"hours": 1..=8760}`.
+    Hours(#[serde(deserialize_with = "de_last_hours")] u32),
+    /// `{"days": 1..=3650}`.
+    Days(#[serde(deserialize_with = "de_last_days")] u32),
+    /// `{"weeks": 1..=520}`.
+    Weeks(#[serde(deserialize_with = "de_last_weeks")] u32),
+    /// `{"months": 1..=120}`.
+    Months(#[serde(deserialize_with = "de_last_months")] u32),
+}
+
+fn bounded_u32<'de, D: Deserializer<'de>>(d: D, max: u64) -> Result<u32, D::Error> {
+    let value = integer(d)?;
+    if !(1..=max).contains(&value) {
+        return Err(serde::de::Error::custom("schema bound violated"));
+    }
+    u32::try_from(value).map_err(|_| serde::de::Error::custom("schema bound violated"))
+}
+fn de_last_minutes<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    bounded_u32(d, 525_600)
+}
+fn de_last_hours<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    bounded_u32(d, 8_760)
+}
+fn de_last_days<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    bounded_u32(d, 3_650)
+}
+fn de_last_weeks<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    bounded_u32(d, 520)
+}
+fn de_last_months<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    bounded_u32(d, 120)
+}
+
+/// The window half of `time`: absolute instants, or an unresolved relative window. The schema
+/// makes these a `oneOf`; a spec carrying both `from`/`to` and `last` is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimeWindow {
+    /// `from` inclusive, `to` exclusive, RFC 3339 with explicit offset.
+    Absolute {
+        /// Inclusive lower bound.
+        from: String,
+        /// Exclusive upper bound.
+        to: String,
+    },
+    /// `last`, resolved by the core (see [`crate::window::resolve`]).
+    Relative(RelativeWindow),
+}
+
+/// Either an absolute time window or an unresolved relative one, plus bucketing. Relative windows
+/// are resolved to absolute instants by the CORE (decision A3), never by an adapter.
+///
+/// On the wire this is one flat object: `field`, either (`from` and `to`) or `last`, `bucket`,
+/// `timezone`, `week_start`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Time {
     /// Timestamp column. Omitted means the source's configured default (events: "ts"; nginx: "time_local").
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_time_field"
-    )]
     pub field: Option<Ident>,
-    /// Inclusive lower bound, RFC 3339 with explicit offset.
-    #[serde(deserialize_with = "de_time_from")]
-    pub from: String,
-    /// Exclusive upper bound, RFC 3339 with explicit offset.
-    #[serde(deserialize_with = "de_time_to")]
-    pub to: String,
+    /// The window: absolute or relative.
+    pub window: TimeWindow,
     /// Time granularity. "none" collapses the whole window into one row.
-    #[serde(default = "default_time_bucket", deserialize_with = "de_time_bucket")]
     pub bucket: TimeBucket,
     /// IANA zone name used for bucket boundaries. Validated against the tz database; an unknown zone is an error, never a silent fallback to UTC.
+    pub timezone: String,
+    /// Spec `week_start` field.
+    pub week_start: TimeWeekStart,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeWire {
+    #[serde(default, deserialize_with = "de_time_field")]
+    field: Option<Ident>,
+    #[serde(default, deserialize_with = "de_time_from")]
+    from: Option<String>,
+    #[serde(default, deserialize_with = "de_time_to")]
+    to: Option<String>,
+    #[serde(default, deserialize_with = "de_time_last")]
+    last: Option<RelativeWindow>,
+    #[serde(default = "default_time_bucket", deserialize_with = "de_time_bucket")]
+    bucket: TimeBucket,
     #[serde(
         default = "default_time_timezone",
         deserialize_with = "de_time_timezone"
     )]
-    pub timezone: String,
-    /// Spec `week_start` field.
+    timezone: String,
     #[serde(
         default = "default_time_week_start",
         deserialize_with = "de_time_week_start"
     )]
-    pub week_start: TimeWeekStart,
+    week_start: TimeWeekStart,
+}
+
+impl<'de> Deserialize<'de> for Time {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use crate::error::SpecIssue;
+        let wire = TimeWire::deserialize(deserializer)?;
+        let window = match (wire.from, wire.to, wire.last) {
+            (Some(from), Some(to), None) => TimeWindow::Absolute { from, to },
+            (None, None, Some(last)) => TimeWindow::Relative(last),
+            (_, _, Some(_)) => return Err(primitives::de_issue(SpecIssue::TimeWindowAmbiguous)),
+            _ => return Err(primitives::de_issue(SpecIssue::TimeWindowIncomplete)),
+        };
+        Ok(Self {
+            field: wire.field,
+            window,
+            bucket: wire.bucket,
+            timezone: wire.timezone,
+            week_start: wire.week_start,
+        })
+    }
+}
+
+impl Serialize for Time {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(field) = &self.field {
+            map.serialize_entry("field", field)?;
+        }
+        match &self.window {
+            TimeWindow::Absolute { from, to } => {
+                map.serialize_entry("from", from)?;
+                map.serialize_entry("to", to)?;
+            }
+            TimeWindow::Relative(last) => map.serialize_entry("last", last)?,
+        }
+        map.serialize_entry("bucket", &self.bucket)?;
+        map.serialize_entry("timezone", &self.timezone)?;
+        map.serialize_entry("week_start", &self.week_start)?;
+        map.end()
+    }
 }
 
 /// Closed Dimension object from spec v1.0.
@@ -1080,20 +1188,22 @@ fn de_time_field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Id
     Ok(Some(value))
 }
 
-fn de_time_from<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+fn de_time_from<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let value: String = <String>::deserialize(deserializer)?;
     if value.chars().count() > 40 || !valid_timestamp(&value) {
         return Err(serde::de::Error::custom("schema bound violated"));
     }
-    Ok(value)
+    Ok(Some(value))
 }
 
-fn de_time_to<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let value: String = <String>::deserialize(deserializer)?;
-    if value.chars().count() > 40 || !valid_timestamp(&value) {
-        return Err(serde::de::Error::custom("schema bound violated"));
-    }
-    Ok(value)
+fn de_time_to<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    de_time_from(deserializer)
+}
+
+fn de_time_last<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RelativeWindow>, D::Error> {
+    Ok(Some(RelativeWindow::deserialize(deserializer)?))
 }
 
 fn default_time_bucket() -> TimeBucket {

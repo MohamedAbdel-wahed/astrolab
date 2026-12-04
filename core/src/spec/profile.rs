@@ -32,6 +32,12 @@ const INTEGER_KEYS: &[&str] = &[
     "offset",
     "within_seconds",
     "window_seconds",
+    // `time.last` units
+    "minutes",
+    "hours",
+    "days",
+    "weeks",
+    "months",
 ];
 /// Arrays whose every element is an `integer` (`retention.offsets`).
 const INTEGER_ARRAY_KEYS: &[&str] = &["offsets"];

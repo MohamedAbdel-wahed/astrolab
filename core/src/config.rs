@@ -267,8 +267,7 @@ pub struct Cache {
     /// Operator `key_prefix` setting.
     pub key_prefix: String,
     /// Operator `resolution` setting in seconds (decision A8): a relative window's `to` is floored
-    /// to this; `0` disables flooring. Default 60. Added to keep `docs/configuration.md` loadable;
-    /// nothing consumes it until relative windows are resolved (not in this delta).
+    /// to this; `0` disables flooring. Default 60. Consumed by [`Config::resolve_window`].
     pub resolution: u64,
 }
 impl Default for Cache {
@@ -478,6 +477,15 @@ impl Config {
         toml::from_str(input).map_err(|_| Error::SpecInvalid {
             issue: SpecIssue::Configuration,
         })
+    }
+    /// Resolves a spec's `time` window against `clock`, flooring a relative window's `to` to
+    /// `cache.resolution` (decision A8). This is what consumes that setting.
+    pub fn resolve_window(
+        &self,
+        time: &crate::spec::Time,
+        clock: &dyn crate::clock::Clock,
+    ) -> Result<crate::result::EffectiveWindow, Error> {
+        crate::window::resolve(time, self.cache.resolution, clock)
     }
 }
 fn default_sources() -> BTreeMap<Ident, SourceConfig> {

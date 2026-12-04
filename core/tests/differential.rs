@@ -55,6 +55,23 @@ fn seeds() -> Vec<Value> {
         out.push(serde_json::from_slice(&fs::read(file).unwrap()).unwrap());
     }
     assert!(out.len() >= 8, "seed corpus missing");
+    // Relative windows (section 16) are schema-valid, so Rust must accept them: seed one of every
+    // unit, with matching and mismatching buckets, so the generator mutates around them.
+    for (unit, bucket) in [
+        ("minutes", "minute"),
+        ("hours", "hour"),
+        ("days", "day"),
+        ("weeks", "week"),
+        ("months", "month"),
+        ("days", "none"),
+        ("months", "year"),
+    ] {
+        out.push(json!({
+            "spec_version":"1.0","source":{"kind":"events"},
+            "time":{"last":{unit:3},"bucket":bucket,"timezone":"Africa/Cairo","week_start":"sunday"},
+            "query":{"kind":"aggregate","select":[{"as":"n","fn":"count"}]}
+        }));
+    }
     out
 }
 
@@ -134,6 +151,17 @@ fn pool() -> Vec<Value> {
         json!({"as":"bucket","fn":"count"}),
         json!({"field":"step"}),
         json!({"kind":"funnel"}),
+        json!({"last":{"days":7}}),
+        json!({"last":{"months":1},"bucket":"month","timezone":"America/New_York"}),
+        json!({"minutes":5}),
+        json!({"days":1.0}),
+        json!({"days":0}),
+        json!({"days":3651}),
+        json!({"weeks":520}),
+        json!({"days":1,"hours":1}),
+        json!({"fortnights":1}),
+        json!({"from":"2026-11-04T00:00:00Z","to":"2026-12-04T00:00:00Z","last":{"days":1}}),
+        json!({"last":{"days":1},"from":"2026-11-04T00:00:00Z"}),
     ];
     for text in [
         "1.0",
@@ -230,11 +258,33 @@ const KEYS: &[&str] = &[
 
 #[derive(Debug, Clone)]
 enum Mutation {
-    Set { path: u32, value: u32 },
-    Delete { path: u32 },
-    Insert { path: u32, key: u32, value: u32 },
-    Duplicate { path: u32 },
-    Random { path: u32, json: Value },
+    Set {
+        path: u32,
+        value: u32,
+    },
+    Delete {
+        path: u32,
+    },
+    Insert {
+        path: u32,
+        key: u32,
+        value: u32,
+    },
+    Duplicate {
+        path: u32,
+    },
+    Random {
+        path: u32,
+        json: Value,
+    },
+    /// Replaces `time` with a relative window, so relative-window validity is exercised under
+    /// every other mutation. The count is deliberately allowed to leave the schema bounds.
+    Relative {
+        unit: u8,
+        count: u32,
+        bucket: u8,
+        zone: u8,
+    },
 }
 
 fn arb_json() -> impl Strategy<Value = Value> {
@@ -264,6 +314,8 @@ fn arb_mutation() -> impl Strategy<Value = Mutation> {
             .prop_map(|(path, key, value)| Mutation::Insert { path, key, value }),
         1 => any::<u32>().prop_map(|path| Mutation::Duplicate { path }),
         1 => (any::<u32>(), arb_json()).prop_map(|(path, json)| Mutation::Random { path, json }),
+        3 => (any::<u8>(), 0_u32..4_000, any::<u8>(), any::<u8>())
+            .prop_map(|(unit, count, bucket, zone)| Mutation::Relative { unit, count, bucket, zone }),
     ]
 }
 
@@ -308,6 +360,43 @@ fn apply(doc: &mut Value, mutation: &Mutation, pool: &[Value]) {
                     KEYS[*key as usize % KEYS.len()].to_owned(),
                     pool[*value as usize % pool.len()].clone(),
                 );
+            }
+        }
+        Mutation::Relative {
+            unit,
+            count,
+            bucket,
+            zone,
+        } => {
+            const UNITS: &[&str] = &["minutes", "hours", "days", "weeks", "months", "years"];
+            const BUCKETS: &[&str] = &[
+                "none",
+                "minute",
+                "five_minutes",
+                "fifteen_minutes",
+                "hour",
+                "day",
+                "week",
+                "month",
+                "quarter",
+                "year",
+                "decade",
+            ];
+            const ZONES: &[&str] = &[
+                "UTC",
+                "Africa/Cairo",
+                "America/New_York",
+                "Asia/Kathmandu",
+                "Not/AZone",
+                "utc",
+            ];
+            let time = json!({
+                "last": { UNITS[*unit as usize % UNITS.len()]: *count },
+                "bucket": BUCKETS[*bucket as usize % BUCKETS.len()],
+                "timezone": ZONES[*zone as usize % ZONES.len()],
+            });
+            if let Some(root) = doc.as_object_mut() {
+                root.insert("time".to_owned(), time);
             }
         }
         Mutation::Duplicate { path } => {
@@ -494,6 +583,7 @@ fn rust_never_accepts_what_the_schema_rejects() {
     let pool = pool();
     let both = Cell::new(0_u32);
     let stricter = Cell::new(0_u32);
+    let relative = Cell::new(0_u32);
     let neither = Cell::new(0_u32);
     let mut runner = TestRunner::new(Config {
         cases: 6_000,
@@ -503,7 +593,14 @@ fn rust_never_accepts_what_the_schema_rejects() {
         .run(&spec_shaped(), |(seed, mutations, text)| {
             let bytes = build(&seeds, &pool, seed, &mutations, &text);
             match check(validator, &bytes)? {
-                (true, true) => both.set(both.get() + 1),
+                (true, true) => {
+                    both.set(both.get() + 1);
+                    if from_slice(&bytes).is_ok_and(|spec| {
+                        matches!(spec.time.window, astrolab::spec::TimeWindow::Relative(_))
+                    }) {
+                        relative.set(relative.get() + 1);
+                    }
+                }
                 (false, true) => stricter.set(stricter.get() + 1),
                 (false, false) => neither.set(neither.get() + 1),
                 (true, false) => unreachable!("check() fails the case first"),
@@ -524,6 +621,11 @@ fn rust_never_accepts_what_the_schema_rejects() {
         stricter.get()
     );
     assert!(
+        relative.get() > 100,
+        "too few accepted relative-window cases: {}",
+        relative.get()
+    );
+    assert!(
         neither.get() > 200,
         "too few rejected cases: {}",
         neither.get()
@@ -538,14 +640,9 @@ fn every_seed_and_every_single_text_edit_keeps_the_invariant() {
     for seed in seeds() {
         let base = serde_json::to_vec(&seed).unwrap();
         let (rust, schema) = check(validator, &base).unwrap();
-        // A seed is schema-valid. Rust may legitimately reject one that uses a feature this
-        // crate does not implement yet (the relative window `time.last`, section 16): Rust is
-        // allowed to be stricter, only the reverse is a defect.
+        // Every seed is valid for both sides, relative windows included (section 16).
         assert!(schema, "seed must be schema-valid: {seed}");
-        assert!(
-            rust || seed["time"].get("last").is_some(),
-            "seed rejected by Rust: {seed}"
-        );
+        assert!(rust, "seed rejected by Rust: {seed}");
         for snippet in SNIPPETS {
             for at in (0..=base.len()).step_by(11) {
                 let mut mutated = base.clone();

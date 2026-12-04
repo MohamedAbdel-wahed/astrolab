@@ -18,10 +18,52 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+
+# Run one integration-test target and FAIL if it ran zero tests.
+# `cargo test --all <filter>` exits 0 when the filter matches nothing, so a check written that
+# way reports PASS having verified nothing. A check that cannot fail is worse than no check.
+run_test_target() {
+  local target="$1" log="/tmp/ast-$1.log"
+  if [ ! -f "core/tests/$target.rs" ]; then echo "MISSING"; return 0; fi
+  if ! cargo test --test "$target" >"$log" 2>&1; then echo "FAILED"; return 0; fi
+  local n; n=$(grep -hoE '[0-9]+ passed' "$log" | head -1 | awk '{print $1}')
+  n=${n:-0}
+  if [ "$n" -eq 0 ]; then echo "VACUOUS"; else echo "$n"; fi
+}
+
+wanted() { [ "$1" = 0 ] && return 0; [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 record() { NAMES+=("$1"); STATES+=("$2"); DETAILS+=("$3")
   case "$2" in PASS) c="\033[32m";; FAIL) c="\033[31m";; *) c="\033[33m";; esac
   printf "  [${c}%-4s\033[0m] %s %s\n" "$2" "$1" "${3:+— $3}"; }
+
+
+# ------------------------------------------------- 0. harness self-test
+# This suite has produced false greens twice: a name-filtered `cargo test` that matched nothing
+# and exited 0, and an unbound `$2` under `set -u` that made a helper emit nothing which a
+# catch-all case read as success. A check that cannot fail is worse than no check, so the harness
+# now tests itself before testing the project.
+check0() {
+  echo "== 0. Harness self-test =="
+  local fail=0
+  # A target that does not exist must report MISSING, never empty and never a number.
+  local r; r=$(run_test_target definitely_not_a_real_target_9f3a)
+  if [ "$r" = "MISSING" ]; then record "0a absent target -> MISSING" PASS ""
+  else record "0a absent target -> MISSING" FAIL "got '$r'"; fail=1; fi
+  # A real target must report a POSITIVE test count, never 0 and never empty.
+  local existing; existing=$(ls core/tests/*.rs 2>/dev/null | head -1)
+  if [ -n "$existing" ]; then
+    local t; t=$(basename "$existing" .rs)
+    local n; n=$(run_test_target "$t")
+    if [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null; then
+      record "0b real target -> count" PASS "$t ran $n tests"
+    else record "0b real target -> count" FAIL "$t returned '$n'"; fail=1; fi
+  else record "0b real target -> count" SKIP "no integration tests yet"; fi
+  # A filter-style invocation must NOT be used anywhere: it exits 0 on zero matches.
+  if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$0" | grep -v 'cargo test --all >' | grep -q .; then
+    record "0c no filter-based test checks" FAIL "a name-filtered cargo test can pass vacuously"; fail=1
+  else record "0c no filter-based test checks" PASS ""; fi
+  return $fail
+}
 
 # ---------------------------------------------------------------- 1. gates
 check1() {
@@ -96,13 +138,14 @@ check4() {
   done
   if [ "$missing" -gt 0 ]; then record "4a fixture completeness" FAIL "$missing missing files"; return 1; fi
   record "4a fixture completeness" PASS "$n fixtures, all documented"
-  if cargo test -p astrolab --test conformance >/tmp/ast-conf.log 2>&1; then
-    record "4b conformance runner" PASS ""
-  else
-    if grep -q "no test target" /tmp/ast-conf.log 2>/dev/null || [ ! -f core/tests/conformance.rs ]; then
-      record "4b conformance runner" SKIP "runner not written yet (phase 2c)"
-    else record "4b conformance runner" FAIL "see /tmp/ast-conf.log"; return 1; fi
-  fi
+  local r; r=$(run_test_target conformance)
+  case "$r" in
+    MISSING) record "4b conformance runner" SKIP "runner not written yet (phase 2c)" ;;
+    FAILED)  record "4b conformance runner" FAIL "see /tmp/ast-conformance.log"; return 1 ;;
+    VACUOUS) record "4b conformance runner" FAIL "target ran 0 tests — vacuous pass"; return 1 ;;
+    "")      record "4b conformance runner" FAIL "helper returned nothing — harness bug" ;;
+    *)       record "4b conformance runner" PASS "$r fixtures executed" ;;
+  esac
 }
 
 # --------------------------------------------------- 5. cross-adapter identity
@@ -137,15 +180,27 @@ check6() {
   # 6c: the §14 JSON wire profile is a RUST-layer gate by design — JSON Schema cannot detect
   # duplicate keys, a BOM, comments, or an integral float where an integer is required.
   if [ -d spec/conformance/fixtures/json-profile ]; then
-    if cargo test --all wire_profile >/tmp/ast-profile.log 2>&1; then
-      local np; np=$(ls spec/conformance/fixtures/json-profile/*.json 2>/dev/null | wc -l)
-      record "6c json wire profile (rust)" PASS "$np documents refused"
-    else record "6c json wire profile (rust)" FAIL "see /tmp/ast-profile.log"; fail=1; fi
+    local r np; r=$(run_test_target wire_profile); np=$(ls spec/conformance/fixtures/json-profile/*.json 2>/dev/null | wc -l)
+    case "$r" in
+      MISSING) record "6c json wire profile (rust)" SKIP "core/tests/wire_profile.rs absent" ;;
+      FAILED)  record "6c json wire profile (rust)" FAIL "see /tmp/ast-wire_profile.log"; fail=1 ;;
+      VACUOUS) record "6c json wire profile (rust)" FAIL "target ran 0 tests — vacuous pass"; fail=1 ;;
+      "")      record "6c json wire profile (rust)" FAIL "helper returned nothing — harness bug" ;;
+      "")      record "6c json wire profile (rust)" FAIL "helper returned nothing — harness bug" ;;
+    *)       record "6c json wire profile (rust)" PASS "$r tests, $np documents refused" ;;
+    esac
   else record "6c json wire profile (rust)" SKIP "corpus not present"; fi
   # Runtime: traversal, symlink escape, cardinality, OOM/hang — need the engine.
-  if [ -d core/src/paths.rs ] || [ -f core/src/paths.rs ]; then
-    if cargo test --all refus >/tmp/ast-attack.log 2>&1; then record "6b runtime refusals" PASS ""
-    else record "6b runtime refusals" FAIL "see /tmp/ast-attack.log"; fail=1; fi
+  if [ -f core/src/paths.rs ]; then
+    local r; r=$(run_test_target refusals)
+    case "$r" in
+      MISSING) record "6b runtime refusals" FAIL "core/tests/refusals.rs required once paths.rs exists"; fail=1 ;;
+      FAILED)  record "6b runtime refusals" FAIL "see /tmp/ast-refusals.log"; fail=1 ;;
+      VACUOUS) record "6b runtime refusals" FAIL "target ran 0 tests — vacuous pass"; fail=1 ;;
+      "")      record "6b runtime refusals" FAIL "helper returned nothing — harness bug" ;;
+      "")      record "6b runtime refusals" FAIL "helper returned nothing — harness bug" ;;
+    *)       record "6b runtime refusals" PASS "$r attack tests" ;;
+    esac
   else record "6b runtime refusals" SKIP "no source/path layer yet (phase 2b)"; fi
   return $fail
 }
@@ -161,10 +216,14 @@ check7() {
            --exclude=verify.sh . 2>/dev/null | wc -l)
   if [ "$hits" -ne 0 ]; then record "7a tree clean of sentinel" FAIL "$hits files contain it"; return 1; fi
   record "7a tree clean of sentinel" PASS ""
-  if [ -f core/tests/secret_leak.rs ]; then
-    if cargo test --all secret_leak >/tmp/ast-leak.log 2>&1; then record "7b error-path leak test" PASS ""
-    else record "7b error-path leak test" FAIL "see /tmp/ast-leak.log"; return 1; fi
-  else record "7b error-path leak test" SKIP "full error-path harness lands with the engine (phase 2d)"; fi
+  local r; r=$(run_test_target secret_leak)
+  case "$r" in
+    MISSING) record "7b error-path leak test" SKIP "harness lands with the engine (phase 2d)" ;;
+    FAILED)  record "7b error-path leak test" FAIL "see /tmp/ast-secret_leak.log"; return 1 ;;
+    VACUOUS) record "7b error-path leak test" FAIL "target ran 0 tests — vacuous pass"; return 1 ;;
+    "")      record "7b error-path leak test" FAIL "helper returned nothing — harness bug" ;;
+    *)       record "7b error-path leak test" PASS "$r error paths checked" ;;
+  esac
 }
 
 # --------------------------------------------------------- 8. crash recovery
@@ -211,7 +270,7 @@ if [ "$LIST" = 1 ]; then
 echo "Astrolab verification suite — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo
 RC=0
-for i in 1 2 3 4 5 6 7 8 9 10 11; do
+for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
   wanted "$i" || continue
   "check$i" || RC=1
   echo

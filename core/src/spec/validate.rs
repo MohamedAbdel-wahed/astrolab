@@ -54,16 +54,25 @@ impl Spec {
         self.validate_semantics()
     }
     pub(super) fn validate_semantics(&self) -> Result<(), Error> {
-        let from = chrono::DateTime::parse_from_rfc3339(&self.time.from)
-            .map_err(|_| invalid(SpecIssue::Shape))?;
-        let to = chrono::DateTime::parse_from_rfc3339(&self.time.to)
-            .map_err(|_| invalid(SpecIssue::Shape))?;
-        if from
-            .cmp(&to)
-            .then_with(|| fraction_tail(&self.time.from).cmp(&fraction_tail(&self.time.to)))
-            != std::cmp::Ordering::Less
+        // A relative window (`last`) has no instants to order until the core resolves it
+        // against a clock (`crate::window::resolve`); a resolved window can only be empty, never
+        // reversed. An absolute one must satisfy from < to, which the schema cannot express.
+        if let TimeWindow::Absolute {
+            from: from_text,
+            to: to_text,
+        } = &self.time.window
         {
-            return Err(invalid(SpecIssue::TimeRange));
+            let from = chrono::DateTime::parse_from_rfc3339(from_text)
+                .map_err(|_| invalid(SpecIssue::Shape))?;
+            let to = chrono::DateTime::parse_from_rfc3339(to_text)
+                .map_err(|_| invalid(SpecIssue::Shape))?;
+            if from
+                .cmp(&to)
+                .then_with(|| fraction_tail(from_text).cmp(&fraction_tail(to_text)))
+                != std::cmp::Ordering::Less
+            {
+                return Err(invalid(SpecIssue::TimeRange));
+            }
         }
         // chrono-tz embeds IANA data, needs no host filesystem or clock, and shares chrono's instants.
         if self.time.timezone.parse::<chrono_tz::Tz>().is_err() {
@@ -88,6 +97,7 @@ impl Spec {
                     q.group_by.as_deref().unwrap_or_default(),
                     q.order_by.as_deref().unwrap_or_default(),
                     self.time.bucket,
+                    None,
                 )?;
                 check_optional_filter(q.filter.as_ref())?;
                 for measure in &q.select {
@@ -104,6 +114,7 @@ impl Spec {
                     q.group_by.as_deref().unwrap_or_default(),
                     &[],
                     self.time.bucket,
+                    None,
                 )?;
                 check_optional_filter(q.filter.as_ref())?;
                 for step in &q.steps {
@@ -129,6 +140,7 @@ impl Spec {
                     q.group_by.as_deref().unwrap_or_default(),
                     q.order_by.as_deref().unwrap_or_default(),
                     self.time.bucket,
+                    Some(q.window_mode),
                 )?;
                 // A9: sliding windows are O(1)-memory only for the exactly invertible measures.
                 // The schema says the same; Rust re-checks because the in-process path never
@@ -179,6 +191,7 @@ fn columns<'a>(
     dimensions: &'a [Dimension],
     order: &[OrderBy],
     bucket: TimeBucket,
+    window_mode: Option<ThresholdWindowMode>,
 ) -> Result<(), Error> {
     let mut measure_names = HashSet::new();
     for m in measures {
@@ -208,12 +221,26 @@ fn columns<'a>(
     if !measure_names.is_disjoint(&dimension_names) {
         return Err(invalid(SpecIssue::OutputNameCollision));
     }
+    // Allowed `order_by` keys per kind (section 12): the reserved columns of the kind that are
+    // meaningful to sort by are allowed, and a sliding threshold has no measure column.
     for entry in order {
         let name = entry.key.as_str();
-        if !measure_names.contains(name)
-            && !dimension_names.contains(name)
-            && !(name == "bucket" && bucket != TimeBucket::None)
-        {
+        let allowed = match (kind, window_mode) {
+            (QueryKind::Threshold, Some(ThresholdWindowMode::Sliding)) => {
+                dimension_names.contains(name) || matches!(name, "first_breach_at" | "peak")
+            }
+            (QueryKind::Threshold, _) => {
+                measure_names.contains(name)
+                    || dimension_names.contains(name)
+                    || matches!(name, "window_start" | "window_end")
+            }
+            _ => {
+                measure_names.contains(name)
+                    || dimension_names.contains(name)
+                    || (name == "bucket" && bucket != TimeBucket::None)
+            }
+        };
+        if !allowed {
             return Err(invalid(SpecIssue::OrderKey));
         }
     }
