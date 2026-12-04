@@ -57,7 +57,10 @@ usermod -aG docker ubuntu
 systemctl enable caddy
 
 curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php
-php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer
+# cloud-init runs with no HOME and Composer's installer refuses without it:
+# "The HOME or COMPOSER_HOME environment variable must be set for composer to run correctly"
+HOME=/root COMPOSER_HOME=/root/.composer php /tmp/composer-setup.php \
+  --install-dir=/usr/local/bin --filename=composer
 rm -f /tmp/composer-setup.php
 
 # ---- Go: Goravel v1.18 needs >= 1.25 (docs/upstream-versions.md). Pin an
@@ -73,7 +76,7 @@ curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 
 # ---- Rust via rustup as the ubuntu user. The repo's rust-toolchain.toml pins
 #      1.100.1 and rustup installs it on first use inside the repo.
-su - ubuntu -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt clippy"
+su - ubuntu -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c rustfmt -c clippy"
 su - ubuntu -c '~/.cargo/bin/cargo install --root ~/.local cargo-audit cargo-deny cargo-mutants --locked' || \
   echo "WARN: cargo tool install failed; verify.sh will report 1f/1g/2 as SKIP" >> /home/ubuntu/.astrolab-bootstrap-warnings
 
