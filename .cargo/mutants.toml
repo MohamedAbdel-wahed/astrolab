@@ -1,0 +1,8 @@
+# Phase 2c mutation scope: new planner, analysis kernels and resource accounting.
+# Existing parser/ingest/window tests remain mandatory in cargo test --all and verify.
+examine_globs = ["core/src/plan/**/*.rs", "core/src/exec/**/*.rs", "core/src/limits/runtime.rs"]
+# These two integration targets exercise the Phase 2c entry points.
+# Allocation measurements remain mandatory library tests in cargo test --all.
+additional_cargo_args = ["--test=execution", "--test=conformance"]
+# Fresh targets avoid copying stale integration-test artifacts into every worker.
+copy_target = false

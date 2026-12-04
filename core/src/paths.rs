@@ -266,6 +266,34 @@ mod imp {
             })
         }
 
+        pub fn child(&self, name: &str, glob: Glob) -> Result<Self, Error> {
+            if !plain_name(name) {
+                return Err(self.refuse(name, PathRefusal::NameInvalid));
+            }
+            let pre = statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| self.io(e))?;
+            if FileType::from_raw_mode(pre.st_mode) == FileType::Symlink {
+                return Err(self.refuse(name, self.classify_symlink(name)));
+            }
+            if FileType::from_raw_mode(pre.st_mode) != FileType::Directory {
+                return Err(self.refuse(name, PathRefusal::NotRegularFile));
+            }
+            // Open from the held parent descriptor; never resolve a caller's joined path.
+            let (dir, _) = self.open_beneath(name)?;
+            let post = fstat(&dir).map_err(|e| self.io(e))?;
+            if Identity::of(&pre) != Identity::of(&post)
+                || FileType::from_raw_mode(post.st_mode) != FileType::Directory
+            {
+                return Err(self.refuse(name, PathRefusal::IdentityChanged));
+            }
+            Ok(Self {
+                source: self.source.clone(),
+                glob,
+                base: self.base.join(name),
+                dir,
+                kernel_beneath: self.kernel_beneath,
+            })
+        }
+
         pub fn containment(&self) -> Containment {
             if self.kernel_beneath {
                 Containment::KernelBeneath
@@ -436,6 +464,9 @@ mod imp {
                 reason: PathRefusal::PlatformUnsupported,
             })
         }
+        pub fn child(&self, _name: &str, _glob: Glob) -> Result<Self, Error> {
+            Err(Error::EngineUnavailable)
+        }
         pub fn containment(&self) -> Containment {
             let _ = &self.source;
             Containment::Userspace
@@ -496,6 +527,13 @@ impl SourceDir {
         let glob = Glob::new(glob)?;
         Ok(Self {
             handle: imp::Handle::open(source, base_dir, glob)?,
+        })
+    }
+    /// Opens one child directory relative to this held directory, refusing symlinks and races.
+    /// The child's glob selects files within it; the parent's glob does not restrict directories.
+    pub fn child(&self, name: &str, glob: &str) -> Result<Self, Error> {
+        Ok(Self {
+            handle: self.handle.child(name, Glob::new(glob)?)?,
         })
     }
     /// The mechanism an open will use right now.

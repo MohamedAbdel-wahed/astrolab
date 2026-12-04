@@ -1,0 +1,128 @@
+//! Cooperative query cancellation and accounted query-owned state.
+use super::Limits;
+use crate::{Error, error::LimitName};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+/// A cancellation handle that may be shared with an in-process caller or watchdog.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+impl CancellationToken {
+    /// Requests cancellation at the next bounded batch boundary.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    /// Whether cancellation was requested.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// A process-local permit; dropping it releases the query slot on every exit path.
+pub(crate) struct Permit;
+static ACTIVE: AtomicU64 = AtomicU64::new(0);
+impl Permit {
+    pub(crate) fn acquire(max: u64) -> Result<Self, Error> {
+        ACTIVE
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .map(|_| Self)
+            .map_err(|_| Error::TooBusy)
+    }
+}
+impl Drop for Permit {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(crate) struct Budget {
+    pub limits: Limits,
+    start: Instant,
+    token: CancellationToken,
+    bytes: u64,
+    pub peak_bytes: u64,
+    distinct: u64,
+}
+impl Budget {
+    pub fn new(limits: Limits, token: CancellationToken) -> Self {
+        Self {
+            limits,
+            start: crate::clock::monotonic_start(),
+            token,
+            bytes: 0,
+            peak_bytes: 0,
+            distinct: 0,
+        }
+    }
+    pub fn check(&self) -> Result<(), Error> {
+        if self.token.is_cancelled()
+            || self.start.elapsed().as_millis() >= u128::from(self.limits.timeout_ms)
+        {
+            return Err(Error::Timeout);
+        }
+        Ok(())
+    }
+    pub fn elapsed_ms(&self) -> u64 {
+        self.start
+            .elapsed()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX)
+    }
+    pub fn rows(&self, n: u64) -> Result<(), Error> {
+        self.bound(n, self.limits.max_rows_scanned, LimitName::MaxRowsScanned)
+    }
+    pub fn groups(&self, n: usize) -> Result<(), Error> {
+        self.bound(
+            n as u64,
+            self.limits.max_group_cardinality,
+            LimitName::MaxGroupCardinality,
+        )
+    }
+    pub fn results(&self, n: usize) -> Result<(), Error> {
+        self.bound(
+            n as u64,
+            self.limits.max_result_rows,
+            LimitName::MaxResultRows,
+        )
+    }
+    pub fn bound(&self, n: u64, max: u64, limit: LimitName) -> Result<(), Error> {
+        if n > max {
+            Err(Error::LimitExceeded { limit, value: max })
+        } else {
+            Ok(())
+        }
+    }
+    /// Reserve a conservative upper bound before growing query state, including container overhead.
+    pub fn reserve(&mut self, n: u64) -> Result<(), Error> {
+        let next = self.bytes.saturating_add(n);
+        self.bound(
+            next,
+            self.limits.max_memory_mb.saturating_mul(1024 * 1024),
+            LimitName::MaxMemoryMb,
+        )?;
+        self.bytes = next;
+        self.peak_bytes = self.peak_bytes.max(next);
+        Ok(())
+    }
+    pub fn release(&mut self, n: u64) {
+        self.bytes = self.bytes.saturating_sub(n);
+    }
+    pub fn state(&mut self, bytes: u64) -> Result<(), Error> {
+        self.bound(
+            self.distinct.saturating_add(1),
+            self.limits.max_distinct_states,
+            LimitName::MaxDistinctStates,
+        )?;
+        self.reserve(bytes)?;
+        self.distinct += 1;
+        Ok(())
+    }
+}

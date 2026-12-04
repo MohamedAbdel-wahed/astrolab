@@ -52,3 +52,8 @@ impl Clock for FixedClock {
         self.0
     }
 }
+
+/// Starts a monotonic resource timer. Query time comes from `Clock`; elapsed runtime never does.
+pub(crate) fn monotonic_start() -> std::time::Instant {
+    std::time::Instant::now()
+}

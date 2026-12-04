@@ -227,7 +227,7 @@ fn instant_of_local(naive: NaiveDateTime, tz: Tz) -> Result<i64, Error> {
     }
 }
 
-fn midnight(date: Option<NaiveDate>, tz: Tz) -> Result<i64, Error> {
+pub(crate) fn midnight(date: Option<NaiveDate>, tz: Tz) -> Result<i64, Error> {
     let date = date.ok_or_else(range_error)?;
     instant_of_local(date.and_time(NaiveTime::MIN), tz)
 }

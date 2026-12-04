@@ -422,6 +422,15 @@ pub enum Error {
     },
     /// Only daemon protocol version 1 is supported.
     ProtocolVersionUnsupported,
+    /// This query requires an analysis mode not implemented in v1.
+    AnalysisUnsupported,
+    /// A numeric measure encountered a non-numeric source value.
+    NumericFieldRequired {
+        /// Checked source field.
+        field: Ident,
+    },
+    /// Retention requires a complete first-ever cohort index.
+    FirstSeenUnavailable,
     /// The configured engine is unavailable.
     EngineUnavailable,
     /// A file in a configured source directory was refused by path containment. Carries the
@@ -458,6 +467,9 @@ impl Error {
             Self::ResultTooLarge { .. } => "result_too_large",
             Self::ProtocolVersionUnsupported => "protocol_version_unsupported",
             Self::EngineUnavailable => "engine_unavailable",
+            Self::AnalysisUnsupported => "analysis_unsupported",
+            Self::NumericFieldRequired { .. } => "numeric_field_required",
+            Self::FirstSeenUnavailable => "first_seen_unavailable",
             Self::PathRefused { .. } => "path_refused",
             Self::IoError { .. } => "io_error",
         }
@@ -470,6 +482,7 @@ impl Error {
             Self::SourceUnknown { source } => json!({"source":source}),
             Self::FieldNotAllowed { field }
             | Self::MoneyMustBeMinorUnits { field }
+            | Self::NumericFieldRequired { field }
             | Self::ArithmeticOverflow { field } => json!({"field":field}),
             Self::SecurityNotConfigured => json!({"config_key":"security.source"}),
             Self::ResultTooLarge { value } => json!({"limit":"max_response_bytes","value":value}),
@@ -515,6 +528,11 @@ impl fmt::Display for Error {
                 f.write_str("unsupported protocol version; supported versions: 1")
             }
             Self::EngineUnavailable => f.write_str("configured engine is unavailable"),
+            Self::AnalysisUnsupported => f.write_str("analysis mode is unsupported"),
+            Self::FirstSeenUnavailable => f.write_str("complete first-seen index is unavailable"),
+            Self::NumericFieldRequired { field } => {
+                write!(f, "field {} must be numeric", field.as_str())
+            }
             Self::PathRefused {
                 source,
                 file,
