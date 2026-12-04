@@ -47,7 +47,7 @@ Only the single bound file is read; no rotation, no globbing.
 
 Format: `$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time`.
 Fields exposed: `remote_addr`, `remote_user`, `time_local` (default time field, RFC 3339 UTC after parsing),
-`method`, `path` (request target before `?`), `query` (after `?`, may be empty), `protocol`, `status` (integer),
+`method`, `path` (request target before `?`), `target` (after `?`, may be empty), `protocol`, `status` (integer),
 `body_bytes_sent` (integer), `http_referer`, `http_user_agent`, `request_time` (float seconds).
 `-` for `remote_user` and `http_referer` is a real string `"-"`, not null.
 

@@ -190,7 +190,8 @@ rather than silently receiving a different answer than it asked for.
 ```
 storage/astrolab/            # 0750, outside any web-served directory
 ├── events/
-│   ├── raw/dt=2026-12-04/events-<host>-<pid>.ndjson     # append-only, 0640
+│   ├── raw/dt=2026-12-04/events-<writer_id>.ndjson      # append-only, 0640
+│   ├── writers/<writer_id>.seq                          # ingest_seq high-water mark
 │   └── parquet/dt=2026-12-04/part-0000.parquet          # compacted, 0640
 ├── rollups/
 │   ├── hourly/dt=2026-12-04/…parquet
@@ -203,7 +204,12 @@ storage/astrolab/            # 0750, outside any web-served directory
 ```
 
 Every ingested event carries `ingest_seq`, a monotonically increasing `u64` assigned by the core
-per writer, stored alongside a writer id. Together with the timestamp this gives a total order
+per writer, stored flat alongside `writer_id`. Raw files are named by **`writer_id`, not
+`host`+`pid`** — pid reuse in a container would break monotonicity across a restart, which is
+exactly what D9 depends on. The high-water mark lives in `events/writers/<writer_id>.seq` under an
+exclusive lock and is **advanced before the data is appended**, so a crash leaves a gap in the
+sequence but never a repeat; a gap is harmless to ordering, a repeat is not. A corrupt mark fails
+the flush rather than restarting at 1. Together with the timestamp this gives a total order
 `(ts, writer_id, ingest_seq)` that survives compaction and is identical in all three adapters —
 which is what makes funnel step matching deterministic when timestamps tie (decision D9).
 

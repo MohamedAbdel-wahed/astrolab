@@ -98,6 +98,13 @@ limits of the containment model rather than claimed defences. Where the platform
 `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` is used, which enforces containment in the
 kernel and removes the race entirely; the userspace path above is the portable fallback.
 
+**All symlinks are refused, including one that points back inside the base directory.** An earlier
+draft's steps 3-4 implied an in-base symlink was acceptable while also mandating
+`RESOLVE_NO_SYMLINKS`, which cannot both be true. Refusing every symlink makes behaviour identical
+with and without the kernel primitive, which is the only way the fallback path is equivalent. A
+symlink whose canonical target lies outside is reported as an out-of-base refusal; any other
+symlink as a symlink refusal.
+
 Crucially, the identity saved for comparison is the one captured **before** the open, not a fresh
 stat of the same pathname afterwards — a fresh stat would observe the attacker's substituted
 object and agree with itself.
@@ -223,7 +230,14 @@ greps for them and fails the build on a hit.
 | `astrolab.sock` | 0600 | Owned by the app user; mode set via `umask` *before* `bind()`, since `chmod` after `bind` leaves a race window |
 
 The socket mode is applied before `bind` deliberately: setting it afterwards leaves a window in
-which the socket exists at a permissive mode.
+which the socket exists at a permissive mode. The socket is created by the **engine**, a dedicated
+process, so a scoped `umask` is safe there.
+
+**Files and directories use an explicit mode plus `chmod`, NOT `umask`.** `umask(2)` is
+process-global: an in-process library (the Laravel Rust adapter links the core directly) must not
+mutate its host's umask, even transiently, because a concurrent thread's unrelated file creation
+would inherit it. Explicit mode plus `chmod` is independent of the inherited umask, and a test
+asserts the resulting modes under `umask 077`.
 
 ## 8. Binary distribution
 

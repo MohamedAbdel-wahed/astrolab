@@ -90,6 +90,18 @@ check1() {
     if (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
       record "1e go test -race" PASS ""; else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
   else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
+
+  # Supply-chain gates (Constitution, Security Requirements item 4). Repo-local tools (A12).
+  if command -v cargo-audit >/dev/null 2>&1; then
+    if cargo audit >/tmp/ast-audit.log 2>&1; then record "1f cargo audit" PASS ""
+    else record "1f cargo audit" FAIL "advisories: see /tmp/ast-audit.log"; fail=1; fi
+  else record "1f cargo audit" SKIP "cargo install --root ./tools cargo-audit"; fi
+
+  if command -v cargo-deny >/dev/null 2>&1; then
+    if [ ! -f deny.toml ]; then record "1g cargo deny" SKIP "deny.toml not written yet"
+    elif cargo deny check >/tmp/ast-deny.log 2>&1; then record "1g cargo deny" PASS ""
+    else record "1g cargo deny" FAIL "see /tmp/ast-deny.log"; fail=1; fi
+  else record "1g cargo deny" SKIP "cargo install --root ./tools cargo-deny"; fi
   return $fail
 }
 

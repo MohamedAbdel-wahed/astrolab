@@ -543,10 +543,17 @@ aggregations" remains a v2 item; this is `threshold` only.
 
 ### Ingest sequence
 
-`ingest_seq` is assigned by the core at ingest: a monotonically increasing `u64` per writer, paired
-with a writer id, giving a total order `(timestamp, writer_id, ingest_seq)` that is stable across
-compaction and identical in all three adapters. It is a reserved event field; `track()` rejects a
-property of that name, as it does for every reserved column (§8).
+`ingest_seq` is assigned by the core at ingest: a monotonically increasing `u64` per writer, stored
+**flat** on the event next to `writer_id`, giving a total order `(timestamp, writer_id,
+ingest_seq)` that is stable across compaction and identical in all three adapters.
+
+**Both `ingest_seq` and `writer_id` are reserved event field names**, and `track()` rejects a
+property of either name, as it does for every reserved column (§8) — a property that shadowed one
+would be indistinguishable from the real field and would silently corrupt event ordering.
+
+The sequence is persisted per writer and **fails closed**: the high-water mark is advanced before
+the data is appended, so a crash leaves a gap but never a duplicate, and a corrupt mark errors
+rather than restarting at 1. A gap does not affect ordering; a duplicate would.
 
 ## 16. Relative windows (decision A3)
 

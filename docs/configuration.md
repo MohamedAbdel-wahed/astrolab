@@ -56,6 +56,13 @@ max_properties         = 64
 max_value_bytes        = 1024
 max_event_bytes        = 8192
 on_oversize            = "truncate_and_warn"   # never "throw": analytics must not break checkout
+writer_id              = "web-1"   # identifies this writer in `ingest_seq` ordering (D9) and
+                                   # names its raw file. NOT host+pid: pid reuse in containers
+                                   # would break monotonicity across a restart.
+
+[ingest.allowlist]                 # optional per-event property allowlist. Omit an event name
+order_paid = ["amount", "city", "user_id"]   # to allow any property for it. Non-allowlisted
+                                   # properties are dropped and COUNTED in meta.warnings.
 
 [ingest.privacy]
 ip_strategy    = "truncate"   # redact | truncate | hash
@@ -79,6 +86,9 @@ scale    = 2            # minor unit is 1/10^scale of the currency unit
 [sources.nginx]
 kind       = "logs"
 parser     = "nginx_combined_request_time"
+log_format = '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time'
+                                   # the nginx log_format directive, parsed into the canonical
+                                   # field set in semantics.md §8
 base_dir   = "/var/log/nginx"      # canonicalised; traversal and symlink escape rejected
 glob       = "access.log*"
 timezone   = "UTC"
@@ -93,12 +103,20 @@ match = "/orders/:id/items/:item_id"
 kind     = "logs"
 parser   = "laravel"               # or "jsonl" for Laravel Rust / Go apps
 base_dir = "storage/logs"
-glob     = "laravel*.log"
+glob     = "laravel*.log"          # single-component glob: only * and ?, and a leading * does
+                                   # not match a dotfile
+
+[sources.app_log.field_map]        # "jsonl" parser only: map this app's field names onto the
+ts      = "time"                   # canonical four, so one report works across all three
+level   = "severity"               # ecosystems (tracing / slog / Monolog all differ)
+channel = "logger"
+message = "msg"
 
 [sources.reporting]                # optional, requires the sqlx cargo feature
 kind    = "database"
-dsn_env = "ASTROLAB_REPORTING_DSN" # read-only credentials; doctor verifies by attempting a
-                                   # write inside an always-rolled-back transaction
+dsn_env = "ASTROLAB_REPORTING_DSN" # read-only credentials; doctor verifies by INSPECTING GRANTS
+                                   # (information_schema / has_table_privilege), never by
+                                   # attempting a write — see security-and-limits.md §4
 tables  = { orders = ["id", "created_at", "amount", "city"] }   # table AND column allowlist
 
 # ─── security() presets: without these, security() has no defined meaning ───────
@@ -181,8 +199,11 @@ Each is a real check that fails loudly, not a printed reminder:
 3. Socket, when daemon mode is active: exists, is mode 0600, owned by the app user, and answers
    a `ping` with a compatible `protocol_version`.
 4. Every configured source's `base_dir` exists, canonicalises inside itself, and is readable.
-5. Database connections, when configured: reachable, and **genuinely read-only** (verified by an
-   always-rolled-back write attempt, not by trusting the config).
+5. Database connections, when configured: reachable, and **genuinely read-only** — verified by
+   inspecting the server's grant tables, and **failing** (not warning) if INSERT/UPDATE/DELETE or
+   DDL is held on a configured table. An earlier design probed with a rolled-back write; that was
+   retracted because a role can hold `UPDATE` on `orders` while failing the probe, and MySQL DDL
+   implicitly commits.
 6. Limits are internally consistent, e.g. `max_result_rows` ≤ `max_rows_scanned`.
 7. `ASTROLAB_HASH_KEY` is set whenever `ip_strategy = "hash"`.
 8. The discovered report list, printed — so an empty registry is caught here rather than at the

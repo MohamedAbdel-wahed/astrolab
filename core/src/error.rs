@@ -305,6 +305,74 @@ impl From<std::io::ErrorKind> for IoKind {
     }
 }
 
+/// A file name made safe to print: every byte outside `[A-Za-z0-9._-]` (so `/`, control
+/// characters, spaces and non-ASCII) is replaced by `?`, and it is cut to 64 characters.
+///
+/// It exists because a file name found in a log directory is attacker-influenced text. Carrying
+/// one in an error as a plain `String` is exactly what `docs/security-and-limits.md` section 11
+/// withdrew; this type can only be built through [`SafeName::from_bytes`], so no absolute path
+/// (it would need a `/`) and no control character (log injection) can survive in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct SafeName(String);
+impl SafeName {
+    /// Longest rendered name, in characters.
+    pub const MAX_LEN: usize = 64;
+    /// Sanitises raw bytes (a file name need not be UTF-8) into a printable, separator-free label.
+    pub fn from_bytes(raw: &[u8]) -> Self {
+        let mut out = String::with_capacity(raw.len().min(Self::MAX_LEN));
+        for &b in raw.iter().take(Self::MAX_LEN) {
+            out.push(
+                if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+                    char::from(b)
+                } else {
+                    '?'
+                },
+            );
+        }
+        Self(out)
+    }
+    /// The sanitised label.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Why a file inside a configured source directory was refused. A closed set: no path, no OS text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PathRefusal {
+    /// The requested name is not a single plain file name: empty, `.`/`..`, a separator, a NUL,
+    /// or too long. This is the traversal case.
+    NameInvalid,
+    /// The name does not match the source's configured glob.
+    NotMatched,
+    /// The entry is a symbolic link. Symlinks are refused outright, including ones that point
+    /// back inside the directory, so behaviour is identical with and without `openat2`.
+    Symlink,
+    /// Resolution would leave the configured base directory.
+    OutsideBase,
+    /// The entry is not a regular file (a FIFO, socket, device or directory).
+    NotRegularFile,
+    /// The object that was opened is not the one that was checked: it was replaced in between.
+    IdentityChanged,
+    /// This platform has no implementation of the containment check, so nothing is opened.
+    PlatformUnsupported,
+}
+impl PathRefusal {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::NameInvalid => "not a plain file name",
+            Self::NotMatched => "does not match the source glob",
+            Self::Symlink => "is a symbolic link",
+            Self::OutsideBase => "resolves outside the configured base directory",
+            Self::NotRegularFile => "is not a regular file",
+            Self::IdentityChanged => "changed between check and open",
+            Self::PlatformUnsupported => "cannot be contained on this platform",
+        }
+    }
+}
+
 /// A safe failure. Payloads are checked identifiers, numbers, or closed enums;
 /// paths, credentials, raw row data, and OS error objects are structurally excluded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,6 +424,16 @@ pub enum Error {
     ProtocolVersionUnsupported,
     /// The configured engine is unavailable.
     EngineUnavailable,
+    /// A file in a configured source directory was refused by path containment. Carries the
+    /// source name and the sanitised relative file name, never an absolute path.
+    PathRefused {
+        /// Checked source name.
+        source: Ident,
+        /// Sanitised file name relative to the source's base directory.
+        file: SafeName,
+        /// Closed reason.
+        reason: PathRefusal,
+    },
     /// IO failure with no original OS error or path retained.
     IoError {
         /// Checked source name, never its path.
@@ -380,6 +458,7 @@ impl Error {
             Self::ResultTooLarge { .. } => "result_too_large",
             Self::ProtocolVersionUnsupported => "protocol_version_unsupported",
             Self::EngineUnavailable => "engine_unavailable",
+            Self::PathRefused { .. } => "path_refused",
             Self::IoError { .. } => "io_error",
         }
     }
@@ -395,6 +474,11 @@ impl Error {
             Self::SecurityNotConfigured => json!({"config_key":"security.source"}),
             Self::ResultTooLarge { value } => json!({"limit":"max_response_bytes","value":value}),
             Self::ProtocolVersionUnsupported => json!({"supported_versions":[1]}),
+            Self::PathRefused {
+                source,
+                file,
+                reason,
+            } => json!({"source":source,"file":file,"reason":reason}),
             Self::IoError { source, kind } => json!({"source":source,"kind":kind}),
             _ => json!({}),
         }
@@ -431,6 +515,17 @@ impl fmt::Display for Error {
                 f.write_str("unsupported protocol version; supported versions: 1")
             }
             Self::EngineUnavailable => f.write_str("configured engine is unavailable"),
+            Self::PathRefused {
+                source,
+                file,
+                reason,
+            } => write!(
+                f,
+                "{}:{} refused: {}",
+                source.as_str(),
+                file.as_str(),
+                reason.describe()
+            ),
             Self::IoError { source, .. } => write!(f, "IO failure for source {}", source.as_str()),
         }
     }

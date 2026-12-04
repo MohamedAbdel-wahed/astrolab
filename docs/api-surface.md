@@ -271,6 +271,9 @@ string-matches a message:
 | `limit_exceeded` | `LimitExceeded` | `Error::LimitExceeded { limit, value }` | `*astrolab.LimitError` |
 | `timeout` | `QueryTimeout` | `Error::Timeout` | `astrolab.ErrTimeout` |
 | `source_unknown` | `UnknownSource` | `Error::UnknownSource` | `astrolab.ErrUnknownSource` |
+| `path_refused` | `PathRefused` | `Error::PathRefused { source, file, reason }` | `*astrolab.PathRefusedError` |
+| `money_must_be_minor_units` | `InvalidMoney` | `Error::MoneyMustBeMinorUnits` | `astrolab.ErrInvalidMoney` |
+| `arithmetic_overflow` | `ArithmeticOverflow` | `Error::ArithmeticOverflow` | `astrolab.ErrArithmeticOverflow` |
 | `field_not_allowed` | `FieldNotAllowed` | `Error::FieldNotAllowed` | `astrolab.ErrFieldNotAllowed` |
 | `engine_unavailable` | `EngineUnavailable` | n/a (in-process) | `astrolab.ErrEngineUnavailable` |
 

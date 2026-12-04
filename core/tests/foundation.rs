@@ -83,6 +83,12 @@ fn errors_never_expose_secrets_or_paths() {
             source: ident("nginx"),
             kind: IoKind::PermissionDenied,
         },
+        // A hostile file name is sanitised into a separator-free label.
+        Error::PathRefused {
+            source: ident("nginx"),
+            file: astrolab::error::SafeName::from_bytes(b"../../etc/passwd\n\x1b[31m"),
+            reason: astrolab::error::PathRefusal::OutsideBase,
+        },
     ];
     for err in variants {
         for rendered in [err.to_string(), serde_json::to_string(&err).unwrap()] {

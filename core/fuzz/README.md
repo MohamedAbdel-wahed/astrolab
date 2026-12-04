@@ -1,4 +1,4 @@
-# Fuzzing the spec deserialiser
+# Fuzzing the spec deserialiser and the source parsers
 
 Constitution Principle VI requires a `cargo-fuzz` target for the spec parser. It lives here and
 is **not** part of the gates: `cargo-fuzz` instruments the build with libFuzzer's sanitizer
@@ -59,3 +59,24 @@ A crash file is raw bytes. Add it as a document under `spec/conformance/fixtures
 (if it is a rejected input) with a row in that directory's `README.md`, or as a case in
 `core/tests/wire_profile.rs` or `core/tests/differential.rs`, so the stable gates keep it
 fixed. A fuzzer-only regression is not a regression test.
+
+## Parser targets (Phase 2b)
+
+`fuzz_targets/{nginx,laravel,jsonl,ndjson}.rs` drive the four line parsers with arbitrary bytes.
+The first two input bytes are read as `max_record_bytes` (little-endian `u16`) so the size-cap
+boundary is explored along with the content. Each asserts that nothing panics and that
+`rows_scanned + skipped_lines` equals the independently counted number of lines.
+
+```bash
+cd core
+cargo +nightly fuzz run nginx   -- -max_len=65536 -max_total_time=300
+cargo +nightly fuzz run laravel -- -max_len=65536 -max_total_time=300
+cargo +nightly fuzz run jsonl   -- -max_len=65536 -max_total_time=300
+cargo +nightly fuzz run ndjson  -- -max_len=65536 -max_total_time=300
+```
+
+They are not gates (nightly only). The gating counterpart is `core/tests/parser_properties.rs`,
+which asserts the same invariants with `proptest` on every `cargo test`. The targets are known to
+compile on the pinned stable toolchain (`cargo check --manifest-path core/fuzz/Cargo.toml`), which
+is how they were checked here; **they have not been run under libFuzzer** (no nightly toolchain or
+`cargo-fuzz` in this environment).

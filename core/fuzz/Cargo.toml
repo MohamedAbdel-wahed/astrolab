@@ -25,3 +25,31 @@ path = "fuzz_targets/spec_from_slice.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "nginx"
+path = "fuzz_targets/nginx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "laravel"
+path = "fuzz_targets/laravel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonl"
+path = "fuzz_targets/jsonl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ndjson"
+path = "fuzz_targets/ndjson.rs"
+test = false
+doc = false
+bench = false
