@@ -1,0 +1,6 @@
+# Never commit state or keys.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+generated/
