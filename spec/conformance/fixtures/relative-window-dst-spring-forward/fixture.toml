@@ -1,0 +1,5 @@
+name = "relative-window-dst-spring-forward"
+description = "last={days:7} with daily buckets in America/New_York across the 2026-03-08 spring-forward transition. Pins core-side relative-window resolution (A3), bucket alignment, the frozen clock (A10) and DST-variable day lengths."
+spec_version = "1.0"
+requires = ["aggregate", "events", "ndjson", "relative_window", "bucket_day", "timezone_dst", "frozen_clock"]
+now = "2026-03-10T15:30:17Z"

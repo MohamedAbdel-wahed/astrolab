@@ -1,0 +1,52 @@
+{
+  "rows": [
+    {
+      "step": 1,
+      "event": "product_viewed",
+      "identities": 4,
+      "conversion_from_start": 1.0,
+      "conversion_from_previous": 1.0
+    },
+    {
+      "step": 2,
+      "event": "added_to_cart",
+      "identities": 3,
+      "conversion_from_start": 0.75,
+      "conversion_from_previous": 0.75
+    },
+    {
+      "step": 3,
+      "event": "order_paid",
+      "identities": 2,
+      "conversion_from_start": 0.5,
+      "conversion_from_previous": 0.6666666666666666
+    }
+  ],
+  "meta": {
+    "columns": [
+      {
+        "name": "step",
+        "type": "i64"
+      },
+      {
+        "name": "event",
+        "type": "string"
+      },
+      {
+        "name": "identities",
+        "type": "i64"
+      },
+      {
+        "name": "conversion_from_start",
+        "type": "f64"
+      },
+      {
+        "name": "conversion_from_previous",
+        "type": "f64"
+      }
+    ],
+    "rows_scanned": 15,
+    "skipped_lines": 0,
+    "skipped_null_identity": 0
+  }
+}

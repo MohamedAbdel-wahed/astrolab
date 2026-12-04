@@ -1,0 +1,82 @@
+# Conformance manifest.
+#
+# Every adapter's test suite reads this file, runs each listed fixture, and compares its
+# normalized output to the fixture's expected.json. An adapter that cannot run a fixture
+# declares the missing capability tag in its own skip list; it NEVER silently passes by
+# implementing a fixture partially (Constitution Principle III).
+#
+# Float comparison: relative tolerance 1e-9, absolute 1e-12 near zero (spec/v1/semantics.md §6).
+# MONEY columns are exact: compared as strings with NO tolerance (semantics.md §11).
+# Compared: rows, row ORDER, and the deterministic meta subset only.
+
+spec_version = "1.0"
+compare_meta = ["rows_scanned", "skipped_lines", "columns"]
+ignore_meta  = ["duration_ms", "cache_hit", "engine_version", "partitions_scanned", "rollup_used"]
+float_relative_tolerance = 1e-9
+float_absolute_tolerance = 1e-12
+
+[[fixture]]
+path = "fixtures/agg-daily-revenue-by-city"
+requires = ["aggregate", "events", "ndjson", "bucket_day", "sum", "group_by", "order_by", "skip_malformed_lines", "money_exact", "columns_meta"]
+
+[[fixture]]
+path = "fixtures/funnel-three-step"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_within"]
+
+[[fixture]]
+path = "fixtures/nginx-p95-slowest"
+requires = ["aggregate", "logs", "nginx_combined", "quantile_r7", "order_by", "limit", "skip_malformed_lines"]
+
+[[fixture]]
+path = "fixtures/funnel-abandon-then-convert"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_within", "funnel_best_attempt"]
+
+[[fixture]]
+path = "fixtures/funnel-duplicate-step-one-event"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_consume_once"]
+
+[[fixture]]
+path = "fixtures/funnel-duplicate-step-two-events"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_consume_once"]
+
+[[fixture]]
+path = "fixtures/funnel-equal-timestamps"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "ingest_seq_tiebreak"]
+
+[[fixture]]
+path = "fixtures/relative-window-africa-cairo"
+requires = ["aggregate", "events", "ndjson", "relative_window", "bucket_day", "timezone_offset", "frozen_clock"]
+now = "2026-12-04T09:30:17Z"   # frozen clock, decision A10
+
+[[fixture]]
+path = "fixtures/relative-window-dst-spring-forward"
+requires = ["aggregate", "events", "ndjson", "relative_window", "bucket_day", "timezone_dst", "frozen_clock"]
+now = "2026-03-10T15:30:17Z"   # frozen clock, decision A10
+
+[[fixture]]
+path = "fixtures/threshold-sliding-evasion"
+requires = ["threshold", "events", "ndjson", "threshold_sliding", "ingest_seq_tiebreak"]
+
+[[fixture]]
+path = "fixtures/threshold-tumbling-misses-evasion"
+requires = ["threshold", "events", "ndjson", "threshold_tumbling"]
+
+# Capability tags an adapter may declare unsupported, with the consequence of doing so.
+# An adapter skipping a tag must say so in its README; an undeclared skip fails CI.
+[capabilities]
+aggregate   = "required — no adapter may skip"
+events      = "required"
+logs        = "required"
+funnel      = "required"
+retention   = "required"
+threshold   = "required"
+database    = "optional — gated behind the sqlx cargo feature"
+parquet     = "required once compaction lands (Phase 2)"
+quantile_r7 = "required — nearest-rank is NOT an acceptable substitute, see semantics.md §3"
+money_exact = "required — money is exact i64 minor units; an f64 money path fails semantics.md §11"
+threshold_sliding = "required — tumbling alone is evadable; see threshold-sliding-evasion (A5)"
+relative_window   = "required — the core resolves time.last; adapters must not (A3/D16)"
+frozen_clock      = "required for any fixture carrying `now`; a wall clock makes it irreproducible (A10)"
+ingest_seq_tiebreak = "required — equal-timestamp ordering (D9)"
+timezone_dst      = "required — DST-correct bucket boundaries and variable day length"
+columns_meta = "required — meta.columns, incl. currency and scale, is part of the contract"

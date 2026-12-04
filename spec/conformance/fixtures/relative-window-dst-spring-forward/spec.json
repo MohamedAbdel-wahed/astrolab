@@ -1,0 +1,25 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "last": {
+      "days": 7
+    },
+    "bucket": "day",
+    "timezone": "America/New_York"
+  },
+  "query": {
+    "kind": "aggregate",
+    "events": [
+      "hit"
+    ],
+    "select": [
+      {
+        "as": "n",
+        "fn": "count"
+      }
+    ]
+  }
+}

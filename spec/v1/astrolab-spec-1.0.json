@@ -1,0 +1,1215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MohamedAbdel-wahed/astrolab/spec/v1/astrolab-spec-1.0.json",
+  "title": "Astrolab Query Spec v1.0",
+  "description": "Closed, strict schema for every query crossing an Astrolab adapter boundary. Callers never send SQL, expressions, closures or file paths. Unknown properties are rejected. Enforced twice: here, and in Rust with #[serde(deny_unknown_fields)].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "source",
+    "time",
+    "query"
+  ],
+  "properties": {
+    "spec_version": {
+      "description": "Exact spec version. An engine rejects any version it does not implement; it never best-effort parses.",
+      "const": "1.0"
+    },
+    "report": {
+      "description": "Name of the named report this spec came from. Advisory: used for cache keys, telemetry and error attribution. Never used to resolve files or code paths.",
+      "$ref": "#/$defs/identifier"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "time": {
+      "$ref": "#/$defs/time"
+    },
+    "query": {
+      "$ref": "#/$defs/query"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "output": {
+      "$ref": "#/$defs/output"
+    },
+    "cache": {
+      "$ref": "#/$defs/cache"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "description": "A field, dimension, measure or source name. Deliberately narrow: no spaces, quotes, operators, parentheses or wildcards can appear, so a name can never be read as an expression.",
+      "type": "string",
+      "pattern": "^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$"
+    },
+    "scalar": {
+      "description": "A comparison value. Strings are length-capped so a filter cannot carry a payload.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 512
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "description": "Where to read from. Always a NAME resolved against config by the engine; never a path, DSN, table expression or glob.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "events"
+            },
+            "name": {
+              "description": "Named event store from config. Omitted means the default store.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "logs"
+            },
+            "name": {
+              "description": "Named log source from config, e.g. \"nginx\". The engine resolves its base dir, parser and rotation policy from config alone.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "table"
+          ],
+          "properties": {
+            "kind": {
+              "const": "database"
+            },
+            "name": {
+              "description": "Named read-only connection from config.",
+              "$ref": "#/$defs/identifier"
+            },
+            "table": {
+              "description": "Must appear in that connection's configured table allowlist. Never interpolated: used to select a pre-registered, parameterised statement.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        }
+      ]
+    },
+    "time": {
+      "description": "Either an absolute window (from/to) or an unresolved relative one (`last`). Adapters never resolve a relative window and never do timezone arithmetic (D16/A3). `from` is inclusive, `to` exclusive.",
+      "oneOf": [
+        {
+          "title": "absolute window",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "field": {
+              "description": "Timestamp column. Omitted means the source's configured default (events: \"ts\"; nginx: \"time_local\").",
+              "$ref": "#/$defs/identifier"
+            },
+            "from": {
+              "description": "Inclusive lower bound, RFC 3339 with explicit offset.",
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            },
+            "to": {
+              "description": "Exclusive upper bound, RFC 3339 with explicit offset.",
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            },
+            "bucket": {
+              "description": "Time granularity. \"none\" collapses the whole window into one row.",
+              "enum": [
+                "none",
+                "minute",
+                "five_minutes",
+                "fifteen_minutes",
+                "hour",
+                "day",
+                "week",
+                "month",
+                "quarter",
+                "year"
+              ],
+              "default": "none"
+            },
+            "timezone": {
+              "description": "IANA zone name used for bucket boundaries. Validated against the tz database; an unknown zone is an error, never a silent fallback to UTC.",
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+./-]{0,63}$",
+              "default": "UTC"
+            },
+            "week_start": {
+              "enum": [
+                "monday",
+                "sunday"
+              ],
+              "default": "monday"
+            }
+          }
+        },
+        {
+          "title": "relative window, resolved by the core",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "last"
+          ],
+          "properties": {
+            "field": {
+              "description": "Timestamp column. Omitted means the source's configured default (events: \"ts\"; nginx: \"time_local\").",
+              "$ref": "#/$defs/identifier"
+            },
+            "last": {
+              "$ref": "#/$defs/relative_window"
+            },
+            "bucket": {
+              "description": "Time granularity. \"none\" collapses the whole window into one row.",
+              "enum": [
+                "none",
+                "minute",
+                "five_minutes",
+                "fifteen_minutes",
+                "hour",
+                "day",
+                "week",
+                "month",
+                "quarter",
+                "year"
+              ],
+              "default": "none"
+            },
+            "timezone": {
+              "description": "IANA zone name used for bucket boundaries. Validated against the tz database; an unknown zone is an error, never a silent fallback to UTC.",
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+./-]{0,63}$",
+              "default": "UTC"
+            },
+            "week_start": {
+              "enum": [
+                "monday",
+                "sunday"
+              ],
+              "default": "monday"
+            }
+          }
+        }
+      ]
+    },
+    "aggregate_fn": {
+      "enum": [
+        "count",
+        "count_distinct",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "quantile"
+      ]
+    },
+    "measure": {
+      "description": "One output column. A closed function set: there is no user-supplied expression anywhere. An optional per-measure filter allows a conditional subtotal (e.g. error count beside total count) without introducing expressions.",
+      "oneOf": [
+        {
+          "title": "count",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "as",
+            "fn"
+          ],
+          "properties": {
+            "as": {
+              "$ref": "#/$defs/identifier"
+            },
+            "fn": {
+              "const": "count"
+            },
+            "filter": {
+              "description": "Restricts THIS measure only. Still a closed filter tree: no arithmetic is introduced. Enables a total and a filtered subtotal in one scan.",
+              "$ref": "#/$defs/filter"
+            }
+          }
+        },
+        {
+          "title": "field aggregate",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "as",
+            "fn",
+            "field"
+          ],
+          "properties": {
+            "as": {
+              "$ref": "#/$defs/identifier"
+            },
+            "fn": {
+              "enum": [
+                "count_distinct",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "filter": {
+              "description": "Restricts THIS measure only. Still a closed filter tree: no arithmetic is introduced. Enables a total and a filtered subtotal in one scan.",
+              "$ref": "#/$defs/filter"
+            }
+          }
+        },
+        {
+          "title": "quantile",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "as",
+            "fn",
+            "field",
+            "q"
+          ],
+          "properties": {
+            "as": {
+              "$ref": "#/$defs/identifier"
+            },
+            "fn": {
+              "const": "quantile"
+            },
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "q": {
+              "description": "Quantile in (0,1), exclusive. q=0 and q=1 are min and max, which have their own functions. No precision constraint: `multipleOf` is evaluated in binary floating point and wrongly rejected valid values like 0.0003.",
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            },
+            "filter": {
+              "description": "Restricts THIS measure only. Still a closed filter tree: no arithmetic is introduced. Enables a total and a filtered subtotal in one scan.",
+              "$ref": "#/$defs/filter"
+            }
+          }
+        }
+      ]
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/identifier"
+        },
+        "as": {
+          "description": "Output column name. Omitted means the field name.",
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    },
+    "filter_leaf": {
+      "description": "A single comparison. The operator set is closed; no regex, LIKE pattern or raw predicate is accepted.",
+      "oneOf": [
+        {
+          "title": "scalar comparison",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "value"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte",
+                "contains",
+                "starts_with",
+                "ends_with"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/scalar"
+            }
+          }
+        },
+        {
+          "title": "set membership",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "values"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "op": {
+              "enum": [
+                "in",
+                "not_in"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/scalar"
+              }
+            }
+          }
+        },
+        {
+          "title": "range",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op",
+            "low",
+            "high"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "op": {
+              "const": "between"
+            },
+            "low": {
+              "$ref": "#/$defs/scalar"
+            },
+            "high": {
+              "$ref": "#/$defs/scalar"
+            }
+          }
+        },
+        {
+          "title": "nullness",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field",
+            "op"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/identifier"
+            },
+            "op": {
+              "enum": [
+                "is_null",
+                "is_not_null"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "filter_d1": {
+      "$ref": "#/$defs/filter_leaf"
+    },
+    "filter_d2": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/filter_leaf"
+        },
+        {
+          "$ref": "#/$defs/filter_all_d2"
+        },
+        {
+          "$ref": "#/$defs/filter_any_d2"
+        },
+        {
+          "$ref": "#/$defs/filter_not_d2"
+        }
+      ]
+    },
+    "filter_all_d2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "all"
+      ],
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d1"
+          }
+        }
+      }
+    },
+    "filter_any_d2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "any"
+      ],
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d1"
+          }
+        }
+      }
+    },
+    "filter_not_d2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "not"
+      ],
+      "properties": {
+        "not": {
+          "$ref": "#/$defs/filter_d1"
+        }
+      }
+    },
+    "filter_d3": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/filter_leaf"
+        },
+        {
+          "$ref": "#/$defs/filter_all_d3"
+        },
+        {
+          "$ref": "#/$defs/filter_any_d3"
+        },
+        {
+          "$ref": "#/$defs/filter_not_d3"
+        }
+      ]
+    },
+    "filter_all_d3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "all"
+      ],
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d2"
+          }
+        }
+      }
+    },
+    "filter_any_d3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "any"
+      ],
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d2"
+          }
+        }
+      }
+    },
+    "filter_not_d3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "not"
+      ],
+      "properties": {
+        "not": {
+          "$ref": "#/$defs/filter_d2"
+        }
+      }
+    },
+    "filter": {
+      "description": "Boolean tree over comparisons. At most THREE nested boolean combinators (all/any/not) above a leaf, i.e. 4 levels counting the leaf. The recursion is unrolled into filter_d1..filter_d4 so this schema and the Rust validator enforce the SAME bound rather than one trusting the other. A schema-valid filter therefore has at most 8^3 = 512 leaves; Rust enforces that cap independently because the Laravel Rust adapter calls the core in-process and may bypass this schema.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/filter_leaf"
+        },
+        {
+          "$ref": "#/$defs/filter_all_d4"
+        },
+        {
+          "$ref": "#/$defs/filter_any_d4"
+        },
+        {
+          "$ref": "#/$defs/filter_not_d4"
+        }
+      ]
+    },
+    "filter_all_d4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "all"
+      ],
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d3"
+          }
+        }
+      }
+    },
+    "filter_any_d4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "any"
+      ],
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/filter_d3"
+          }
+        }
+      }
+    },
+    "filter_not_d4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "not"
+      ],
+      "properties": {
+        "not": {
+          "$ref": "#/$defs/filter_d3"
+        }
+      }
+    },
+    "event_names": {
+      "description": "Event names to match. Omitted means every event in the window.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/identifier"
+      }
+    },
+    "order_by": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "description": "Must name an output column of THIS query kind: a measure `as`, a dimension output name, or a reserved column of the kind \u2014 `bucket` for aggregate (when bucketing), and for threshold `window_start`/`window_end` (tumbling) or `first_breach_at`/`peak` (sliding). Referential integrity is checked in Rust, the only place that knows the resolved column set.",
+            "$ref": "#/$defs/identifier"
+          },
+          "dir": {
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "default": "asc"
+          },
+          "nulls": {
+            "enum": [
+              "first",
+              "last"
+            ],
+            "default": "last"
+          }
+        }
+      }
+    },
+    "query": {
+      "description": "Exactly one analysis kind. Named analyses (funnel, retention, threshold) are first-class and typed rather than expressed as caller-supplied logic.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/query_aggregate"
+        },
+        {
+          "$ref": "#/$defs/query_funnel"
+        },
+        {
+          "$ref": "#/$defs/query_retention"
+        },
+        {
+          "$ref": "#/$defs/query_threshold"
+        }
+      ]
+    },
+    "query_aggregate": {
+      "title": "aggregate",
+      "description": "Group-and-measure. Covers daily revenue, slowest endpoints, error rate by endpoint and ad-hoc counts.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "select"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aggregate"
+        },
+        "events": {
+          "$ref": "#/$defs/event_names"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "select": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/measure"
+          }
+        },
+        "group_by": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/dimension"
+          }
+        },
+        "order_by": {
+          "$ref": "#/$defs/order_by"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      }
+    },
+    "query_funnel": {
+      "title": "funnel",
+      "description": "Ordered step completion within a time budget, per identity.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "steps",
+        "identity",
+        "within_seconds"
+      ],
+      "properties": {
+        "kind": {
+          "const": "funnel"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event"
+            ],
+            "properties": {
+              "event": {
+                "$ref": "#/$defs/identifier"
+              },
+              "filter": {
+                "$ref": "#/$defs/filter"
+              }
+            }
+          }
+        },
+        "identity": {
+          "description": "Field that identifies the actor across steps, e.g. \"user_id\".",
+          "$ref": "#/$defs/identifier"
+        },
+        "within_seconds": {
+          "description": "Maximum elapsed time from step 1 to the last completed step. 1 second to 30 days.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2592000
+        },
+        "mode": {
+          "description": "\"ordered\" requires steps in sequence by timestamp; \"any_order\" requires only that all occurred in the window.",
+          "enum": [
+            "ordered",
+            "any_order"
+          ],
+          "default": "ordered"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "group_by": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/dimension"
+          }
+        }
+      }
+    },
+    "query_retention": {
+      "title": "retention",
+      "description": "Cohort return behaviour at fixed offsets.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "cohort_event",
+        "identity",
+        "cohort_bucket",
+        "offsets"
+      ],
+      "properties": {
+        "kind": {
+          "const": "retention"
+        },
+        "cohort_event": {
+          "description": "Event that places an identity into a cohort, e.g. \"user_signed_up\".",
+          "$ref": "#/$defs/identifier"
+        },
+        "return_event": {
+          "description": "Event counted as a return. Omitted means the cohort event itself.",
+          "$ref": "#/$defs/identifier"
+        },
+        "identity": {
+          "$ref": "#/$defs/identifier"
+        },
+        "cohort_bucket": {
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
+        },
+        "offsets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365
+          }
+        },
+        "offset_unit": {
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ],
+          "default": "day"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        }
+      }
+    },
+    "query_threshold": {
+      "title": "threshold",
+      "description": "Windowed breach detection. Backs security()->failedLogins()->threshold(20)->perMinutes(10) without letting a caller express the rule itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "measure",
+        "window_seconds",
+        "op",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "threshold"
+        },
+        "events": {
+          "$ref": "#/$defs/event_names"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "measure": {
+          "$ref": "#/$defs/measure"
+        },
+        "group_by": {
+          "description": "The entity the threshold applies to, e.g. remote address or username.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/dimension"
+          }
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "window_mode": {
+          "description": "\"tumbling\": fixed windows aligned to the Unix epoch in UTC. \"sliding\": evaluated continuously over (t - window_seconds, t], which closes the pacing evasion tumbling leaves open (decision A5). Sliding is available on `threshold` only and, in v1, only for the `count` and `sum` measures, which are the ones a two-pointer scan computes in O(1) memory.",
+          "enum": [
+            "tumbling",
+            "sliding"
+          ],
+          "default": "tumbling"
+        },
+        "op": {
+          "enum": [
+            "gte",
+            "gt",
+            "lte",
+            "lt"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "order_by": {
+          "$ref": "#/$defs/order_by"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      }
+    },
+    "limits": {
+      "description": "Per-query resource request. A caller may only LOWER a limit; the engine clamps every value to its configured maximum and reports the effective value in result meta. Omitted fields take the configured default. Note that max_result_rows and max_group_cardinality bound the OUTPUT; max_distinct_states and max_partitions_scanned bound accumulated state and planning work respectively, which output caps do not constrain.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "max_memory_mb": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 65536
+        },
+        "max_rows_scanned": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000000
+        },
+        "max_result_rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "max_group_cardinality": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50000000
+        },
+        "max_distinct_states": {
+          "description": "Cap on accumulated aggregation state: distinct values tracked per count_distinct, funnel identities, retention cohort members, and live sliding windows. max_result_rows and max_group_cardinality bound OUTPUT; this bounds MEMORY, which they do not.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "max_partitions_scanned": {
+          "description": "Cap on date partitions a plan may open. Bounds PLANNING work, which every other limit measures only after rows are read.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      }
+    },
+    "output": {
+      "description": "How the result is delivered. Export destinations are a single sanitised filename, never a path: the engine joins it to the configured export directory.",
+      "oneOf": [
+        {
+          "title": "rows in the response",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format"
+          ],
+          "properties": {
+            "format": {
+              "const": "rows"
+            }
+          }
+        },
+        {
+          "title": "streamed export to file",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format",
+            "filename"
+          ],
+          "properties": {
+            "format": {
+              "enum": [
+                "csv",
+                "parquet",
+                "ndjson"
+              ]
+            },
+            "filename": {
+              "description": "One path component. No separators, no \"..\", no leading dot. Resolved inside the configured export dir and written 0640.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+              "not": {
+                "pattern": "\\.\\."
+              }
+            },
+            "compression": {
+              "enum": [
+                "none",
+                "gzip",
+                "zstd"
+              ],
+              "default": "none"
+            },
+            "overwrite": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ttl_seconds"
+      ],
+      "properties": {
+        "ttl_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2592000
+        },
+        "refresh": {
+          "description": "true bypasses a stored entry and rewrites it.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "relative_window": {
+      "description": "An unresolved relative window. Exactly one unit. The CORE resolves it in `time.timezone` (decision A3) so that the core is the only time authority and adapters perform no calendar arithmetic. The resolved range is reported in `meta.effective_window`.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 525600
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        },
+        "weeks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 520
+        },
+        "months": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "title": "events[] applies only to an event source",
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "logs",
+                  "database"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "query": {
+            "not": {
+              "required": [
+                "events"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "funnel and retention are event analyses",
+      "if": {
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "funnel",
+                  "retention"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "events"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "sliding threshold windows support only count and sum in v1",
+      "if": {
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "required": [
+              "kind",
+              "window_mode"
+            ],
+            "properties": {
+              "kind": {
+                "const": "threshold"
+              },
+              "window_mode": {
+                "const": "sliding"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "query": {
+            "properties": {
+              "measure": {
+                "properties": {
+                  "fn": {
+                    "enum": [
+                      "count",
+                      "sum"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+name = "funnel-duplicate-step-two-events"
+description = "Steps [x, x] with two distinct x events 30 minutes apart. Both steps are satisfied, confirming that repeated-event funnels work when enough distinct events exist."
+spec_version = "1.0"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_consume_once"]

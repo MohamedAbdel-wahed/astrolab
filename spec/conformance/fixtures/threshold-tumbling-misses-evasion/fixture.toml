@@ -1,0 +1,4 @@
+name = "threshold-tumbling-misses-evasion"
+description = "Identical input to threshold-sliding-evasion, with window_mode tumbling. Expected output is ZERO rows, pinning the evasion that motivates sliding."
+spec_version = "1.0"
+requires = ["threshold", "events", "ndjson", "threshold_tumbling"]

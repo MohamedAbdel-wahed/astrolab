@@ -1,0 +1,29 @@
+{
+  "rows": [],
+  "meta": {
+    "columns": [
+      {
+        "name": "window_start",
+        "type": "timestamp"
+      },
+      {
+        "name": "window_end",
+        "type": "timestamp"
+      },
+      {
+        "name": "remote_addr",
+        "type": "string"
+      },
+      {
+        "name": "failures",
+        "type": "i64"
+      },
+      {
+        "name": "breached",
+        "type": "bool"
+      }
+    ],
+    "rows_scanned": 43,
+    "skipped_lines": 0
+  }
+}

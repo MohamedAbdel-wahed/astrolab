@@ -1,0 +1,5 @@
+name = "relative-window-africa-cairo"
+description = "last={days:3} with daily buckets in Africa/Cairo (+02:00 in December). Every bucket boundary is two hours off UTC midnight, so a UTC-bucketing implementation produces different counts."
+spec_version = "1.0"
+requires = ["aggregate", "events", "ndjson", "relative_window", "bucket_day", "timezone_offset", "frozen_clock"]
+now = "2026-12-04T09:30:17Z"

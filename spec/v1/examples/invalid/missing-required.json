@@ -1,0 +1,24 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "query": {
+    "kind": "aggregate",
+    "events": [
+      "order_paid"
+    ],
+    "select": [
+      {
+        "as": "amount_sum",
+        "fn": "sum",
+        "field": "amount"
+      }
+    ],
+    "group_by": [
+      {
+        "field": "city"
+      }
+    ]
+  }
+}

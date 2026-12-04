@@ -1,0 +1,45 @@
+{
+  "rows": [
+    {
+      "step": 1,
+      "event": "a",
+      "identities": 2,
+      "conversion_from_start": 1.0,
+      "conversion_from_previous": 1.0
+    },
+    {
+      "step": 2,
+      "event": "b",
+      "identities": 1,
+      "conversion_from_start": 0.5,
+      "conversion_from_previous": 0.5
+    }
+  ],
+  "meta": {
+    "columns": [
+      {
+        "name": "step",
+        "type": "i64"
+      },
+      {
+        "name": "event",
+        "type": "string"
+      },
+      {
+        "name": "identities",
+        "type": "i64"
+      },
+      {
+        "name": "conversion_from_start",
+        "type": "f64"
+      },
+      {
+        "name": "conversion_from_previous",
+        "type": "f64"
+      }
+    ],
+    "rows_scanned": 4,
+    "skipped_lines": 0,
+    "skipped_null_identity": 0
+  }
+}

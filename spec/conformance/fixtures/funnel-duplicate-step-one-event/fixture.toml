@@ -1,0 +1,4 @@
+name = "funnel-duplicate-step-one-event"
+description = "Steps [x, x] with a single x event. Each event is consumed at most once, so one event cannot satisfy both steps: step 2 is 0."
+spec_version = "1.0"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_consume_once"]

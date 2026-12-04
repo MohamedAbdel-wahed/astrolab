@@ -1,0 +1,32 @@
+# Documented event and log source defaults. Optional database sources require explicit configuration.
+[sources.events]
+kind      = "events"
+queryable = []          # empty = allow any property; a non-empty list is a strict allowlist
+on_invalid_money = "error"   # error | skip_record | null. default error: a silently nulled
+                             # money value understates revenue, the worst available outcome
+
+# Money fields are declared here and NOWHERE else. A spec cannot make a field money, and
+# cannot make a money field inexact. Values are ALWAYS integer minor units: 45075 = 450.75 EGP.
+[sources.events.money.amount]
+currency = "EGP"
+scale    = 2            # minor unit is 1/10^scale of the currency unit
+
+[sources.nginx]
+kind       = "logs"
+parser     = "nginx_combined_request_time"
+base_dir   = "/var/log/nginx"      # canonicalised; traversal and symlink escape rejected
+glob       = "access.log*"
+timezone   = "UTC"
+unmatched_endpoint = "(other)"     # or "path" to keep the raw path
+
+[[sources.nginx.endpoint_rules]]   # path templates, NOT regexes. compiled once at load.
+match = "/users/:id"
+[[sources.nginx.endpoint_rules]]
+match = "/orders/:id/items/:item_id"
+
+[sources.app_log]
+kind     = "logs"
+parser   = "laravel"               # or "jsonl" for Laravel Rust / Go apps
+base_dir = "storage/logs"
+glob     = "laravel*.log"
+

@@ -1,0 +1,4 @@
+name = "funnel-three-step"
+description = "Three-step ordered checkout funnel within 1 day over 4 identities: 2 complete, 1 fails ordering, 1 exceeds within_seconds."
+spec_version = "1.0"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_within"]

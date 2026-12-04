@@ -1,0 +1,34 @@
+{
+  "rows": [
+    {
+      "bucket": "2026-12-02T00:00:00+02:00",
+      "n": 2
+    },
+    {
+      "bucket": "2026-12-03T00:00:00+02:00",
+      "n": 1
+    },
+    {
+      "bucket": "2026-12-04T00:00:00+02:00",
+      "n": 1
+    }
+  ],
+  "meta": {
+    "columns": [
+      {
+        "name": "bucket",
+        "type": "timestamp"
+      },
+      {
+        "name": "n",
+        "type": "i64"
+      }
+    ],
+    "effective_window": {
+      "from": "2026-12-01T22:00:00Z",
+      "to": "2026-12-04T09:30:00Z"
+    },
+    "rows_scanned": 6,
+    "skipped_lines": 0
+  }
+}

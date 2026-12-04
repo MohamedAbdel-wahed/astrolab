@@ -1,0 +1,23 @@
+{
+  "rows": [
+    {
+      "endpoint": "/api/search",
+      "p95_request_time": 1.3,
+      "requests": 5
+    },
+    {
+      "endpoint": "/api/orders",
+      "p95_request_time": 1.0,
+      "requests": 11
+    },
+    {
+      "endpoint": "/health",
+      "p95_request_time": 0.0038,
+      "requests": 3
+    }
+  ],
+  "meta": {
+    "rows_scanned": 19,
+    "skipped_lines": 1
+  }
+}

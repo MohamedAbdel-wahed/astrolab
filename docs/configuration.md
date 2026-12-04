@@ -1,0 +1,190 @@
+# Configuration reference
+
+Config is the **only** place a path, a credential, a limit, or an allowlist is named. A caller
+can influence nothing here. Every default below is the secure default; nothing becomes less safe
+if an operator never opens this file.
+
+The three adapters express the same configuration in their framework's idiom:
+`config/astrolab.php`, an `#[derive(Section)]` struct plus `.env` (Laravel Rust has no publishable
+config file — see `docs/upstream-versions.md`), and `config/astrolab.go` for Goravel. The engine
+itself reads `astrolab.toml`. All four map onto the same keys, shown here as TOML.
+
+```toml
+# ─── Engine binary ──────────────────────────────────────────────────────────────
+[engine]
+binary          = "storage/astrolab/bin/astrolab"
+version         = "0.1.0"          # pinned; never "latest"
+sha256          = "…"              # verified before the binary is made executable
+signature       = "…"              # cosign or minisign; verification cannot be disabled
+mode            = "auto"           # auto = daemon if reachable, else CLI. never silently neither
+socket          = "storage/astrolab/astrolab.sock"   # created 0600, mode set before bind()
+connect_timeout_ms = 250
+
+# ─── Storage ────────────────────────────────────────────────────────────────────
+[storage]
+root        = "storage/astrolab"   # doctor FAILS if this resolves under a web-served root
+dir_mode    = "0750"
+file_mode   = "0640"
+export_dir  = "storage/astrolab/exports"
+retention_days_raw      = 14       # raw NDJSON kept this long after compaction
+retention_days_parquet  = 400
+retention_days_rollup   = 1100
+
+# ─── Resource limits (the authority; a caller may only lower these) ─────────────
+[limits]
+timeout_ms              = 5000
+max_memory_mb           = 1024
+max_rows_scanned        = 50_000_000
+max_result_rows         = 10_000
+max_group_cardinality   = 100_000
+max_concurrent_queries  = 4
+max_spec_bytes          = 262_144   # checked on raw bytes BEFORE parsing
+max_record_bytes        = 1_048_576 # a single log line / event record. A row-count batch bound
+                                    # does NOT bound bytes: one unterminated multi-GB line would
+                                    # OOM before any batch check ran. Over-long records are
+                                    # skipped and counted in skipped_lines.
+max_distinct_states     = 10_000_000 # accumulated aggregation state (count_distinct sets, funnel
+                                     # identities, cohort members, live sliding windows)
+max_partitions_scanned  = 5_000      # bounds PLANNING work: an all-time window with
+                                     # bucket=minute could otherwise plan ~3.65M partitions
+max_response_bytes      = 8_388_608 # a larger result errors; it is never truncated silently
+
+# ─── Ingest ─────────────────────────────────────────────────────────────────────
+[ingest]
+flush                  = "request_end"   # terminable middleware / buffered channel / goroutine
+max_properties         = 64
+max_value_bytes        = 1024
+max_event_bytes        = 8192
+on_oversize            = "truncate_and_warn"   # never "throw": analytics must not break checkout
+
+[ingest.privacy]
+ip_strategy    = "truncate"   # redact | truncate | hash
+hash_key_env   = "ASTROLAB_HASH_KEY"   # HMAC key; a bare hash of an IPv4 is trivially reversible
+redact_emails  = true
+redact_phones  = true
+
+# ─── Sources: named, path-resolved here and nowhere else ────────────────────────
+[sources.events]
+kind      = "events"
+queryable = []          # empty = allow any property; a non-empty list is a strict allowlist
+on_invalid_money = "error"   # error | skip_record | null. default error: a silently nulled
+                             # money value understates revenue, the worst available outcome
+
+# Money fields are declared here and NOWHERE else. A spec cannot make a field money, and
+# cannot make a money field inexact. Values are ALWAYS integer minor units: 45075 = 450.75 EGP.
+[sources.events.money.amount]
+currency = "EGP"
+scale    = 2            # minor unit is 1/10^scale of the currency unit
+
+[sources.nginx]
+kind       = "logs"
+parser     = "nginx_combined_request_time"
+base_dir   = "/var/log/nginx"      # canonicalised; traversal and symlink escape rejected
+glob       = "access.log*"
+timezone   = "UTC"
+unmatched_endpoint = "(other)"     # or "path" to keep the raw path
+
+[[sources.nginx.endpoint_rules]]   # path templates, NOT regexes. compiled once at load.
+match = "/users/:id"
+[[sources.nginx.endpoint_rules]]
+match = "/orders/:id/items/:item_id"
+
+[sources.app_log]
+kind     = "logs"
+parser   = "laravel"               # or "jsonl" for Laravel Rust / Go apps
+base_dir = "storage/logs"
+glob     = "laravel*.log"
+
+[sources.reporting]                # optional, requires the sqlx cargo feature
+kind    = "database"
+dsn_env = "ASTROLAB_REPORTING_DSN" # read-only credentials; doctor verifies by attempting a
+                                   # write inside an always-rolled-back transaction
+tables  = { orders = ["id", "created_at", "amount", "city"] }   # table AND column allowlist
+
+# ─── security() presets: without these, security() has no defined meaning ───────
+[security]
+source = "app_log"                 # unset => security() fails with security_not_configured
+
+[security.failed_logins]
+outcome_field = "outcome"
+failed_value  = "failed"
+actor_field   = "remote_addr"
+window_mode   = "sliding"          # sliding, so 19-per-window pacing cannot evade a threshold
+
+# ─── Reports and cache ──────────────────────────────────────────────────────────
+[reports]
+path        = "app/Reports"        # PHP; Rust and Go register explicitly
+auto_discover = true
+
+[cache]
+store       = "default"            # the host framework's cache
+default_ttl = 0                    # 0 = no caching unless a call asks with cached(n)
+key_prefix  = "astrolab"
+resolution  = 60                   # seconds. A relative window's `to` is floored to this, so
+                                   # repeated lastDays(30) calls share a key (decision A8).
+                                   # 0 disables flooring: always fresh, never a cache hit.
+
+# ─── Dashboard: off by default, gated when on ───────────────────────────────────
+[dashboard]
+enabled    = false
+path       = "/astrolab"
+gate       = "viewAstrolab"        # no token-in-query-string mode exists
+```
+
+## The currency minor-unit convention
+
+**A money value is always an integer count of minor units.** `450` is **4.50**, not 450.00.
+`450.75` is written `45075`. There is no implicit scaling anywhere in the system.
+
+This is stated here, enforced at ingest (`track()` rejects a float for a declared money field
+with `money_must_be_minor_units`), and carried through to the wire format as a JSON **string**
+so that no language's JSON parser can round it. Full rules: `spec/v1/semantics.md §11`.
+
+The reason the convention is blunt rather than forgiving: if `450` meant major units in one
+adapter and minor units in another, every revenue figure would be wrong by 100x **and all three
+adapters would still agree with each other** — so the conformance suite would pass. A convention
+that conformance cannot catch has to be impossible to get wrong by construction instead.
+
+`scale` is per field, not global, so an app recording both EGP (scale 2) and a zero-decimal
+currency such as JPY (scale 0) declares each separately. `astrolab:doctor` prints every declared
+money field with its currency and scale.
+
+## Cache keys
+
+A cache key is a hash over: spec version, the fully normalised spec document, the resolved
+source configuration fingerprint, and the engine version. Three consequences worth stating:
+
+- Changing a source's `endpoint_rules` changes the fingerprint and therefore invalidates cached
+  results that those rules affected. A stale cached answer after a config change would be a
+  silent wrong number.
+- **The key hashes the RESOLVED window, never an unfloored one.** An early draft floored only the
+  key, which the Phase 1 review showed to be a correctness bug: two `lastDays(1)` calls thirty
+  minutes apart cover genuinely different windows with genuinely different counts, yet floored to
+  the same key — the second call would be served the first call's answer. A wrong number, not a
+  stale one.
+
+  Under decision A3 the **core** resolves a relative window, flooring `to` to `cache.resolution`
+  (A8) and aligning `from` to the bucket boundary in `time.timezone`. The key hashes that resolved
+  range, so key and answer always describe the same window. `meta.effective_window` reports it. A
+  caller wanting maximum freshness sets `cache.resolution = 0` or passes explicit `between()`
+  instants.
+- The key is computed from the normalised spec, so two adapters that build the same query from
+  different idioms share a cache entry. That is intentional and is itself a conformance check:
+  if PHP and Go disagree on the key, they disagree on the spec.
+
+## What `astrolab:doctor` checks
+
+Each is a real check that fails loudly, not a printed reminder:
+
+1. Binary present, executable, version matches `engine.version`, SHA256 and signature verify.
+2. `storage.root` exists, has the configured modes, and does **not** resolve under a web root.
+3. Socket, when daemon mode is active: exists, is mode 0600, owned by the app user, and answers
+   a `ping` with a compatible `protocol_version`.
+4. Every configured source's `base_dir` exists, canonicalises inside itself, and is readable.
+5. Database connections, when configured: reachable, and **genuinely read-only** (verified by an
+   always-rolled-back write attempt, not by trusting the config).
+6. Limits are internally consistent, e.g. `max_result_rows` ≤ `max_rows_scanned`.
+7. `ASTROLAB_HASH_KEY` is set whenever `ip_strategy = "hash"`.
+8. The discovered report list, printed — so an empty registry is caught here rather than at the
+   first failing dashboard.
+9. Scheduler entries for compaction and rollups are registered.

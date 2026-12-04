@@ -1,0 +1,44 @@
+{
+  "spec_version": "1.0",
+  "report": "nginx_error_rate",
+  "source": {
+    "kind": "logs",
+    "name": "nginx"
+  },
+  "time": {
+    "from": "2026-12-03T00:00:00Z",
+    "to": "2026-12-04T00:00:00Z",
+    "bucket": "none",
+    "timezone": "UTC"
+  },
+  "query": {
+    "kind": "aggregate",
+    "select": [
+      {
+        "as": "requests",
+        "fn": "count"
+      },
+      {
+        "as": "errors",
+        "fn": "count",
+        "filter": {
+          "field": "status",
+          "op": "gte",
+          "value": 400
+        }
+      }
+    ],
+    "group_by": [
+      {
+        "field": "path",
+        "as": "endpoint"
+      }
+    ],
+    "order_by": [
+      {
+        "key": "errors",
+        "dir": "desc"
+      }
+    ]
+  }
+}

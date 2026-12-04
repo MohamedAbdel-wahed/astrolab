@@ -1,0 +1,15 @@
+{"ts":"2026-11-09T22:00:00Z","event":"product_viewed","user_id":"u3"}
+{"ts":"2026-11-10T08:00:00Z","event":"added_to_cart","user_id":"u3"}
+{"ts":"2026-11-10T08:10:00Z","event":"product_viewed","user_id":"u3"}
+{"ts":"2026-11-10T08:20:00Z","event":"order_paid","user_id":"u3"}
+{"ts":"2026-11-10T07:00:00Z","event":"product_viewed","user_id":"u4"}
+{"ts":"2026-11-10T07:30:00Z","event":"added_to_cart","user_id":"u4"}
+{"ts":"2026-11-10T09:00:00Z","event":"product_viewed","user_id":"u1"}
+{"ts":"2026-11-10T09:05:00Z","event":"added_to_cart","user_id":"u1"}
+{"ts":"2026-11-10T09:30:00Z","event":"order_paid","user_id":"u1"}
+{"ts":"2026-11-10T09:50:00Z","event":"product_viewed","user_id":"u1"}
+{"ts":"2026-11-10T14:00:00Z","event":"product_viewed","user_id":"u2"}
+{"ts":"2026-11-10T14:00:30Z","event":"page_loaded","user_id":"u2"}
+{"ts":"2026-11-10T14:10:00Z","event":"added_to_cart","user_id":"u2"}
+{"ts":"2026-11-11T08:00:00Z","event":"order_paid","user_id":"u4"}
+{"ts":"2026-11-11T10:00:00Z","event":"order_paid","user_id":"u2"}

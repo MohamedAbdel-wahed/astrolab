@@ -1,0 +1,4 @@
+name = "funnel-abandon-then-convert"
+description = "u1 abandons a first attempt then completes a second within the budget; u2's order_paid is 3h after its start and exceeds within_seconds=3600. Pins D8(b) against first-match semantics."
+spec_version = "1.0"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "funnel_within", "funnel_best_attempt"]

@@ -1,0 +1,4 @@
+name = "nginx-p95-slowest"
+description = "p95 request_time and request count per endpoint from an nginx combined-format log with request_time appended; one unparseable line is skipped."
+spec_version = "1.0"
+requires = ["aggregate", "logs", "nginx_combined_request_time", "quantile", "quantile_linear_r7", "group_by", "order_by", "limit", "skip_malformed_lines"]

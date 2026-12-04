@@ -1,0 +1,4 @@
+name = "funnel-equal-timestamps"
+description = "Two identities each have both step events at an identical timestamp, distinguished only by ingest_seq. u1's seq order allows the chain; u2's does not. Pins D9."
+spec_version = "1.0"
+requires = ["funnel", "events", "ndjson", "funnel_ordered", "ingest_seq_tiebreak"]

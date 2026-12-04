@@ -1,0 +1,19 @@
+{
+  "spec_version": "1.0",
+  "source": { "kind": "events" },
+  "time": {
+    "from": "2026-11-04T00:00:00Z",
+    "to": "2026-12-04T00:00:00Z"
+  },
+  "query": {
+    "kind": "funnel",
+    "steps": [
+      { "event": "product_viewed" },
+      { "event": "added_to_cart" },
+      { "event": "order_paid" }
+    ],
+    "identity": "user_id",
+    "within_seconds": 86400,
+    "mode": "ordered"
+  }
+}

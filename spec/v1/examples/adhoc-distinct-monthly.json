@@ -1,0 +1,17 @@
+{
+  "spec_version": "1.0",
+  "source": { "kind": "events" },
+  "time": {
+    "from": "2026-01-01T00:00:00Z",
+    "to": "2027-01-01T00:00:00Z",
+    "bucket": "month",
+    "timezone": "UTC"
+  },
+  "query": {
+    "kind": "aggregate",
+    "filter": { "field": "city", "op": "eq", "value": "Cairo" },
+    "select": [
+      { "as": "user_id_count_distinct", "fn": "count_distinct", "field": "user_id" }
+    ]
+  }
+}

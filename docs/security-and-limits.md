@@ -1,0 +1,343 @@
+# Security and resource limits design
+
+Posture: **the caller is not trusted, and the adapter is not trusted either.** Every control
+below is enforced in the Rust core or the engine. An adapter may add a friendly early error,
+but no control's only implementation lives in PHP, Go, or an adapter crate. If a control were
+adapter-side, three adapters would mean three places to forget it.
+
+## Threat model
+
+Who the attacker is, in order of likelihood:
+
+1. **A web request that reaches `track()` or a report call** with attacker-controlled property
+   values, filter values, event names, or a crafted report name.
+2. **An application developer** who writes a report class, possibly carelessly. They are
+   semi-trusted: they can choose fields and sources, but must not be able to read arbitrary
+   files, run SQL, or exhaust the host.
+3. **A local user on the same host** probing the daemon socket, the storage directory, or an
+   exported file.
+4. **A malicious or corrupt log file / event file** — the primary fuzzing target.
+5. **The network**, only during binary download.
+
+Explicitly out of scope: a compromised app-user account (it already owns the data), and
+side-channel timing on aggregate results.
+
+## 1. No arbitrary SQL or expressions
+
+The spec is a closed schema. There is no field in it that accepts an expression, a predicate, a
+format string, a template, a regex, or a callback. Verified twice:
+
+- **JSON Schema** (`spec/v1/astrolab-spec-1.0.json`): every object is
+  `additionalProperties: false`; every operator, function, bucket and format is an `enum` or
+  `const`.
+- **Rust**: the same shapes as `#[serde(deny_unknown_fields)]` enums and structs. Unknown
+  variants fail deserialisation; they are not skipped.
+
+Max spec size is **256 KiB**, checked on the raw bytes *before* parsing. A larger spec is
+rejected without being deserialised, so a parse bomb never gets a parser.
+
+Filter depth is bounded at **4** and the bound is enforced in *both* validators, not in one
+that the other trusts. The JSON Schema achieves this by unrolling the recursion into
+`filter_d1..filter_d4` rather than using an unbounded `$ref` cycle. A schema-valid filter has at
+most 512 leaves by construction; Rust enforces the 512-leaf cap independently because the
+Laravel Rust adapter calls the core in-process and may bypass JSON Schema validation entirely.
+
+Projected arithmetic is deliberately absent. `errorRate()` is **not** a division in the spec;
+the engine returns a total and an error count and the adapter divides. Adding expression
+support later would reopen exactly the hole this design closes, so it is a MAJOR spec change
+requiring explicit sign-off, not a feature request.
+
+## 2. Field names and property allowlists
+
+Every identifier in a spec must match:
+
+```
+^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$
+```
+
+No spaces, quotes, semicolons, parentheses, operators, hyphens, or wildcards can appear. A name
+like `amount; DROP TABLE users--` fails at the schema layer before any planner sees it. Negative
+fixtures for exactly this are in `spec/v1/examples/invalid/`.
+
+The regex is necessary but not sufficient — it stops injection, not over-reach. So config may
+also carry a per-source **allowlist of queryable properties**:
+
+```php
+'sources' => [
+    'events' => [
+        'queryable' => ['city', 'country', 'plan', 'amount', 'user_id'],   // null = allow any
+    ],
+],
+```
+
+When set, a field outside it returns `field_not_allowed` naming the field (safe: the caller
+supplied it) and **not** the allowlist contents (which would be an information leak about the
+schema). Dotted names are checked against the allowlist by full path, so allowing `props.city`
+does not allow `props.card.number`.
+
+## 3. Callers never pass paths
+
+Sources are **named** in config. A spec carries `{"kind":"logs","name":"nginx"}`; config maps
+`nginx` to a base directory, a parser, and a glob. Resolution:
+
+1. Look up the name in config. An unknown name is `source_unknown`. No fallback, no guessing.
+2. Join the configured base dir with the discovered file name.
+3. Canonicalise the result with full symlink resolution.
+4. Assert the canonical path is a **prefix-match on a path-component boundary** of the
+   canonical base dir. `"/var/log/nginx-evil"` must not pass a check against
+   `"/var/log/nginx"`, which a naive `starts_with` would allow.
+5. Re-check after opening, by comparing the opened file descriptor's device and inode to the
+   stat of the path that was checked, so a symlink swapped between check and open (TOCTOU)
+   is caught rather than followed.
+
+Step 5 matters because steps 3–4 alone are a classic check-then-open race. **But an inode
+recheck is an identity check, not a provenance check**, and the review was right that it does not
+by itself exclude a hard link into the base dir or a bind mount of an outside directory. Those
+need privileges the remote attacker in this threat model does not have, so they are documented
+limits of the containment model rather than claimed defences. Where the platform offers it,
+`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` is used, which enforces containment in the
+kernel and removes the race entirely; the userspace path above is the portable fallback.
+
+Crucially, the identity saved for comparison is the one captured **before** the open, not a fresh
+stat of the same pathname afterwards — a fresh stat would observe the attacker's substituted
+object and agree with itself.
+
+### Exports
+
+`output.filename` is schema-constrained to a single path component with no separators and no
+`..`, then resolved **relative to a directory file descriptor** for the export dir, opened once
+with `O_DIRECTORY | O_NOFOLLOW` and held. This is what defeats a swapped *parent* component:
+`O_NOFOLLOW` on the final component does nothing if `exports/` itself became a symlink between
+the check and the create, so the final component is never resolved through a fresh pathname walk.
+
+Both branches are specified, because the earlier "`O_NOFOLLOW | O_EXCL` unless `overwrite` was
+requested" left the overwrite case undefined — and if it dropped both flags it would follow a
+symlink at the target and truncate whatever it pointed at:
+
+- **`overwrite: false`** — `openat(dirfd, name, O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY, 0640)`.
+- **`overwrite: true`** — write to a temp name in the same directory with the same flags, then
+  `renameat` over the target. **In-place truncation never happens**, so a symlink at the target
+  is replaced rather than followed. This also makes an export atomic: a reader sees the old file
+  or the complete new one.
+
+Exports are also **published atomically on success only.** A partial export is never visible: if
+a limit trips midway, the temp file is unlinked and nothing is renamed into place. The earlier
+design would have left a truncated CSV containing the rows written before the error.
+
+## 4. Database access
+
+Optional `sqlx` cargo feature. When enabled:
+
+- Credentials come from config and must be **read-only**. `astrolab:doctor` checks this by
+  querying the server's own grant tables — `information_schema.table_privileges` /
+  `has_table_privilege()` — for INSERT/UPDATE/DELETE/DDL on the configured tables, and **fails**
+  (not warns) if any is present.
+
+  **Correction (Phase 1 review).** The earlier design probed by attempting a scratch write inside
+  a rolled-back transaction. That was weaker than advertised in two ways the review named: a role
+  can hold `UPDATE` on `orders` while lacking rights to create the scratch object, so the probe
+  passes while the role is writable; and "always rolls back" is not generally true — MySQL DDL
+  implicitly commits, so the probe itself could have been a write. Grant inspection answers the
+  actual question and mutates nothing.
+- Enforcement does not rest on the check: the session additionally sets a read-only transaction
+  characteristic (`SET TRANSACTION READ ONLY` / `default_transaction_read_only`), so a write is
+  refused by the server even if a grant was missed.
+- Only connections, tables and columns named in config are reachable; the spec's `table` is used
+  to *select* a pre-registered statement, never to build one.
+- Every value is a bound parameter. No identifier is ever interpolated; identifiers come from
+  the config allowlist and are quoted by the driver's own identifier quoting.
+- Reads are chunked with a keyset cursor and a `LIMIT` per chunk, so a large table streams
+  rather than materialising.
+- A statement timeout is set on the session, so a slow query is cut server-side as well as by
+  the engine's own timeout.
+
+## 5. Resource limits
+
+Six limits, all configured with defaults, all clamped: **a caller may only lower a limit, never
+raise one above the configured maximum.** The effective value after clamping is reported in
+`meta.effective_limits` so a caller learns its request was narrowed rather than silently
+receiving a different answer.
+
+| Limit | Default | Enforcement | On breach |
+| --- | --- | --- | --- |
+| `timeout_ms` | 5 000 | Watchdog + cancellation token polled by the streaming loop | `timeout` |
+| `max_memory_mb` | 1 024 | Polars streaming budget + allocator accounting checked per batch | `limit_exceeded` |
+| `max_rows_scanned` | 50 000 000 | Counter incremented per batch, checked before the next batch | `limit_exceeded` |
+| `max_result_rows` | 10 000 | Checked as rows are emitted | `limit_exceeded` |
+| `max_group_cardinality` | 100 000 | Group-key count checked during aggregation, not after | `limit_exceeded` |
+| `max_concurrent_queries` | 4 | Semaphore acquired before planning, with a bounded acquire timeout | `too_busy` |
+| `max_record_bytes` | 1 MiB | Checked by the reader per record, before allocation | skipped, counted |
+| `max_distinct_states` | 10 M | Checked as distinct/identity/window state grows | `limit_exceeded` |
+| `max_partitions_scanned` | 5 000 | Checked during planning, before any row is read | `limit_exceeded` |
+
+The last three exist because the first six bound **syntax and output**, not accumulated state or
+planning work. The review built a 250 KB spec capped to one output row that would still
+accumulate ~800 M distinct-count entries, and an all-time `bucket: minute` spec that plans ~3.65 M
+partitions before reading a row. Output caps cannot see either.
+
+Concurrency also needs stating honestly: the semaphore lives in the **engine**, so the in-process
+Laravel Rust path and N separate CLI-fallback processes each bypass it. The core therefore carries
+its own process-local permit count, and `max_concurrent_queries x max_memory_mb` must be sized
+against real host RAM — four queries at a 1 GiB budget admit 4 GiB on a 2 GiB benchmark host.
+
+Three properties are non-negotiable and each gets a test that proves it:
+
+- **A breach returns a typed error, never an OOM, panic, or hang.** The cardinality check runs
+  *during* aggregation because checking after the fact means the memory was already spent.
+- **The error names the limit and its value** — actionable without exposing data.
+- **Breaching is not partial success.** No rows are returned alongside a limit error, because a
+  caller that treats a short result as complete produces a wrong dashboard silently.
+
+### The in-process caveat (Laravel Rust)
+
+The Laravel Rust adapter links the core in-process, by requirement. Two limits are therefore
+weaker there, and the project states this rather than claiming parity:
+
+- `timeout_ms` is **cooperative**. It cancels at batch boundaries. A pathological single batch
+  can overrun it. Mitigated by a bounded batch size, so the overrun is bounded too.
+- `max_memory_mb` is **advisory**. There is no OS ceiling on a thread inside the host process;
+  exceeding it aborts the query at the next batch check, but a single batch's peak is not
+  prevented.
+
+Operators needing hard enforcement run the daemon and point the Rust adapter at it via the same
+socket client the PHP and Go adapters use — supported, and documented as the hard-limit
+deployment. This is an honest trade of the brief's "no subprocess, no socket" requirement
+against the brief's "never an OOM or hang" requirement; the default honours the former and the
+option honours the latter.
+
+## 6. No shell strings
+
+PHP uses `proc_open` with an **array** `['/path/astrolab', 'query', '--format', 'json']`; Go uses
+`exec.Command(bin, args...)`. Neither ever builds a command string, and neither passes the spec
+on the command line — the spec goes over **stdin**, so it cannot appear in `ps`, a shell history,
+or an audit log. `shell_exec`, `system`, `passthru`, `popen`, and `sh -c` appear nowhere; CI
+greps for them and fails the build on a hit.
+
+## 7. File permissions and placement
+
+| Path | Mode | Notes |
+| --- | --- | --- |
+| `storage/astrolab/` | 0750 | Must resolve outside any web-served root; `doctor` fails if it is reachable under `public/` |
+| `storage/astrolab/events/**`, `rollups/**` | 0640 | Written with an explicit `umask`, not inherited |
+| `storage/astrolab/exports/**` | 0640 | Created `O_NOFOLLOW O_EXCL` |
+| `astrolab.sock` | 0600 | Owned by the app user; mode set via `umask` *before* `bind()`, since `chmod` after `bind` leaves a race window |
+
+The socket mode is applied before `bind` deliberately: setting it afterwards leaves a window in
+which the socket exists at a permissive mode.
+
+## 8. Binary distribution
+
+- HTTPS only, from `https://github.com/MohamedAbdel-wahed/astrolab/releases`, at a **pinned**
+  version recorded in config. No "latest" resolution at runtime.
+- **SHA256 + signature**, both verified before the binary is made executable. Download goes to a
+  temp file in the same directory, is verified, then `rename`d into place — so a failed or
+  tampered download never leaves a runnable binary.
+- **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
+  the command to run; it is not resolved silently.
+- The signing method (cosign keyless vs minisign) is an open decision recorded in
+  `docs/upstream-versions.md`; neither tool is currently installed locally.
+- If verification fails, the adapter refuses to run and says so. There is no "continue without
+  verification" flag, because a flag like that is the only thing an attacker needs.
+
+## 9. Privacy at ingest
+
+Applied in `track()`'s path **before** anything is written to disk, so raw PII never lands:
+
+- **IP**: `redact` (drop), `truncate` (zero the last octet / last 80 bits), or `hash`
+  (HMAC-SHA256 with a per-install key, not a bare hash — a bare hash of an IPv4 address is
+  trivially reversible by enumerating all 4 billion). The key must be **≥ 32 random bytes**;
+  `doctor` fails on a shorter or absent key rather than falling back to an unkeyed hash.
+
+  **Limit worth stating plainly (Phase 1 review).** HMAC with a strong secret defeats *offline*
+  enumeration even for low-cardinality inputs, but it does not defeat an **oracle**: anyone who
+  can both call `track()` with a chosen IP and read the resulting group key in a report can build
+  a lookup table without ever learning the key. Mitigation is to deny that pairing, not to change
+  the hash — hashed identifier fields are excluded from `group_by` output unless
+  `privacy.allow_hashed_grouping` is explicitly enabled, and that flag is documented as
+  re-enabling this attack for anyone who can reach both surfaces. Truncation is the safer default
+  where grouping is needed.
+- **Email / phone**: detected by pattern in string property values, then dropped or HMAC'd.
+- **Property allowlist** per event name; non-allowlisted properties are dropped and counted in
+  `meta.warnings`, not silently discarded.
+- **Max 64 properties per event**, **max 1 KiB per value**, **max 8 KiB per event**. Exceeding
+  truncates and records a warning; `track()` never throws into a web request over a property
+  size, because an analytics call must not be able to break checkout.
+
+## 10. No HTTP routes by default
+
+The package registers no routes. The optional dashboard routes are off in config and, when
+enabled, are wrapped in a gate (`Gate::authorize('viewAstrolab')` in PHP, a middleware in
+Laravel Rust, a Goravel middleware in Go). There is no token-in-query-string mode.
+
+## 11. Error messages
+
+A single `Error` type with a **stable machine code** and a message built only from safe
+components: source name, limit name, limit value, field name, spec path. Never: an absolute
+path, a credential, a connection string, a row value, or a stack trace.
+
+Paths are reported relative to the configured base dir and prefixed with the source name —
+`nginx:access.log.3`, not `/var/log/nginx/access.log.3`.
+
+**Correction (Phase 1 review).** An earlier draft claimed that because no error variant can hold
+a `PathBuf`, a leak would be a compile error. **That claim was false** and is withdrawn: a
+`String` holds `/srv/app/.env` or `postgres://user:pw@host/db` perfectly well, a custom
+`std::io::Error` can carry either, a config-derived source label can contain arbitrary text, and
+a panic bypasses the error renderer entirely. Excluding one type proves nothing.
+
+What actually enforces this, replacing the false claim:
+
+1. **No free-form string is ever interpolated into an error from an untrusted or
+   filesystem-derived source.** Variants carry typed fields only — a source name (validated
+   against the config key set, so it is one of a known finite set), a limit name (a `&'static
+   str`), a field name (an already-validated `Ident`), a spec path. There is no
+   `Error::Other(String)` and no `#[from] std::io::Error`.
+2. **IO errors are mapped, not wrapped.** `std::io::Error` is converted to a small enum of kinds
+   (`not_found`, `permission_denied`, `unexpected_eof`, …) plus a source name. The original is
+   dropped before it can reach `Display`, because its own `Display` includes the OS path.
+3. **Panics are caught at the boundary** (`catch_unwind` in the engine, and at the in-process
+   entry point) and reported as `internal_error` with no payload. The panic message goes to the
+   operator's log, never to a caller.
+4. **Tests, not claims.** Every variant is constructed and asserted to contain no `/`-prefixed
+   path and none of a set of sentinel secrets (a fake DSN, a fake key, `/etc/shadow`, the
+   storage root). The earlier single test checked only the storage root and would have passed
+   while leaking a database password.
+
+## 12. Fuzzing and CI gates
+
+`cargo-fuzz` targets: the nginx parser, the Laravel log parser, the JSON-lines log parser, the
+NDJSON event reader, and the spec deserialiser. Invariants:
+
+- **No panic on any input.** A parser that panics on a corrupt log line is a denial of service
+  on the whole report.
+- Malformed input increments `skipped_lines` and continues; it never aborts a report and never
+  silently produces a row.
+- The spec deserialiser never accepts a document the JSON Schema rejects. This is checked by a
+  differential fuzz target that runs both validators on the same bytes and fails on
+  disagreement — which is the mechanical enforcement of Constitution Principle II.
+
+Blocking CI gates: `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo fmt
+--check`, `cargo audit`, `cargo deny check`, `composer audit`, Pest, `govulncheck`, `go vet`,
+`go test`, the conformance suite on all three adapters, the fuzz corpus for a fixed short run,
+and the no-shell-string grep.
+
+## Attack-refused test matrix
+
+Each row is a test that must exist and must assert refusal. "Security by review" is not
+accepted for any of these.
+
+| Attack | Expected |
+| --- | --- |
+| `../../etc/passwd` as an export filename | rejected at schema |
+| field name `amount; DROP TABLE users--` | rejected at schema |
+| symlink inside a log dir pointing at `/etc/shadow` | `source_unknown` / containment error |
+| symlink swapped between canonicalise and open | containment error (dev+inode recheck) |
+| unknown top-level spec property | `spec_invalid` |
+| 1 MiB spec document | rejected on size, unparsed |
+| filter nested 5 deep | rejected at schema *and* in Rust |
+| group-by on a 10 M-cardinality field | `limit_exceeded`, no OOM |
+| 64 concurrent queries at `max_concurrent_queries: 4` | `too_busy`, no thundering herd |
+| corrupt UTF-8 mid-log-file | `skipped_lines` increments, report completes |
+| `track()` with 10 000 properties | truncated to 64, warning, no throw |
+| unknown `protocol_version` on the socket | `protocol_version_unsupported`, connection closed |
+| non-app-user connecting to the socket | refused by 0600 mode |
+| tampered release binary | signature failure, refuses to run |

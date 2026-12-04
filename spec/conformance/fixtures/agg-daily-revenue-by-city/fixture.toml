@@ -1,0 +1,9 @@
+name = "agg-daily-revenue-by-city"
+description = "Daily exact-money sum of order_paid amount per city over a 3-day UTC window. One malformed NDJSON line is skipped; one event at the exclusive upper bound is excluded. Amounts are integer minor units (scale 2) and the expected sums are exact strings."
+spec_version = "1.0"
+requires = ["aggregate", "events", "ndjson", "bucket_day", "sum", "group_by", "order_by", "skip_malformed_lines", "money_exact", "columns_meta"]
+
+[money]
+field    = "amount"
+currency = "EGP"
+scale    = 2

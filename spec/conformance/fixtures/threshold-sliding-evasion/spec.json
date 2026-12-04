@@ -1,0 +1,29 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "from": "2026-12-03T00:00:00Z",
+    "to": "2026-12-03T01:00:00Z"
+  },
+  "query": {
+    "kind": "threshold",
+    "events": [
+      "login_failed"
+    ],
+    "measure": {
+      "as": "failures",
+      "fn": "count"
+    },
+    "group_by": [
+      {
+        "field": "remote_addr"
+      }
+    ],
+    "window_seconds": 600,
+    "window_mode": "sliding",
+    "op": "gte",
+    "value": 20
+  }
+}

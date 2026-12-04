@@ -1,0 +1,4 @@
+name = "threshold-sliding-evasion"
+description = "19 failed logins late in one aligned 10-minute window and 19 early in the next. Tumbling sees 19 and 19 and reports nothing; sliding sees 38 across the boundary and fires. Pins A5."
+spec_version = "1.0"
+requires = ["threshold", "events", "ndjson", "threshold_sliding", "ingest_seq_tiebreak"]

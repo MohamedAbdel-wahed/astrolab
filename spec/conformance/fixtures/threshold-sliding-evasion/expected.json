@@ -1,0 +1,42 @@
+{
+  "rows": [
+    {
+      "remote_addr": "203.0.113.7",
+      "first_breach_at": "2026-12-03T00:10:00Z",
+      "peak": 38,
+      "peak_window_start": "2026-12-03T00:00:54Z",
+      "peak_window_end": "2026-12-03T00:10:54Z",
+      "breached": true
+    }
+  ],
+  "meta": {
+    "columns": [
+      {
+        "name": "remote_addr",
+        "type": "string"
+      },
+      {
+        "name": "first_breach_at",
+        "type": "timestamp"
+      },
+      {
+        "name": "peak",
+        "type": "i64"
+      },
+      {
+        "name": "peak_window_start",
+        "type": "timestamp"
+      },
+      {
+        "name": "peak_window_end",
+        "type": "timestamp"
+      },
+      {
+        "name": "breached",
+        "type": "bool"
+      }
+    ],
+    "rows_scanned": 43,
+    "skipped_lines": 0
+  }
+}

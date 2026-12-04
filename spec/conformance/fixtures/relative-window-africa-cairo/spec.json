@@ -1,0 +1,25 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "last": {
+      "days": 3
+    },
+    "bucket": "day",
+    "timezone": "Africa/Cairo"
+  },
+  "query": {
+    "kind": "aggregate",
+    "events": [
+      "hit"
+    ],
+    "select": [
+      {
+        "as": "n",
+        "fn": "count"
+      }
+    ]
+  }
+}

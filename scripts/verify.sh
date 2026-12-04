@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Astrolab verification suite. See docs/verification.md.
+# Built incrementally: checks report SKIP with a reason until their phase lands.
+# Never let a SKIP read as a PASS.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+ROOT=$PWD
+TOOLS=$ROOT/tools/bin
+export PATH=$TOOLS:$PATH
+
+NAMES=(); STATES=(); DETAILS=()
+ONLY=""; LIST=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --only) ONLY="$2"; shift 2 ;;
+    --only=*) ONLY="${1#*=}"; shift ;;
+    --list) LIST=1; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+record() { NAMES+=("$1"); STATES+=("$2"); DETAILS+=("$3")
+  case "$2" in PASS) c="\033[32m";; FAIL) c="\033[31m";; *) c="\033[33m";; esac
+  printf "  [${c}%-4s\033[0m] %s %s\n" "$2" "$1" "${3:+— $3}"; }
+
+# ---------------------------------------------------------------- 1. gates
+check1() {
+  echo "== 1. Gates =="
+  local fail=0 detail=""
+  if cargo fmt --all --check >/dev/null 2>&1; then record "1a cargo fmt" PASS ""
+  else record "1a cargo fmt" FAIL "formatting differs"; fail=1; fi
+
+  if cargo clippy --all-targets --all-features -- -D warnings >/tmp/ast-clippy.log 2>&1; then
+    record "1b cargo clippy -D warnings" PASS ""
+  else record "1b cargo clippy -D warnings" FAIL "see /tmp/ast-clippy.log"; fail=1; fi
+
+  if cargo test --all >/tmp/ast-test.log 2>&1; then
+    detail="$(grep -hoE '[0-9]+ passed' /tmp/ast-test.log | awk -F' ' '{s+=$1} END{print s" tests"}')"
+    record "1c cargo test" PASS "$detail"
+  else record "1c cargo test" FAIL "see /tmp/ast-test.log"; fail=1; fi
+
+  if [ -f adapters/laravel-php/composer.json ]; then
+    if (cd adapters/laravel-php && ./vendor/bin/pest >/tmp/ast-pest.log 2>&1); then
+      record "1d pest" PASS ""; else record "1d pest" FAIL "see /tmp/ast-pest.log"; fail=1; fi
+  else record "1d pest" SKIP "no PHP adapter yet (phase 3)"; fi
+
+  if [ -f adapters/go/go.mod ]; then
+    if (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
+      record "1e go test -race" PASS ""; else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
+  else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
+  return $fail
+}
+
+# ---------------------------------------------------------- 2. mutation testing
+check2() {
+  echo "== 2. Mutation testing =="
+  if [ ! -d core/src/plan ] && [ ! -d core/src/exec ]; then
+    record "2 cargo-mutants" SKIP "no planner/aggregation logic yet (phase 2c)"; return 0; fi
+  command -v cargo-mutants >/dev/null 2>&1 || {
+    record "2 cargo-mutants" SKIP "tool absent: cargo install --root ./tools cargo-mutants"; return 0; }
+  cargo mutants --in-place=false -j2 >/tmp/ast-mutants.log 2>&1
+  local caught missed
+  caught=$(grep -cE '^[0-9]+ caught' /tmp/ast-mutants.log 2>/dev/null || echo 0)
+  missed=$(grep -oE '[0-9]+ missed' /tmp/ast-mutants.log | head -1 | awk '{print $1}')
+  missed=${missed:-unknown}
+  if [ "$missed" = "0" ]; then record "2 cargo-mutants" PASS "no survivors"
+  else record "2 cargo-mutants" FAIL "survivors: $missed (see /tmp/ast-mutants.log)"; return 1; fi
+}
+
+# -------------------------------------------------------- 3. DuckDB oracle
+check3() {
+  echo "== 3. Independent oracle (DuckDB) =="
+  if [ ! -x target/debug/astrolab ] && [ ! -x target/release/astrolab ]; then
+    record "3 duckdb oracle" SKIP "no engine binary yet (phase 2d)"; return 0; fi
+  if ! command -v uv >/dev/null 2>&1; then
+    record "3 duckdb oracle" SKIP "uv absent; needed for the ephemeral duckdb env"; return 0; fi
+  if [ ! -f scripts/oracle_duckdb.py ]; then
+    record "3 duckdb oracle" SKIP "scripts/oracle_duckdb.py not written yet (phase 2c)"; return 0; fi
+  if uv run --with duckdb python -I scripts/oracle_duckdb.py >/tmp/ast-oracle.log 2>&1; then
+    record "3 duckdb oracle" PASS "$(tail -1 /tmp/ast-oracle.log)"
+  else record "3 duckdb oracle" FAIL "see /tmp/ast-oracle.log"; return 1; fi
+}
+
+# ---------------------------------------------- 4. hand-calculated fixtures
+check4() {
+  echo "== 4. Hand-calculated fixtures =="
+  local n; n=$(find spec/conformance/fixtures -mindepth 1 -maxdepth 1 -type d -not -name json-profile | wc -l)
+  # Every fixture must carry a README documenting hand-derived expectations.
+  local missing=0
+  for d in spec/conformance/fixtures/*/; do
+    # json-profile is a rejection corpus: documents that must be REFUSED, so it has
+    # no spec.json/expected.json by design. Checked by 6c instead.
+    case "$d" in *json-profile/) continue ;; esac
+    [ -f "$d/README.md" ] || { echo "    no README: $d"; missing=$((missing+1)); }
+    [ -f "$d/expected.json" ] || { echo "    no expected.json: $d"; missing=$((missing+1)); }
+  done
+  if [ "$missing" -gt 0 ]; then record "4a fixture completeness" FAIL "$missing missing files"; return 1; fi
+  record "4a fixture completeness" PASS "$n fixtures, all documented"
+  if cargo test -p astrolab --test conformance >/tmp/ast-conf.log 2>&1; then
+    record "4b conformance runner" PASS ""
+  else
+    if grep -q "no test target" /tmp/ast-conf.log 2>/dev/null || [ ! -f core/tests/conformance.rs ]; then
+      record "4b conformance runner" SKIP "runner not written yet (phase 2c)"
+    else record "4b conformance runner" FAIL "see /tmp/ast-conf.log"; return 1; fi
+  fi
+}
+
+# --------------------------------------------------- 5. cross-adapter identity
+check5() {
+  echo "== 5. Cross-adapter identity =="
+  local have=0
+  [ -f adapters/laravel-php/composer.json ] && have=$((have+1))
+  [ -f adapters/laravel-rust/Cargo.toml ]   && have=$((have+1))
+  [ -f adapters/go/go.mod ]                 && have=$((have+1))
+  if [ "$have" -lt 3 ]; then
+    record "5 cross-adapter" SKIP "$have/3 adapters exist (phase 3,4,5)"; return 0; fi
+  if [ -f scripts/cross_adapter.sh ] && bash scripts/cross_adapter.sh >/tmp/ast-cross.log 2>&1; then
+    record "5 cross-adapter" PASS ""
+  else record "5 cross-adapter" FAIL "see /tmp/ast-cross.log"; return 1; fi
+}
+
+# ------------------------------------------------------------ 6. attack suite
+check6() {
+  echo "== 6. Attack suite =="
+  local fail=0
+  # Schema-level: every negative example and every json-profile document must be REJECTED.
+  if command -v uvx >/dev/null 2>&1; then
+    local bad=0 total=0
+    for f in spec/v1/examples/invalid/*.json; do
+      [ -e "$f" ] || continue; total=$((total+1))
+      if uvx check-jsonschema --schemafile spec/v1/astrolab-spec-1.0.json "$f" >/dev/null 2>&1; then
+        echo "    ACCEPTED but must be rejected: $f"; bad=$((bad+1)); fi
+    done
+    if [ "$bad" -eq 0 ]; then record "6a schema refusals" PASS "$total documents rejected"
+    else record "6a schema refusals" FAIL "$bad of $total wrongly accepted"; fail=1; fi
+  else record "6a schema refusals" SKIP "uvx absent"; fi
+  # 6c: the §14 JSON wire profile is a RUST-layer gate by design — JSON Schema cannot detect
+  # duplicate keys, a BOM, comments, or an integral float where an integer is required.
+  if [ -d spec/conformance/fixtures/json-profile ]; then
+    if cargo test --all wire_profile >/tmp/ast-profile.log 2>&1; then
+      local np; np=$(ls spec/conformance/fixtures/json-profile/*.json 2>/dev/null | wc -l)
+      record "6c json wire profile (rust)" PASS "$np documents refused"
+    else record "6c json wire profile (rust)" FAIL "see /tmp/ast-profile.log"; fail=1; fi
+  else record "6c json wire profile (rust)" SKIP "corpus not present"; fi
+  # Runtime: traversal, symlink escape, cardinality, OOM/hang — need the engine.
+  if [ -d core/src/paths.rs ] || [ -f core/src/paths.rs ]; then
+    if cargo test --all refus >/tmp/ast-attack.log 2>&1; then record "6b runtime refusals" PASS ""
+    else record "6b runtime refusals" FAIL "see /tmp/ast-attack.log"; fail=1; fi
+  else record "6b runtime refusals" SKIP "no source/path layer yet (phase 2b)"; fi
+  return $fail
+}
+
+# -------------------------------------------------------------- 7. secret leak
+check7() {
+  echo "== 7. Secret leak =="
+  local SENT=SENTINEL_SECRET_9f3a
+  # Nothing in the tracked tree may ever contain the sentinel outside this script.
+  local hits
+  # docs/verification.md documents the sentinel by name; that is the spec, not a leak.
+  hits=$(grep -rl "$SENT" --exclude-dir=target --exclude-dir=.git --exclude-dir=docs \
+           --exclude=verify.sh . 2>/dev/null | wc -l)
+  if [ "$hits" -ne 0 ]; then record "7a tree clean of sentinel" FAIL "$hits files contain it"; return 1; fi
+  record "7a tree clean of sentinel" PASS ""
+  if [ -f core/tests/secret_leak.rs ]; then
+    if cargo test --all secret_leak >/tmp/ast-leak.log 2>&1; then record "7b error-path leak test" PASS ""
+    else record "7b error-path leak test" FAIL "see /tmp/ast-leak.log"; return 1; fi
+  else record "7b error-path leak test" SKIP "full error-path harness lands with the engine (phase 2d)"; fi
+}
+
+# --------------------------------------------------------- 8. crash recovery
+check8() {
+  echo "== 8. Crash recovery =="
+  if [ ! -f scripts/crash_recovery.sh ]; then
+    record "8 crash recovery" SKIP "needs compaction (phase 2e)"; return 0; fi
+  if bash scripts/crash_recovery.sh >/tmp/ast-crash.log 2>&1; then record "8 crash recovery" PASS ""
+  else record "8 crash recovery" FAIL "see /tmp/ast-crash.log"; return 1; fi
+}
+
+# ------------------------------------------------------------- 9. concurrency
+check9() {
+  echo "== 9. Concurrency =="
+  if [ ! -f scripts/concurrency.sh ]; then
+    record "9 concurrency" SKIP "needs ingest + compaction (phase 2e)"; return 0; fi
+  if bash scripts/concurrency.sh >/tmp/ast-conc.log 2>&1; then record "9 concurrency" PASS ""
+  else record "9 concurrency" FAIL "see /tmp/ast-conc.log"; return 1; fi
+}
+
+# ------------------------------------------------------------- 10. performance
+check10() {
+  echo "== 10. Performance (docker 2 vCPU / 2 GB) =="
+  if [ ! -f scripts/perf.sh ]; then
+    record "10 performance" SKIP "needs the engine and data generator (phase 2e)"; return 0; fi
+  command -v docker >/dev/null 2>&1 || { record "10 performance" SKIP "docker absent"; return 0; }
+  if bash scripts/perf.sh >/tmp/ast-perf.log 2>&1; then
+    record "10 performance" PASS "$(tail -1 /tmp/ast-perf.log)"
+  else record "10 performance" FAIL "see /tmp/ast-perf.log"; return 1; fi
+}
+
+# ----------------------------------------------------------------- 11. daemon
+check11() {
+  echo "== 11. Daemon resilience =="
+  if [ ! -f scripts/daemon_kill.sh ]; then
+    record "11 daemon fallback" SKIP "needs the daemon (phase 2d) and an adapter (phase 3)"; return 0; fi
+  if bash scripts/daemon_kill.sh >/tmp/ast-daemon.log 2>&1; then record "11 daemon fallback" PASS ""
+  else record "11 daemon fallback" FAIL "see /tmp/ast-daemon.log"; return 1; fi
+}
+
+if [ "$LIST" = 1 ]; then
+  sed -n '/^| # | Check/,/^$/p' docs/verification.md; exit 0; fi
+
+echo "Astrolab verification suite — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo
+RC=0
+for i in 1 2 3 4 5 6 7 8 9 10 11; do
+  wanted "$i" || continue
+  "check$i" || RC=1
+  echo
+done
+
+echo "================================ SUMMARY ================================"
+printf "%-38s %-6s %s\n" "CHECK" "STATE" "DETAIL"
+printf -- "-------------------------------------------------------------------------\n"
+P=0; F=0; S=0
+for i in "${!NAMES[@]}"; do
+  printf "%-38s %-6s %s\n" "${NAMES[$i]}" "${STATES[$i]}" "${DETAILS[$i]}"
+  case "${STATES[$i]}" in PASS) P=$((P+1));; FAIL) F=$((F+1));; SKIP) S=$((S+1));; esac
+done
+printf -- "-------------------------------------------------------------------------\n"
+printf "%d passed, %d failed, %d skipped (not yet applicable)\n" "$P" "$F" "$S"
+[ "$F" -eq 0 ] && echo "RESULT: OK" || echo "RESULT: FAILURES PRESENT"
+exit $RC

@@ -1,0 +1,19 @@
+{
+  "rows": [
+    { "bucket": "2026-11-04T00:00:00Z", "city": "Alexandria", "amount_sum": "5000" },
+    { "bucket": "2026-11-04T00:00:00Z", "city": "Cairo",      "amount_sum": "12550" },
+    { "bucket": "2026-11-05T00:00:00Z", "city": "Alexandria", "amount_sum": "7500" },
+    { "bucket": "2026-11-05T00:00:00Z", "city": "Cairo",      "amount_sum": "10000" },
+    { "bucket": "2026-11-06T00:00:00Z", "city": "Alexandria", "amount_sum": "5025" },
+    { "bucket": "2026-11-06T00:00:00Z", "city": "Cairo",      "amount_sum": "20000" }
+  ],
+  "meta": {
+    "columns": [
+      { "name": "bucket",     "type": "timestamp" },
+      { "name": "city",       "type": "string" },
+      { "name": "amount_sum", "type": "money", "currency": "EGP", "scale": 2 }
+    ],
+    "rows_scanned": 11,
+    "skipped_lines": 1
+  }
+}

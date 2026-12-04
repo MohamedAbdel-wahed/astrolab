@@ -1,0 +1,6 @@
+# Repo-local toolchain pin. Does NOT change the machine's global default.
+# Laravel Rust 0.x requires Rust >= 1.99 (docs/upstream-versions.md).
+[toolchain]
+channel    = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile    = "minimal"

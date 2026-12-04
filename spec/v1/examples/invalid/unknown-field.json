@@ -1,0 +1,30 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "from": "2026-11-04T00:00:00Z",
+    "to": "2026-12-04T00:00:00Z",
+    "bucket": "day"
+  },
+  "query": {
+    "kind": "aggregate",
+    "events": [
+      "order_paid"
+    ],
+    "select": [
+      {
+        "as": "amount_sum",
+        "fn": "sum",
+        "field": "amount"
+      }
+    ],
+    "group_by": [
+      {
+        "field": "city"
+      }
+    ]
+  },
+  "debug": true
+}

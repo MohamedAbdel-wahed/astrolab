@@ -1,0 +1,12 @@
+{"ts":"2026-11-04T09:15:00Z","event":"order_paid","user_id":"u1","city":"Cairo","amount":10000}
+{"ts":"2026-11-04T14:30:00Z","event":"order_paid","user_id":"u2","city":"Alexandria","amount":5000}
+{"ts":"2026-11-04T23:59:59Z","event":"order_paid","user_id":"u3","city":"Cairo","amount":2550}
+{"ts":"2026-11-05T00:00:00Z","event":"order_paid","user_id":"u1","city":"Cairo","amount":4000}
+{"ts":"2026-11-05T10:00:00Z","event":"order_paid","user_id":"u4","city":"Alexandria","amount":7500}
+{"ts":"2026-11-05T18:45:00Z","event":"product_viewed","user_id":"u2","city":"Alexandria"}
+{"ts":"2026-11-05T19:00:00Z","event":"order_paid","user_id":"u5","city":"Cairo","amount":
+{"ts":"2026-11-05T20:10:00Z","event":"order_paid","user_id":"u5","city":"Cairo","amount":6000}
+{"ts":"2026-11-06T08:00:00Z","event":"order_paid","user_id":"u2","city":"Alexandria","amount":3000}
+{"ts":"2026-11-06T12:00:00Z","event":"order_paid","user_id":"u6","city":"Cairo","amount":20000}
+{"ts":"2026-11-06T23:59:59Z","event":"order_paid","user_id":"u4","city":"Alexandria","amount":2025}
+{"ts":"2026-11-07T00:00:00Z","event":"order_paid","user_id":"u1","city":"Cairo","amount":99900}

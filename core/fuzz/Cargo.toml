@@ -1,0 +1,27 @@
+[package]
+name = "astrolab-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Deliberately NOT a member of the repository workspace: libFuzzer instrumentation needs a
+# nightly toolchain, and the repository is pinned to stable (rust-toolchain.toml). The empty
+# table below makes this its own workspace root so `cargo test --all` never builds it.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+astrolab = { path = ".." }
+# Same pins as the main crate, so the differential check sees the parser the gates see.
+serde_json = { version = "=1.0.149", features = ["arbitrary_precision", "float_roundtrip"] }
+jsonschema = { version = "=0.41.0", default-features = false, features = ["arbitrary-precision"] }
+
+[[bin]]
+name = "spec_from_slice"
+path = "fuzz_targets/spec_from_slice.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,22 @@
+{
+  "spec_version": "1.0",
+  "source": { "kind": "logs", "name": "nginx" },
+  "time": {
+    "from": "2026-12-03T00:00:00Z",
+    "to": "2026-12-04T00:00:00Z"
+  },
+  "query": {
+    "kind": "aggregate",
+    "select": [
+      { "as": "p95_request_time", "fn": "quantile", "field": "request_time", "q": 0.95 },
+      { "as": "requests", "fn": "count" }
+    ],
+    "group_by": [
+      { "field": "path", "as": "endpoint" }
+    ],
+    "order_by": [
+      { "key": "p95_request_time", "dir": "desc" }
+    ],
+    "limit": 10
+  }
+}
