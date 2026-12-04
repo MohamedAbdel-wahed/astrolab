@@ -8,6 +8,26 @@ ROOT=$PWD
 TOOLS=$ROOT/tools/bin
 export PATH=$TOOLS:$PATH
 
+# Goravel v1.18 needs Go >= 1.25 (docs/upstream-versions.md). Resolve a suitable Go WITHOUT
+# relying on PATH order: on this host /usr/bin/go is a 1.24 distro symlink that shadows a newer
+# /usr/local/go. We pick a toolchain; we never modify the user's PATH or symlinks.
+go_at_least_125() {
+  local bin="$1" v
+  [ -x "$bin" ] || return 1
+  v=$("$bin" version 2>/dev/null | sed -nE 's/.*go([0-9]+)\.([0-9]+).*/\1 \2/p')
+  [ -n "$v" ] || return 1
+  set -- $v
+  [ "$1" -gt 1 ] && return 0
+  [ "$1" -eq 1 ] && [ "$2" -ge 25 ] && return 0
+  return 1
+}
+GO=""
+for cand in /usr/local/go/bin/go "$(command -v go 2>/dev/null)"; do
+  [ -n "$cand" ] || continue
+  if go_at_least_125 "$cand"; then GO="$cand"; break; fi
+done
+export GO
+
 NAMES=(); STATES=(); DETAILS=()
 ONLY=""; LIST=0
 while [ $# -gt 0 ]; do
@@ -87,9 +107,15 @@ check1() {
   else record "1d pest" SKIP "no PHP adapter yet (phase 3)"; fi
 
   if [ -f adapters/go/go.mod ]; then
-    if (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
-      record "1e go test -race" PASS ""; else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
-  else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
+    if [ -z "$GO" ]; then
+      record "1e go test -race" FAIL "no Go >= 1.25 found (Goravel v1.18 requires it)"; fail=1
+    elif (cd adapters/go && "$GO" test -race ./... >/tmp/ast-go.log 2>&1); then
+      record "1e go test -race" PASS "$("$GO" version | awk '{print $3}')"
+    else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
+  else
+    if [ -n "$GO" ]; then record "1e go test -race" SKIP "no Go adapter yet (phase 5); toolchain ready: $("$GO" version | awk '{print $3}')"
+    else record "1e go test -race" SKIP "no Go adapter yet (phase 5); NOTE no Go >= 1.25 resolvable"; fi
+  fi
 
   # Supply-chain gates (Constitution, Security Requirements item 4). Repo-local tools (A12).
   if command -v cargo-audit >/dev/null 2>&1; then

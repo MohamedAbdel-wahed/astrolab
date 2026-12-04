@@ -314,6 +314,42 @@ mod imp {
             Ok(names)
         }
 
+        pub fn child(&self, name: &str, glob: Glob) -> Result<Self, Error> {
+            if !plain_name(name) {
+                return Err(self.refuse(name, PathRefusal::NameInvalid));
+            }
+            let pre = statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| self.io(e))?;
+            match FileType::from_raw_mode(pre.st_mode) {
+                FileType::Directory => {}
+                FileType::Symlink => return Err(self.refuse(name, self.classify_symlink(name))),
+                _ => return Err(self.refuse(name, PathRefusal::NotRegularFile)),
+            }
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let dir = if self.kernel_beneath {
+                openat2(
+                    &self.dir,
+                    name,
+                    flags,
+                    Mode::empty(),
+                    ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+                )
+                .map_err(|e| self.io(e))?
+            } else {
+                openat(&self.dir, name, flags, Mode::empty()).map_err(|e| self.io(e))?
+            };
+            let post = fstat(&dir).map_err(|e| self.io(e))?;
+            if Identity::of(&pre) != Identity::of(&post) {
+                return Err(self.refuse(name, PathRefusal::IdentityChanged));
+            }
+            Ok(Self {
+                source: self.source.clone(),
+                glob,
+                base: self.base.join(name),
+                dir,
+                kernel_beneath: self.kernel_beneath,
+            })
+        }
+
         /// Classifies a symlink entry for the error code. This follows the link, so it is only
         /// ever used to *name* a refusal that has already been decided.
         fn classify_symlink(&self, name: &str) -> PathRefusal {
@@ -479,6 +515,19 @@ impl OpenedFile {
 }
 
 impl SourceDir {
+    /// Opens a single child directory relative to this held descriptor, refusing symlinks and
+    /// checking its identity across the open. Used for `dt=` partition traversal.
+    #[cfg(unix)]
+    pub fn child(&self, name: &str, glob: &str) -> Result<Self, Error> {
+        Ok(Self {
+            handle: self.handle.child(name, Glob::new(glob)?)?,
+        })
+    }
+    /// Directory traversal fails closed on platforms without descriptor containment.
+    #[cfg(not(unix))]
+    pub fn child(&self, _name: &str, _glob: &str) -> Result<Self, Error> {
+        Err(Error::AnalysisUnsupported)
+    }
     /// Resolves a **configured** source name to its directory: an unknown name is
     /// `source_unknown`, as is a source that is not a log source. Nothing is guessed.
     pub fn open(config: &Config, name: &str) -> Result<Self, Error> {

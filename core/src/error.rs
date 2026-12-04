@@ -391,6 +391,20 @@ pub enum Error {
     },
     /// The query timed out.
     Timeout,
+    /// Cooperative timeout, retaining the effective ceiling for a useful diagnostic.
+    QueryTimeout {
+        /// Effective timeout in milliseconds.
+        value: u64,
+    },
+    /// A retention query requires a complete first-ever occurrence index.
+    FirstSeenUnavailable,
+    /// A schema-admitted analysis option has no binding v1 execution semantics.
+    AnalysisUnsupported,
+    /// A numeric measure encountered a non-numeric source value.
+    NumericFieldRequired {
+        /// Checked measure field name.
+        field: Ident,
+    },
     /// All query slots are occupied.
     TooBusy,
     /// The requested source is not configured.
@@ -449,6 +463,10 @@ impl Error {
             Self::SpecInvalid { .. } => "spec_invalid",
             Self::LimitExceeded { .. } => "limit_exceeded",
             Self::Timeout => "timeout",
+            Self::QueryTimeout { .. } => "timeout",
+            Self::FirstSeenUnavailable => "first_seen_unavailable",
+            Self::AnalysisUnsupported => "analysis_unsupported",
+            Self::NumericFieldRequired { .. } => "spec_invalid",
             Self::TooBusy => "too_busy",
             Self::SourceUnknown { .. } => "source_unknown",
             Self::FieldNotAllowed { .. } => "field_not_allowed",
@@ -467,10 +485,12 @@ impl Error {
         match self {
             Self::SpecInvalid { issue } => json!({"reason":issue}),
             Self::LimitExceeded { limit, value } => json!({"limit":limit,"value":value}),
+            Self::QueryTimeout { value } => json!({"limit":"timeout_ms","value":value}),
             Self::SourceUnknown { source } => json!({"source":source}),
             Self::FieldNotAllowed { field }
             | Self::MoneyMustBeMinorUnits { field }
-            | Self::ArithmeticOverflow { field } => json!({"field":field}),
+            | Self::ArithmeticOverflow { field }
+            | Self::NumericFieldRequired { field } => json!({"field":field}),
             Self::SecurityNotConfigured => json!({"config_key":"security.source"}),
             Self::ResultTooLarge { value } => json!({"limit":"max_response_bytes","value":value}),
             Self::ProtocolVersionUnsupported => json!({"supported_versions":[1]}),
@@ -492,6 +512,18 @@ impl fmt::Display for Error {
                 write!(f, "query exceeded {} ({value})", limit.as_str())
             }
             Self::Timeout => f.write_str("query timed out"),
+            Self::QueryTimeout { value } => write!(f, "query exceeded timeout_ms ({value})"),
+            Self::FirstSeenUnavailable => {
+                f.write_str("retention requires a complete first_seen index")
+            }
+            Self::AnalysisUnsupported => {
+                f.write_str("analysis option lacks binding v1 execution semantics")
+            }
+            Self::NumericFieldRequired { field } => write!(
+                f,
+                "numeric measure requires a numeric field {}",
+                field.as_str()
+            ),
             Self::TooBusy => f.write_str("all query slots are occupied"),
             Self::SourceUnknown { source } => {
                 write!(f, "source {} is not configured", source.as_str())

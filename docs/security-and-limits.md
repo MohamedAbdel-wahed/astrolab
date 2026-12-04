@@ -109,6 +109,44 @@ Crucially, the identity saved for comparison is the one captured **before** the 
 stat of the same pathname afterwards — a fresh stat would observe the attacker's substituted
 object and agree with itself.
 
+### Accepted limitations of the containment model
+
+Owner-accepted on 2026-12-04. These are stated so nobody later mistakes them for defended cases.
+
+**Hard links and bind mounts are not defended.** A hard link created inside a configured base
+directory, or a bind mount of an outside directory onto a path inside it, is **indistinguishable
+from a legitimate file** by every check here: it canonicalises inside the base, it is a regular
+file, and its `(dev, ino)` identity is stable, so the pre-open identity compare passes. Both
+require privileges the remote attacker in this threat model does not have — hard-link creation
+needs write access to the directory, and `mount` needs `CAP_SYS_ADMIN` or a user namespace — so
+they are an escalation path for a *local* actor, not a remote one.
+
+The mitigation is ownership and permissions, not detection:
+
+- The storage and log base directories must be **owned by the app user**, with **no write access
+  for other users** (`0750` directories, as `[storage]` already specifies). A user who cannot
+  write to the directory cannot plant a hard link in it.
+- `astrolab:doctor` **warns** when a base directory has unsafe ownership or permissions — not
+  owned by the running user, or group/other-writable — and when it finds a file whose **link
+  count is greater than 1**. A link count above 1 is not proof of an attack (backup tools and
+  some log rotators create links legitimately), which is why it is a warning naming the file
+  rather than a hard failure that would make `doctor` unusable on a normal system.
+
+**The non-`openat2` fallback is exercised only through a test seam in v1.** Where `openat2` is
+unavailable — Linux older than 5.6, or a seccomp filter returning `ENOSYS`/`EPERM` — the open
+falls back to `openat(dirfd, name, O_NOFOLLOW)` plus the identity compare. For a
+single-path-component name that is equivalent in effect, but it is **not** a kernel containment
+primitive, and the project has never run it on a genuinely old kernel: coverage comes from a
+`#[doc(hidden)]` seam that forces the fallback on a modern kernel, which can only ever weaken
+containment, never strengthen it. `SourceDir::containment()` reports which mechanism is actually
+in force at runtime, so an operator is never guessing. A CI job on an old-kernel image is on the
+v2 list.
+
+Also not defended, and previously noted: `(dev, ino)` can be reused after deletion, so the
+identity check detects a swap rather than proving provenance; the operator's configured
+`base_dir` is trusted; and a `SourceDir` handle goes stale if the directory it opened is replaced
+afterwards.
+
 ### Exports
 
 `output.filename` is schema-constrained to a single path component with no separators and no

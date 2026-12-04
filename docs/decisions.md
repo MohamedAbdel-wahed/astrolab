@@ -42,12 +42,17 @@ time.
 | **A16** [auto] | `ingest_seq` high-water mark advanced **before** appending data | A crash then leaves a gap, never a duplicate. A gap is harmless to ordering; a duplicate silently corrupts funnel step matching. A corrupt mark fails the flush rather than restarting at 1. |
 | **A17** [auto] | PII is **replaced**, not dropped; an identity field containing PII becomes `h:<hmac>`, or null with no key | A shared placeholder would collapse every such user into one identity and fabricate funnel conversions — the same failure D10 avoids for null identities. Redaction runs before truncation, so truncating cannot leave half an email behind. |
 | **A18** [auto] | All symlinks refused, even ones resolving inside the base dir | Makes the `openat2` path and the portable fallback behave identically. An earlier draft both implied in-base symlinks were fine and mandated `RESOLVE_NO_SYMLINKS`; those cannot both hold. |
+| **A19** [owner] | Hard links, bind mounts and the old-kernel fallback | **Accepted as known limitations for v1.** Mitigated by ownership/permissions plus `astrolab:doctor` warnings on unsafe base-dir ownership and on any file with link count > 1. The fallback stays test-seam-only. Both documented in `docs/security-and-limits.md` and on the v2 list | Both attacks need local write or mount privileges, which the remote attacker in this threat model does not have. Mitigating by permissions is honest; claiming detection would not be. |
+| **A20** [owner] | Go version policy | `adapters/go/go.mod` declares minimum `go 1.25` (Goravel v1.18's requirement) with **no** newer toolchain directive, so consumers need only Go >= 1.25. CI tests against 1.25 **and** latest stable | Pinning a newer toolchain in `go.mod` would force every consumer onto it for no benefit. |
 | **A7** [auto] | Implementation lane | All implementation delegated to **Sonnet 5** subagents | Owner instruction, 2026-12-04. Supersedes the Codex lanes in `plan.md`. |
 
 ## v2 / later
 
 Deferred deliberately, not overlooked:
 
+- **CI job on an old-kernel image** to exercise the non-`openat2` containment fallback for real,
+  rather than through the test seam (A19)
+- Detection (not just mitigation) for hard links and bind mounts into a base directory (A19)
 - Gap-filling empty time buckets (A11)
 - Sliding windows for **general aggregations** (v1 has sliding for `threshold` only, A5/A9)
 - `min`/`max`/`count_distinct`/`quantile` under sliding windows (needs a deque or multiset, A9)

@@ -199,6 +199,13 @@ Each is a real check that fails loudly, not a printed reminder:
 3. Socket, when daemon mode is active: exists, is mode 0600, owned by the app user, and answers
    a `ping` with a compatible `protocol_version`.
 4. Every configured source's `base_dir` exists, canonicalises inside itself, and is readable.
+4b. **Base-dir ownership and permissions are safe** — owned by the running user and not
+   group/other-writable — and **no file in it has a link count greater than 1**. Both are
+   *warnings* naming the path, since legitimate backup tools and log rotators create hard links;
+   they are the stated mitigation for the hard-link/bind-mount limitation in
+   `docs/security-and-limits.md`.
+4c. The path-containment mechanism actually in force is printed (`openat2` kernel containment vs
+   the portable fallback), so an operator never has to assume which one is running.
 5. Database connections, when configured: reachable, and **genuinely read-only** — verified by
    inspecting the server's grant tables, and **failing** (not warning) if INSERT/UPDATE/DELETE or
    DDL is held on a configured table. An earlier design probed with a rolled-back write; that was
