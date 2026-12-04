@@ -46,3 +46,30 @@ Nothing in this suite installs into the owner's global environment:
 Every check prints `PASS` / `FAIL` / `SKIP` with a reason, and the script exits non-zero if any
 check fails. `SKIP` is only ever "not applicable at this phase" or "tool unavailable" — never a
 silent pass.
+
+## Mutation testing: an open quality gap (recorded 2026-12-04)
+
+A scoped sweep over `core/src/plan`, `core/src/exec` and `core/src/limits/runtime.rs` was
+interrupted after 67 outcomes — my own `rsync --delete` removed its `mutants.out/` working
+directory mid-run, which is now excluded in both `sync.sh` scripts. The partial result is
+nonetheless a real signal and must not be filed away as noise:
+
+**67 survived, 1 caught.**
+
+Survivors cluster in `core/src/exec/mod.rs`:
+
+- `order_and_page` — comparison operators (`!=` -> `==`, `>` -> `>=`), the
+  `time.bucket != None` and `window_mode == Tumbling` match guards, and whole match arms can all
+  be altered or deleted with no test noticing.
+- `push_row` — arithmetic mutations survive, including `+` -> `*` and `+` -> `-`.
+- `infer_type` — `!=` -> `==` survives.
+
+This matters because `spec/v1/semantics.md` §5 makes **row order part of the result**, and §7 fixes
+the column layout per query kind. The 11 conformance fixtures do compare row order, so the
+implication is that their orderings do not *discriminate* — every fixture happens to produce the
+same order under the mutated comparator. A fixture that cannot fail is not covering the rule.
+
+**Required before Phase 2 is called complete:** re-run the sweep against a stable tree, then add
+tests until these die — specifically ordering cases where ascending and descending genuinely
+differ, a tumbling-vs-sliding threshold ordering case, and direct coverage of `push_row`'s
+arithmetic. Any survivor that is then deliberately accepted gets listed here with its reason.
