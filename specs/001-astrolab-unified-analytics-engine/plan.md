@@ -109,6 +109,30 @@ composer audit && ./vendor/bin/pest          # PHP
 go vet ./... && go test ./... && govulncheck ./...   # Go
 ```
 
+## Revised delivery order (owner, 2026-12-04 — decision A21)
+
+Reordered so the owner can **test by hand as early as possible**. The original order finished all
+three adapters before anything was demonstrable; this one front-loads the shortest path to a
+working Laravel app.
+
+| # | Deliverable | Status |
+| --- | --- | --- |
+| 1 | **2d** — engine binary: CLI + Unix-socket daemon | next |
+| 2 | **2e** — compaction, rollups, `first_seen` index, data generator, criterion benches | |
+| 3 | **Phase 3** — Laravel PHP adapter | in flight |
+| 4 | **`examples/laravel-demo` + `docs/TRY-IT.md`** | **the owner's manual test** |
+| 5 | Phase 4 — Laravel Rust adapter | |
+| 6 | Phase 5 — Go adapter + Goravel provider | |
+| 7 | Rest of Phase 6 — per-adapter READMEs, spec reference, measured benchmarks, dashboard | |
+
+Pushed to GitHub after **each green sub-phase**, not at the end.
+
+Moving the demo ahead of Phases 4 and 5 has one consequence worth stating: verification check 5
+(cross-adapter identity) cannot run until all three adapters exist, so it stays `SKIP` through the
+demo. The demo therefore proves the PHP adapter works end to end, not that the three agree. That
+is the right trade — a demonstrable product earlier, with the identity guarantee still enforced
+before release.
+
 ## Phase 2 entry criteria (what must be true before any core code is written)
 
 1. Owner approval of this plan, including the two accepted constitution deviations.
