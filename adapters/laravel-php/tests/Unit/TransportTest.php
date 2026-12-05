@@ -203,7 +203,7 @@ it('maps an engine error printed with a non-zero exit by code', function () {
         (new CliTransport($binary))->send('query', sampleSpec());
         $this->fail('expected PathRefused');
     } catch (PathRefused $e) {
-        expect($e->source())->toBe('nginx')->and($e->file())->toBe('access.log.3')->and($e->reason())->toBe('symlink');
+        expect($e->source())->toBe('nginx')->and($e->reason())->toBe('symlink');
     }
 });
 

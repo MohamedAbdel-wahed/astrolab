@@ -4,17 +4,12 @@ declare(strict_types=1);
 
 namespace Astrolab\Exceptions;
 
-/** `path_refused`: the core refused a file. `source()`, `file()` and `reason()` come from `details`. */
+/** `path_refused`: the core refused a file. `source()` and `reason()` come from `details`. */
 final class PathRefused extends AstrolabException
 {
     public function source(): ?string
     {
         return $this->detail('source');
-    }
-
-    public function file(): ?string
-    {
-        return $this->detail('file');
     }
 
     public function reason(): ?string

@@ -30,6 +30,13 @@ that the core validates — which is why all three adapters can be thin.
 | Export | `->export('revenue.csv')` | `.export("revenue.csv").await?` | `.Export(ctx, "revenue.csv")` |
 | Test double | `Astrolab::fake()` | `app.swap(Astrolab::fake())` | `astrolab.Fake()` |
 
+### Every query needs a time window
+
+`time` is **required** by the schema and the core never guesses one — an unbounded scan is not a
+sensible default for an analytics engine pointed at years of data. So every chain ends with
+`between()`, `lastDays()`, `lastHours()` or another window call. A builder that reaches a terminal
+`get()` without one fails locally with a clear error rather than sending an invalid spec.
+
 ### One deliberate divergence: durations
 
 `within('1 day')` in PHP is a string because that is the Laravel idiom. In Rust it is a span —
@@ -40,13 +47,21 @@ would be the un-idiomatic choice there. In Go it is a `time.Duration`. All three
 The PHP string grammar is closed and strict: `^\d{1,6} (second|minute|hour|day|week)s?$`.
 Anything else throws `InvalidDuration` at build time. It is not a general date-expression parser.
 
-### Relative windows are resolved in the adapter
+### Relative windows are resolved in the CORE, never in an adapter
 
-`lastDays(30)` becomes absolute `from`/`to` instants **before** the spec leaves the adapter.
-The engine never sees "30 days ago". This is what makes a spec reproducible, cacheable by
-content hash, and usable as a conformance fixture. The cost is that two calls a millisecond
-apart produce different specs; the cache key therefore floors the window to the bucket
-granularity, which is reported in `meta`.
+`lastDays(30)` leaves the adapter **unresolved**, as `{"last":{"days":30}}`. The core resolves it
+in `time.timezone` and reports the result in `meta.effective_window`.
+
+**An adapter performs no calendar or timezone arithmetic at all.** That is what makes decision D16
+real rather than aspirational: one pinned tzdata, one implementation, one answer. Three adapters
+each doing their own date maths across PHP's `DateTime`, Rust's date crates and Go's `time` — over
+differing system tzdata — is precisely the drift the core exists to prevent.
+
+An earlier draft of this section said the opposite, and said the cache key floored the window. Both
+were wrong and are withdrawn: the flooring version returned a **wrong answer** for a different
+window (two `lastDays(1)` calls thirty minutes apart hashed identically while covering different
+data), and adapter-side resolution put timezone arithmetic in three places. See decisions A3, A4
+and A8, and `spec/v1/semantics.md` §16, which are authoritative.
 
 ---
 
@@ -81,12 +96,13 @@ Astrolab::report('daily-revenue')->export('revenue.csv');     // csv | parquet |
 Astrolab::funnel(['product_viewed', 'added_to_cart', 'order_paid'])
     ->identity('user_id')->within('1 day')->lastDays(30)->get();
 
-Astrolab::retention('user_signed_up')->identity('user_id')->weekly()->days([1, 7, 30])->get();
+Astrolab::retention('user_signed_up')->identity('user_id')->weekly()->days([1, 7, 30])
+    ->between($from, $to)->get();
 
 Astrolab::logs('nginx')->slowestEndpoints(10)->lastHours(24)->get();
 Astrolab::logs('nginx')->errorRate()->byEndpoint()->lastHours(24)->get();
 
-Astrolab::security()->failedLogins()->threshold(20)->perMinutes(10)->get();
+Astrolab::security()->failedLogins()->threshold(20)->perMinutes(10)->lastHours(24)->get();
 
 Astrolab::events()->where('city', 'Cairo')->countDistinct('user_id')->monthly()->get();
 ```
@@ -271,7 +287,7 @@ string-matches a message:
 | `limit_exceeded` | `LimitExceeded` | `Error::LimitExceeded { limit, value }` | `*astrolab.LimitError` |
 | `timeout` | `QueryTimeout` | `Error::Timeout` | `astrolab.ErrTimeout` |
 | `source_unknown` | `UnknownSource` | `Error::UnknownSource` | `astrolab.ErrUnknownSource` |
-| `path_refused` | `PathRefused` | `Error::PathRefused { source, file, reason }` | `*astrolab.PathRefusedError` |
+| `path_refused` | `PathRefused` | `Error::PathRefused { source, reason }` | `*astrolab.PathRefusedError` |
 | `money_must_be_minor_units` | `InvalidMoney` | `Error::MoneyMustBeMinorUnits` | `astrolab.ErrInvalidMoney` |
 | `arithmetic_overflow` | `ArithmeticOverflow` | `Error::ArithmeticOverflow` | `astrolab.ErrArithmeticOverflow` |
 | `field_not_allowed` | `FieldNotAllowed` | `Error::FieldNotAllowed` | `astrolab.ErrFieldNotAllowed` |

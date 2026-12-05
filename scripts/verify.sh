@@ -11,12 +11,22 @@ export PATH=$TOOLS:$PATH
 
 
 NAMES=(); STATES=(); DETAILS=()
-ONLY=""; LIST=0
+ONLY=""; LIST=0; MUTANTS_MODE="off"; DIFF_BASE=""; DIFF_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) ONLY="$2"; shift 2 ;;
     --only=*) ONLY="${1#*=}"; shift ;;
     --list) LIST=1; shift ;;
+    # Mutation testing is OPT-IN. A full sweep on 2 vCPU takes hours (every mutant is a
+    # rebuild plus a test run), and a gate nobody can afford to run is a gate nobody runs.
+    --with-mutants) MUTANTS_MODE="full"; shift ;;
+    # The runner has no .git (sync.sh excludes it), so the diff is generated on the
+    # operator side and shipped as a file.
+    --mutants-diff-file) MUTANTS_MODE="in-diff"; DIFF_FILE="$2"; shift 2 ;;
+    --mutants-in-diff)
+      MUTANTS_MODE="in-diff"
+      case "${2:-}" in ""|--*) DIFF_BASE="HEAD~1" ;; *) DIFF_BASE="$2"; shift ;; esac
+      shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -141,13 +151,48 @@ check2() {
     record "2 cargo-mutants" SKIP "no planner/aggregation logic yet (phase 2c)"; return 0; fi
   command -v cargo-mutants >/dev/null 2>&1 || {
     record "2 cargo-mutants" SKIP "tool absent: cargo install --root ./tools cargo-mutants"; return 0; }
-  cargo mutants --in-place=false -j2 >/tmp/ast-mutants.log 2>&1
-  local caught missed
-  caught=$(grep -cE '^[0-9]+ caught' /tmp/ast-mutants.log 2>/dev/null || echo 0)
-  missed=$(grep -oE '[0-9]+ missed' /tmp/ast-mutants.log | head -1 | awk '{print $1}')
-  missed=${missed:-unknown}
-  if [ "$missed" = "0" ]; then record "2 cargo-mutants" PASS "no survivors"
-  else record "2 cargo-mutants" FAIL "survivors: $missed (see /tmp/ast-mutants.log)"; return 1; fi
+
+  case "$MUTANTS_MODE" in
+    off)
+      record "2 cargo-mutants" SKIP "opt-in: --mutants-in-diff <base> per sub-phase, --with-mutants for a full sweep"
+      return 0 ;;
+    in-diff)
+      # Per sub-phase: mutate only what this phase changed. Minutes, not hours, so it can
+      # actually run every time and its result can go in the phase summary.
+      local diff=/tmp/ast-phase.diff
+      if [ -n "$DIFF_FILE" ]; then
+        [ -s "$DIFF_FILE" ] || { record "2 cargo-mutants (in-diff)" SKIP "diff file '$DIFF_FILE' is empty or missing"; return 0; }
+        diff="$DIFF_FILE"
+      elif git rev-parse --git-dir >/dev/null 2>&1; then
+        git rev-parse --verify --quiet "$DIFF_BASE" >/dev/null || {
+          record "2 cargo-mutants (in-diff)" FAIL "base revision '$DIFF_BASE' does not exist"; return 1; }
+        git diff "$DIFF_BASE" -- core/src engine/src > "$diff" 2>/dev/null
+      else
+        record "2 cargo-mutants (in-diff)" SKIP "no git here and no --mutants-diff-file given"; return 0
+      fi
+      if [ ! -s "$diff" ]; then
+        record "2 cargo-mutants (in-diff)" SKIP "no source changes to mutate"; return 0; fi
+      cargo mutants --in-diff "$diff" -j"$(nproc)" --timeout 120 > /tmp/ast-mutants.log 2>&1
+      MUT_LABEL="2 cargo-mutants (in-diff)" ;;
+    full)
+      cargo mutants -j"$(nproc)" --timeout 120 > /tmp/ast-mutants.log 2>&1
+      MUT_LABEL="2 cargo-mutants (full sweep, -j$(nproc))" ;;
+  esac
+
+  # cargo-mutants exits non-zero when mutants survive, so parse the summary rather than $?.
+  local caught missed timeout_n unviable
+  caught=$(grep -cE '^(ok|CAUGHT)' /tmp/ast-mutants.log 2>/dev/null || true)
+  missed=$(grep -cE '^MISSED' /tmp/ast-mutants.log 2>/dev/null || true)
+  timeout_n=$(grep -cE '^TIMEOUT' /tmp/ast-mutants.log 2>/dev/null || true)
+  unviable=$(grep -cE '^UNVIABLE' /tmp/ast-mutants.log 2>/dev/null || true)
+  caught=${caught:-0}; missed=${missed:-0}; timeout_n=${timeout_n:-0}; unviable=${unviable:-0}
+  local detail="caught=$caught missed=$missed timeout=$timeout_n unviable=$unviable"
+  if [ "$caught" -eq 0 ] && [ "$missed" -eq 0 ]; then
+    record "$MUT_LABEL" FAIL "produced no outcomes — see /tmp/ast-mutants.log"; return 1; fi
+  if [ "$missed" -gt 0 ]; then
+    grep -E '^MISSED' /tmp/ast-mutants.log | sed 's/^/    /' | head -15
+    record "$MUT_LABEL" FAIL "$detail — survivors must be killed or justified"; return 1; fi
+  record "$MUT_LABEL" PASS "$detail"
 }
 
 # -------------------------------------------------------- 3. DuckDB oracle
@@ -252,11 +297,19 @@ check7() {
   local SENT=SENTINEL_SECRET_9f3a
   # Nothing in the tracked tree may ever contain the sentinel outside this script.
   local hits
-  # docs/verification.md documents the sentinel by name; that is the spec, not a leak.
-  hits=$(grep -rl "$SENT" --exclude-dir=target --exclude-dir=.git --exclude-dir=docs \
-           --exclude=verify.sh . 2>/dev/null | wc -l)
-  if [ "$hits" -ne 0 ]; then record "7a tree clean of sentinel" FAIL "$hits files contain it"; return 1; fi
-  record "7a tree clean of sentinel" PASS ""
+  # The sentinel legitimately appears in the files that IMPLEMENT the leak test, and in the
+  # doc that specifies it. Everything else containing it is a real leak. An allowlist is used
+  # rather than a blanket --exclude, so a sentinel that appeared in core/src or an adapter
+  # would still be caught.
+  local allowed='^\./(docs/|scripts/verify\.sh$|engine/src/testkit\.rs$|engine/tests/secret_leak\.rs$)'
+  local stray
+  stray=$(grep -rl "$SENT" --exclude-dir=target --exclude-dir=.git --exclude-dir=vendor \
+            --exclude-dir=node_modules . 2>/dev/null | grep -vE "$allowed" || true)
+  if [ -n "$stray" ]; then
+    echo "$stray" | sed 's/^/    leaked into: /'
+    record "7a sentinel only in allowed files" FAIL "$(echo "$stray" | wc -l) unexpected file(s)"; return 1
+  fi
+  record "7a sentinel only in allowed files" PASS "allowlisted: leak-test impl + docs"
   local r; r=$(run_test_target secret_leak)
   case "$r" in
     MISSING) record "7b error-path leak test" SKIP "harness lands with the engine (phase 2d)" ;;

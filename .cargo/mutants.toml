@@ -1,8 +1,16 @@
-# Phase 2c mutation scope: new planner, analysis kernels and resource accounting.
-# Existing parser/ingest/window tests remain mandatory in cargo test --all and verify.
-examine_globs = ["core/src/plan/**/*.rs", "core/src/exec/**/*.rs", "core/src/limits/runtime.rs"]
-# These two integration targets exercise the Phase 2c entry points.
-# Allocation measurements remain mandatory library tests in cargo test --all.
-additional_cargo_args = ["--test=execution", "--test=conformance"]
-# Fresh targets avoid copying stale integration-test artifacts into every worker.
+# Mutation scope.
+#
+# Broad on purpose: `--in-diff` narrows to what a sub-phase actually changed, so a narrow
+# examine_globs here silently produced "No mutants to filter" the first time Phase 2d was
+# mutated — its diff touched core/src/error.rs, core/src/paths.rs and engine/, none of which
+# the old Phase-2c-shaped globs matched.
+examine_globs = ["core/src/**/*.rs", "engine/src/**/*.rs"]
+
+# Generated or vendored-ish code with no behaviour worth mutating.
+exclude_globs = ["core/examples/**/*.rs"]
+
+# No additional_cargo_args: an earlier version restricted the test command to
+# --test=execution --test=conformance, which meant an engine mutant was judged by core tests
+# that never exercise it. Running the default test set is slower per mutant but is the only
+# way the verdict means anything.
 copy_target = false

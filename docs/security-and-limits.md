@@ -327,8 +327,15 @@ A single `Error` type with a **stable machine code** and a message built only fr
 components: source name, limit name, limit value, field name, spec path. Never: an absolute
 path, a credential, a connection string, a row value, or a stack trace.
 
-Paths are reported relative to the configured base dir and prefixed with the source name —
-`nginx:access.log.3`, not `/var/log/nginx/access.log.3`.
+Paths are **not reported to callers at all**. An error names the source and a closed reason —
+`nginx` plus `outside_base` — and the filename goes to the engine's operator log only (A22).
+
+An earlier design reported `nginx:access.log.3` on the grounds that a base-relative name is
+harmless. The secret-leak suite disproved that: a filename is filesystem-derived data the caller
+never supplied and cannot act on, so echoing it discloses whatever happens to be on disk.
+`SafeName` restricts the rendered form to `[A-Za-z0-9._-]` and replaces every other byte with `?`,
+which does stop terminal-escape injection — but sanitising for printability is not the same as not
+disclosing, since a secret made of allowlisted characters passes straight through.
 
 **Correction (Phase 1 review).** An earlier draft claimed that because no error variant can hold
 a `PathBuf`, a leak would be a compile error. **That claim was false** and is withdrawn: a

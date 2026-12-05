@@ -66,15 +66,46 @@
 //!
 //! # Error messages
 //!
-//! Failures carry the source name and a sanitised file name (`nginx:access.log`), never an
-//! absolute path or an OS error string. See [`SafeName`].
+//! Failures carry only the source name and a closed reason. Discovered names are sent separately
+//! to an optional operator-log observer, never retained in the error.
 use crate::{
     Error,
     config::{Config, SourceConfig},
-    error::{PathRefusal, SafeName},
+    error::PathRefusal,
     spec::Ident,
 };
-use std::{fmt, fs::File, path::Path};
+use std::{cell::RefCell, fmt, fs::File, path::Path, sync::Arc};
+
+/// Receives refused names in the filesystem's trust domain, separately from caller errors.
+pub type RefusalObserver = Arc<dyn Fn(&Ident, &str, PathRefusal) + Send + Sync>;
+
+thread_local! {
+    static REFUSAL_OBSERVER: RefCell<Option<RefusalObserver>> = const { RefCell::new(None) };
+}
+
+/// Observes path refusals during `run` on this thread. Restores the previous observer on return
+/// or panic; other threads and callers without an observer receive only the safe typed error.
+pub fn with_refusal_observer<T>(observer: RefusalObserver, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<RefusalObserver>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REFUSAL_OBSERVER.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(REFUSAL_OBSERVER.with(|slot| slot.replace(Some(observer))));
+    run()
+}
+
+fn refused(source: &Ident, name: &str, reason: PathRefusal) -> Error {
+    let observer = REFUSAL_OBSERVER.with(|slot| slot.borrow().clone());
+    if let Some(observer) = observer {
+        observer(source, name, reason);
+    }
+    Error::PathRefused {
+        source: source.clone(),
+        reason,
+    }
+}
 
 /// Which mechanism contained an open. Reported so a deployment can tell a kernel guarantee from a
 /// userspace fallback instead of assuming.
@@ -165,7 +196,7 @@ fn plain_name(name: &str) -> bool {
 
 #[cfg(unix)]
 mod imp {
-    use super::{Containment, Glob, PathRefusal, SafeName, is_within, plain_name};
+    use super::{Containment, Glob, PathRefusal, is_within, plain_name, refused};
     use crate::{Error, error::IoKind, spec::Ident};
     use rustix::{
         fs::{
@@ -250,11 +281,11 @@ mod imp {
             if Identity::of(&stat) != before
                 || FileType::from_raw_mode(stat.st_mode) != FileType::Directory
             {
-                return Err(Error::PathRefused {
-                    source,
-                    file: SafeName::from_bytes(b""),
-                    reason: PathRefusal::IdentityChanged,
-                });
+                return Err(refused(
+                    &source,
+                    &base.to_string_lossy(),
+                    PathRefusal::IdentityChanged,
+                ));
             }
             let kernel_beneath = probe_beneath(&dir);
             Ok(Self {
@@ -307,11 +338,7 @@ mod imp {
         }
 
         fn refuse(&self, name: &str, reason: PathRefusal) -> Error {
-            Error::PathRefused {
-                source: self.source.clone(),
-                file: SafeName::from_bytes(name.as_bytes()),
-                reason,
-            }
+            refused(&self.source, name, reason)
         }
         fn io(&self, e: Errno) -> Error {
             Error::IoError {
@@ -442,7 +469,7 @@ mod imp {
 
 #[cfg(not(unix))]
 mod imp {
-    use super::{Containment, Glob, PathRefusal, SafeName};
+    use super::{Containment, Glob, PathRefusal, refused};
     use crate::{Error, spec::Ident};
     use std::{fs::File, path::Path};
 
@@ -456,13 +483,13 @@ mod imp {
         pub containment: Containment,
     }
     impl Handle {
-        pub fn open(source: Ident, _base_dir: &Path, _glob: Glob) -> Result<Self, Error> {
+        pub fn open(source: Ident, base_dir: &Path, _glob: Glob) -> Result<Self, Error> {
             // Fail closed: without descriptor-relative opens there is no containment to offer.
-            Err(Error::PathRefused {
-                source,
-                file: SafeName::from_bytes(b""),
-                reason: PathRefusal::PlatformUnsupported,
-            })
+            Err(refused(
+                &source,
+                &base_dir.to_string_lossy(),
+                PathRefusal::PlatformUnsupported,
+            ))
         }
         pub fn child(&self, _name: &str, _glob: Glob) -> Result<Self, Error> {
             Err(Error::EngineUnavailable)
@@ -475,12 +502,12 @@ mod imp {
         pub fn list(&self) -> Result<Vec<String>, Error> {
             Ok(Vec::new())
         }
-        pub fn open_file(&self, _name: &str, _between: &mut dyn FnMut()) -> Result<Opened, Error> {
-            Err(Error::PathRefused {
-                source: self.source.clone(),
-                file: SafeName::from_bytes(b""),
-                reason: PathRefusal::PlatformUnsupported,
-            })
+        pub fn open_file(&self, name: &str, _between: &mut dyn FnMut()) -> Result<Opened, Error> {
+            Err(refused(
+                &self.source,
+                name,
+                PathRefusal::PlatformUnsupported,
+            ))
         }
     }
 }

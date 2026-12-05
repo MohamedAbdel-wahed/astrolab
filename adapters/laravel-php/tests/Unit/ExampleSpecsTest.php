@@ -81,7 +81,7 @@ it('reproduces retention-signup.json', function () {
     );
 });
 
-it('reproduces security-failed-logins.json (the tumbling variant)', function () {
+it('reproduces security-failed-logins.json (sliding, per decision A5)', function () {
     $security = new Security(new Settings([
         'sources' => ['auth' => ['kind' => 'logs']],
         'security' => [
@@ -90,10 +90,12 @@ it('reproduces security-failed-logins.json (the tumbling variant)', function () 
         ],
     ]));
 
-    // The documented chain is failedLogins()->threshold(20)->perMinutes(10); the example file is
-    // the TUMBLING form ordered by its measure, so it needs the two extra calls. See report.
+    // failedLogins() defaults to SLIDING (A5): tumbling is evadable, since 19 attempts per
+    // aligned 10-minute window defeats a threshold of 20 indefinitely. Sliding results carry
+    // first_breach_at/peak rather than a per-window measure, so the ordering key is `peak`
+    // (semantics §12 permits only dimensions, first_breach_at or peak for sliding).
     expectSameSpec(
-        $security->failedLogins()->threshold(20)->perMinutes(10)->tumbling()->orderBy('failed_logins', 'desc')
+        $security->failedLogins()->threshold(20)->perMinutes(10)->orderBy('peak', 'desc')
             ->between('2026-12-03T00:00:00Z', TO),
         'security-failed-logins',
     );

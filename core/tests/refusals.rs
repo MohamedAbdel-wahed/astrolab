@@ -89,7 +89,9 @@ impl World {
         let root = self.tmp.path().to_string_lossy().into_owned();
         assert!(!shown.contains(&root), "absolute path leaked: {shown}");
         assert!(!shown.contains("SECRET"), "{shown}");
-        assert!(shown.contains("nginx:"), "label missing: {shown}");
+        let envelope = serde_json::to_value(error).unwrap();
+        assert_eq!(envelope["details"]["source"], "nginx");
+        assert!(envelope["details"].get("file").is_none());
     }
 }
 
