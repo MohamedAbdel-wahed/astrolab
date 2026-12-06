@@ -5,7 +5,7 @@ Full narrative and restart commands: [`docs/RESUME.md`](../../docs/RESUME.md).
 
 **Worked on 2026-12-06 without AWS** (PHP, Go and text only; no `cargo` has run on this machine
 and none will): T009, T010 and **T008 part 1** are done and verified locally — 387 Pest tests and
-31 Go subtests, both in seconds. T001's edits are **written but unverified**; see the task.
+81 Go subtests, both in seconds. T001's edits are **written but unverified**; see the task.
 Nothing else below has moved. Checks that moved from SKIP to PASS: **1e** (`go test -race`).
 
 ## Start here
@@ -90,7 +90,7 @@ default, `linkme` behind a cargo feature, per D5). All signatures are pinned ver
 `docs/upstream-versions.md` — **do not guess the Laravel Rust API**; it post-dates the model's
 knowledge and the docs were read on 2026-12-04.
 
-## T008 — Phase 5: Go adapter + Goravel provider `[main]` `[P]` — **part 1 of 4 DONE 2026-12-06 (`f471e8c`)**
+## T008 — Phase 5: Go adapter + Goravel provider `[main]` `[P]` — **parts 1-2 of 4 DONE 2026-12-06 (`f471e8c`, `3395c07`)**
 
 Plain Go first, then the Goravel provider. `go.mod` declares minimum `go 1.25` with **no** newer
 toolchain directive (A20); CI tests 1.25 and latest stable. Unblocks check **5**, cross-adapter
@@ -100,14 +100,14 @@ Deliberately built on `main`, not a branch: it needs no engine, so it can be ver
 AWS is down. `go test -race` is green on go1.27.4 (31 subtests) and **verify.sh check 1e now runs
 instead of skipping**.
 
-- [x] **Part 1 — spec builder.** `adapters/go/`: `Query`, `Filter`, `Measure`, identifier and
+- [x] **Part 1 — spec builder.** DONE (`f471e8c`). `adapters/go/`: `Query`, `Filter`, `Measure`, identifier and
       duration grammars, and the eight reference specs in `spec/v1/examples/` reproduced exactly,
       read from disk at test time. 18 refusal cases.
-- [ ] **Part 2 — transport.** Unix-socket client (`u32` big-endian length prefix + JSON, 256 KiB
-      request cap, closed `op` enum, `protocol_version_unsupported` with no negotiation) and the
-      CLI fallback, with the fallback reported in `meta`, never hidden. Mirror the PHP
-      `AutoTransport` rule: a non-idempotent op is only retried over the CLI when the socket
-      failed before any byte was written.
+- [x] **Part 2 — transport.** DONE 2026-12-06 (`3395c07`). Socket client, CLI fallback and
+      `AutoTransport`, with the fallback in `Response.FallbackReason`. 50 subtests under
+      `go test -race`, against a fake daemon and a fake engine (the test binary re-executed), so
+      **the protocol is verified against the documented shape, not against `astrolab daemon`** —
+      re-run them against the real binary when cargo is back.
 - [ ] **Part 3 — typed results and ingest.** Money stays `int64` minor units and is decoded from
       the wire STRING, never through `float64`; buffered ingest with a flush at exit.
 - [ ] **Part 4 — Goravel provider.** Service provider, config binding, artisan-equivalent
