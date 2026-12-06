@@ -3,10 +3,14 @@
 **Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
 Full narrative and restart commands: [`docs/RESUME.md`](../../docs/RESUME.md).
 
+**Worked on 2026-12-06 without AWS** (PHP and text only; no `cargo` has run on this machine and
+none will): T009 and T010 are **done and verified** — 387 Pest tests pass locally in ~3.5 s.
+T001's edits are **written but unverified**; see the task. Nothing else below has moved.
+
 ## Start here
 
-`main` is green. The engine is on branch **`phase-2d`** and is **one assertion from green**.
-The first task below is a ten-minute fix that closes Phase 2d.
+`main` is green. The engine is on branch **`phase-2d`**, whose two edits are written but have
+**never been compiled** — the first task is to run them, not to write them.
 
 Format: `[ID] [branch] Description` — `[P]` marks tasks that can run in parallel with each other.
 
@@ -14,18 +18,20 @@ Format: `[ID] [branch] Description` — `[P]` marks tasks that can run in parall
 
 ## T001 — Close Phase 2d `[phase-2d]` ← **first task on restart**
 
-`engine/tests/attacks.rs:163` asserts `ok + busy == 64`; it got **60**, with the other 4 returning
-`timeout`.
+**Edits written 2026-12-06 in `f374db5` on `phase-2d`, NOT VERIFIED — no cargo here.**
 
-The engine is correct: those 4 acquired a slot, ran under 2-vCPU contention, and hit the timeout
-watchdog — a typed limit error, which is exactly what `docs/security-and-limits.md` §5 requires.
-Nothing crashed, hung, or returned partial rows, and the daemon answered `ping` afterwards.
+1. `engine/tests/attacks.rs` asserted `ok + busy == 64` and got **60**; the other 4 returned
+   `timeout`. The engine is correct — those 4 acquired a slot, ran under 2-vCPU contention and hit
+   the timeout watchdog, the typed limit error `docs/security-and-limits.md` §5 requires. The test
+   now counts `ok + too_busy + timeout` and still asserts the sum is exactly 64, so the outcome set
+   stays closed, plus `ok >= 1` and `too_busy >= 1`.
+2. Found while looking: `Cargo.toml` said `members = ["core"]` while `engine/` has no `[workspace]`
+   of its own, and `Cargo.lock` has no `astrolab-engine` entry. **As pushed, the branch did not
+   build at all**; the local fix had never been committed. Now `members = ["core", "engine"]`.
 
-Widen the assertion to accept `ok | too_busy | timeout`, **and keep asserting the outcome set is
-closed** plus at least one `ok` and one `too_busy`. The closed-set property is the valuable part of
-this test; do not replace it with a loose check.
-
-Then: `./scripts/verify.sh --mutants-diff-file <diff>` green -> merge `phase-2d` into `main` -> push.
+On restart, in this order: build the branch (`Cargo.lock` needs its `astrolab-engine` entry, which
+only a build can write), then `./scripts/verify.sh --mutants-diff-file <diff>`; only when it is
+green does `phase-2d` merge into `main`. Do not merge on the strength of the commit message.
 
 ## T002 — Install the supply-chain gates `[main]` `[P]`
 
@@ -89,15 +95,36 @@ Plain Go first, then the Goravel provider. `go.mod` declares minimum `go 1.25` w
 toolchain directive (A20); CI tests 1.25 and latest stable. Unblocks check **5**, cross-adapter
 identity — which has never run and is the whole premise of the project.
 
-## T009 — Fix the Laravel 11 constraint `[main]` `[P]`
+## T009 — Fix the Laravel 11 constraint `[main]` `[P]` — **DONE 2026-12-06 (`fc6f8d4`)**
 
-`illuminate/support ^11.0` is effectively unsatisfiable: every Laravel 11.x release has open
-advisories Composer blocks by default. Likely drop to `^12.0`.
+Measured, not assumed: Composer 2.10.3 with its default advisory policy refuses **every**
+`laravel/framework` release from v11.0.0 to v11.57.2 (26–32 `PKSA-*` ids each), so
+`orchestra/testbench ^9.0` has no resolvable framework and the Laravel 11 matrix could never have
+been run. Reproduce with
+`composer update --dry-run -W --with "illuminate/support:11.*" --with "orchestra/testbench:9.*"`.
 
-## T010 — Wire `astrolab:install` to emit `astrolab.toml` `[main]` `[P]`
+`illuminate/*` is now `^12.0` and testbench `^10.0` — what the suite runs on.
+`tests/Unit/ComposerConstraintTest.php` pins it and names the two conditions for re-adding `^11.0`:
+the upstream block gone **and** a green Pest run on testbench `^9.0`. `composer.lock` was refreshed
+with `--lock` (resolved versions unchanged), so a fresh checkout gets no stale-lock warning.
 
-Nothing converts the adapter's `config/astrolab.php` into the TOML the engine reads. The engine now
-accepts `--config`; the adapter must generate a matching file.
+## T010 — Wire `astrolab:install` to emit `astrolab.toml` `[main]` `[P]` — **DONE 2026-12-06 (`ad8be71`)**
+
+`Support/EngineConfig` projects `config/astrolab.php` onto the keys the engine accepts (an
+allowlist: every table in `core/src/config.rs` is `deny_unknown_fields`, so `reports.namespace`,
+`schedule` and `queue` must not travel), `Support/Toml` writes it, `astrolab:install` writes the
+file atomically at `storage.file_mode` and never replaces one without `--force`, and
+`CliTransport` + `astrolab:daemon` pass `--config` — but only when the file exists, since an
+explicit missing path is a hard error in the engine. `astrolab:doctor` reports the file as missing
+or stale. Paths are absolutised: the engine resolves a relative path against its own working
+directory, which for a web request is the document root.
+
+**Open, needs cargo:** nothing has proved the engine PARSES the emitted file. The key allowlist in
+`tests/Unit/EngineConfigTest.php` is transcribed from `core/src/config.rs` by hand. Add a
+conformance check on the runner — `astrolab version --config <emitted>` must exit 0 — and wire it
+into `scripts/verify.sh`. Also still undocumented (deliberately deferred with the rest of the
+docs): `engine.config` is missing from `docs/configuration.md`, which `[engine]` otherwise mirrors
+key for key.
 
 ## T011 — Phase 6 remainder `[new branch]`
 
