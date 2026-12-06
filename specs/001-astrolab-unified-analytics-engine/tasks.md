@@ -3,9 +3,10 @@
 **Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
 Full narrative and restart commands: [`docs/RESUME.md`](../../docs/RESUME.md).
 
-**Worked on 2026-12-06 without AWS** (PHP and text only; no `cargo` has run on this machine and
-none will): T009 and T010 are **done and verified** — 387 Pest tests pass locally in ~3.5 s.
-T001's edits are **written but unverified**; see the task. Nothing else below has moved.
+**Worked on 2026-12-06 without AWS** (PHP, Go and text only; no `cargo` has run on this machine
+and none will): T009, T010 and **T008 part 1** are done and verified locally — 387 Pest tests and
+31 Go subtests, both in seconds. T001's edits are **written but unverified**; see the task.
+Nothing else below has moved. Checks that moved from SKIP to PASS: **1e** (`go test -race`).
 
 ## Start here
 
@@ -89,11 +90,37 @@ default, `linkme` behind a cargo feature, per D5). All signatures are pinned ver
 `docs/upstream-versions.md` — **do not guess the Laravel Rust API**; it post-dates the model's
 knowledge and the docs were read on 2026-12-04.
 
-## T008 — Phase 5: Go adapter + Goravel provider `[new branch]` `[P]`
+## T008 — Phase 5: Go adapter + Goravel provider `[main]` `[P]` — **part 1 of 4 DONE 2026-12-06 (`f471e8c`)**
 
 Plain Go first, then the Goravel provider. `go.mod` declares minimum `go 1.25` with **no** newer
 toolchain directive (A20); CI tests 1.25 and latest stable. Unblocks check **5**, cross-adapter
 identity — which has never run and is the whole premise of the project.
+
+Deliberately built on `main`, not a branch: it needs no engine, so it can be verified here while
+AWS is down. `go test -race` is green on go1.27.4 (31 subtests) and **verify.sh check 1e now runs
+instead of skipping**.
+
+- [x] **Part 1 — spec builder.** `adapters/go/`: `Query`, `Filter`, `Measure`, identifier and
+      duration grammars, and the eight reference specs in `spec/v1/examples/` reproduced exactly,
+      read from disk at test time. 18 refusal cases.
+- [ ] **Part 2 — transport.** Unix-socket client (`u32` big-endian length prefix + JSON, 256 KiB
+      request cap, closed `op` enum, `protocol_version_unsupported` with no negotiation) and the
+      CLI fallback, with the fallback reported in `meta`, never hidden. Mirror the PHP
+      `AutoTransport` rule: a non-idempotent op is only retried over the CLI when the socket
+      failed before any byte was written.
+- [ ] **Part 3 — typed results and ingest.** Money stays `int64` minor units and is decoded from
+      the wire STRING, never through `float64`; buffered ingest with a flush at exit.
+- [ ] **Part 4 — Goravel provider.** Service provider, config binding, artisan-equivalent
+      commands.
+
+Two coordination notes for whoever picks this up:
+
+1. The example fixtures are read at runtime, so when `phase-2d` merges, its edits to
+   `nginx-*.json` and `security-failed-logins.json` (which exist on that branch only) will make
+   the Go test fail loudly until the builder calls are updated. That is the intended behaviour —
+   do not "fix" it by snapshotting the fixtures.
+2. Part 2 cannot be verified against the real engine without cargo. A fake daemon in Go (the
+   shape of `tests/Fixtures/fake-daemon.php`) tests the transport; only check 5 tests agreement.
 
 ## T009 — Fix the Laravel 11 constraint `[main]` `[P]` — **DONE 2026-12-06 (`fc6f8d4`)**
 
