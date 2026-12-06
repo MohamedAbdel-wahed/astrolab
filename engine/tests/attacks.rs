@@ -160,7 +160,21 @@ fn attack_64_concurrent_real_queries_against_max_concurrent_queries_4() {
         .iter()
         .filter(|r| r["error"]["code"] == "too_busy")
         .count();
-    assert_eq!(ok + busy, 64, "only results or too_busy: {replies:?}");
+    // A third outcome is correct here and the test used to call it a failure: a caller that WON a
+    // slot can still run out of its timeout_ms while 64 threads contend for two vCPUs. That is a
+    // typed `timeout` (security-and-limits.md section 5), the same closed error any slow query
+    // gets — not a dropped reply and not an untyped one.
+    let timed_out = replies
+        .iter()
+        .filter(|r| r["error"]["code"] == "timeout")
+        .count();
+    // The set stays CLOSED: every one of the 64 callers is accounted for by exactly one of the
+    // three, so a new code (or a missing reply) still fails this test.
+    assert_eq!(
+        ok + busy + timed_out,
+        64,
+        "every caller gets a result, too_busy or timeout: {replies:?}"
+    );
     assert!(ok >= 1, "some queries must run");
     assert!(
         busy >= 1,

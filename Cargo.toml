@@ -1,5 +1,5 @@
 [workspace]
-members = ["core"]
+members = ["core", "engine"]
 resolver = "3"
 
 # Debug info dominates target/ size once Polars is in the tree, and a full DWARF build
