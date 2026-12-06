@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Astrolab\Commands;
 
+use Astrolab\Exceptions\ConfigurationError;
+use Astrolab\Support\EngineConfig;
 use Astrolab\Support\Quiet;
 use Astrolab\Support\Settings;
 use Illuminate\Console\Command;
@@ -12,7 +14,7 @@ final class InstallCommand extends Command
 {
     protected $signature = 'astrolab:install {--force : Overwrite an existing config/astrolab.php} {--no-publish : Skip publishing config/astrolab.php}';
 
-    protected $description = 'Publish config/astrolab.php, create storage/astrolab/, and verify the engine binary.';
+    protected $description = 'Publish config/astrolab.php, write astrolab.toml for the engine, create storage/astrolab/, and verify the engine binary.';
 
     public function handle(Settings $settings): int
     {
@@ -43,9 +45,74 @@ final class InstallCommand extends Command
             $this->components->info('Storage directories ready.');
         }
 
+        $failed = ! $this->writeEngineConfig($settings) || $failed;
         $failed = ! $this->verifyBinary($settings) || $failed;
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Writes `astrolab.toml` from `config/astrolab.php`, so the engine and this adapter read the
+     * same limits, paths and money declarations instead of each applying its own defaults.
+     *
+     * An existing file is NEVER overwritten without `--force`: an operator may have hand-tuned
+     * it, and silently replacing it would change the limits in force without saying so.
+     */
+    private function writeEngineConfig(Settings $settings): bool
+    {
+        $path = $settings->configPath();
+
+        if ($this->isUnderPublic(dirname($path)) || $this->isUnderPublic($path)) {
+            $this->components->error('astrolab.engine.config resolves under the public directory. Move it: it names every path and limit.');
+
+            return false;
+        }
+
+        if (is_file($path) && ! $this->option('force')) {
+            $this->components->warn(sprintf('%s exists and was kept. Re-run with --force to regenerate it from config/astrolab.php.', basename($path)));
+
+            return true;
+        }
+
+        try {
+            $rendered = EngineConfig::render($settings);
+        } catch (ConfigurationError $e) {
+            $this->components->error($e->getMessage());
+
+            return false;
+        }
+
+        $dir = dirname($path);
+        $dirMode = $this->mode((string) $settings->get('storage.dir_mode', '0750'), 0750);
+        if (! is_dir($dir) && ! Quiet::call(static fn () => mkdir($dir, $dirMode, true)) && ! is_dir($dir)) {
+            $this->components->error('Could not create the directory for astrolab.toml.');
+
+            return false;
+        }
+
+        // Written through a temporary file in the SAME directory and renamed, so a reader (the
+        // daemon, a concurrent CLI call) never sees a half-written configuration. The mode is set
+        // before the rename, so the file is never world-readable even briefly.
+        $mode = $this->mode((string) $settings->get('storage.file_mode', '0640'), 0640);
+        $temp = $path.'.tmp-'.getmypid();
+        $written = Quiet::call(static fn () => file_put_contents($temp, $rendered, LOCK_EX));
+        if ($written === false || $written !== strlen($rendered)) {
+            Quiet::call(static fn () => unlink($temp));
+            $this->components->error('Could not write astrolab.toml.');
+
+            return false;
+        }
+        Quiet::call(static fn () => chmod($temp, $mode));
+        if (Quiet::call(static fn () => rename($temp, $path)) !== true) {
+            Quiet::call(static fn () => unlink($temp));
+            $this->components->error('Could not write astrolab.toml.');
+
+            return false;
+        }
+
+        $this->components->info(sprintf('Engine configuration written to %s.', $path));
+
+        return true;
     }
 
     private function verifyBinary(Settings $settings): bool
@@ -79,9 +146,9 @@ final class InstallCommand extends Command
         return true;
     }
 
-    private function mode(string $octal): int
+    private function mode(string $octal, int $fallback = 0750): int
     {
-        return preg_match('/^0?[0-7]{3}$/D', $octal) === 1 ? (int) octdec($octal) : 0750;
+        return preg_match('/^0?[0-7]{3}$/D', $octal) === 1 ? (int) octdec($octal) : $fallback;
     }
 
     private function isUnderPublic(string $path): bool

@@ -24,11 +24,13 @@ final class CliTransport implements Transport
         private readonly string $binary,
         private readonly int $timeoutMs = 6_000,
         private readonly int $maxResponseBytes = 8_388_608,
+        private readonly ?string $configPath = null,
     ) {}
 
     public function send(string $op, array $payload): Response
     {
         [$args, $stdin] = $this->commandFor($op, $payload);
+        $args = $this->withConfig($args);
 
         if (! is_file($this->binary) || ! is_executable($this->binary)) {
             throw new EngineUnavailable('The Astrolab engine binary is missing or not executable (check astrolab.engine.binary).');
@@ -76,6 +78,26 @@ final class CliTransport implements Transport
             'ping', 'version' => [['version', '--format', 'json'], ''],
             default => throw new ProtocolError(sprintf('Unknown op "%s".', $op)),
         };
+    }
+
+    /**
+     * Names the configuration file explicitly, so the engine never decides from its working
+     * directory (which for a web request is the document root) which limits apply.
+     *
+     * A path that does not exist is NOT passed: the engine treats an explicit missing file as a
+     * hard error, and an application that has not run `astrolab:install` yet must still work.
+     * `astrolab:doctor` reports the missing file rather than leaving the divergence silent.
+     *
+     * @param  list<string>  $args
+     * @return list<string>
+     */
+    private function withConfig(array $args): array
+    {
+        if ($this->configPath === null || $this->configPath === '' || ! is_file($this->configPath)) {
+            return $args;
+        }
+
+        return [$args[0], '--config', $this->configPath, ...array_slice($args, 1)];
     }
 
     /**

@@ -138,6 +138,34 @@ it('sends the spec on STDIN and never on argv', function () {
         ->and(Result::fromArray($response->result)->rows[0]['amount_sum'])->toBe(9_007_199_254_740_993);
 });
 
+it('names the configuration file explicitly, so the engine never picks one by working directory', function () {
+    $dir = Engine::dir();
+    $binary = Engine::installCli($dir);
+    putenv('FAKE_ENGINE_LOG='.$dir.'/log');
+    $config = $dir.'/astrolab.toml';
+    file_put_contents($config, "[limits]\ntimeout_ms = 5000\n");
+
+    (new CliTransport($binary, configPath: $config))->send('query', sampleSpec());
+    (new CliTransport($binary, configPath: $config))->send('ingest', ['events' => []]);
+
+    $calls = Engine::readLog($dir.'/log');
+    // The flag follows the subcommand, which the engine's parser requires.
+    expect($calls[0]['argv'])->toBe(['query', '--config', $config, '--format', 'json'])
+        ->and($calls[1]['argv'])->toBe(['ingest', '--config', $config]);
+});
+
+it('omits --config when the file is not there, instead of making every call fail', function () {
+    $dir = Engine::dir();
+    $binary = Engine::installCli($dir);
+    putenv('FAKE_ENGINE_LOG='.$dir.'/log');
+
+    // An explicit path the engine cannot read is a hard error there; an application that has not
+    // run astrolab:install yet must still work, and doctor is what reports the gap.
+    (new CliTransport($binary, configPath: $dir.'/missing.toml'))->send('query', sampleSpec());
+
+    expect(Engine::readLog($dir.'/log')[0]['argv'])->toBe(['query', '--format', 'json']);
+});
+
 it('uses an argument array: a hostile binary path is never interpreted by a shell', function () {
     // Relative marker, so the hostile directory name contains no '/' (it must stay ONE path
     // component). If a shell ever parsed the command, `touch` would create it in the cwd.
