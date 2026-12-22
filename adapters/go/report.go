@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 )
 
 // The codes of a [*ReportError].
@@ -67,6 +68,13 @@ func (c *Client) RegisterReports(reports ...Report) error {
 	}
 	c.reports = next
 	return nil
+}
+
+// ReportNames lists the registered reports in order.
+func (c *Client) ReportNames() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Sorted(maps.Keys(c.reports))
 }
 
 // Report returns the named report's query, ready for a time window. The error is an unknown name;

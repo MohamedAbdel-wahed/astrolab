@@ -2,6 +2,7 @@ package astrolab_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,4 +120,17 @@ func TestReportsAreSafeForConcurrentUse(t *testing.T) {
 		_, _ = client.Report("r")
 	}
 	<-done
+}
+
+func TestReportNamesAreSorted(t *testing.T) {
+	client := clientFor(t, astrolab.Config{Transport: &recordingTransport{}})
+	if names := client.ReportNames(); len(names) != 0 {
+		t.Fatalf("ReportNames = %v, want none", names)
+	}
+	if err := client.RegisterReports(named("zulu"), named("alpha")); err != nil {
+		t.Fatalf("RegisterReports: %v", err)
+	}
+	if names := client.ReportNames(); !slices.Equal(names, []string{"alpha", "zulu"}) {
+		t.Errorf("ReportNames = %v", names)
+	}
 }

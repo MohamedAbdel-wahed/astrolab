@@ -340,3 +340,31 @@ func TestExportRefusesMalformedMetaAndPassesErrorsThrough(t *testing.T) {
 		t.Errorf("err = %#v, want path_refused", err)
 	}
 }
+
+func TestClientExposesItsTransport(t *testing.T) {
+	transport := &recordingTransport{}
+	if got := clientFor(t, astrolab.Config{Transport: transport}).Transport(); got != transport {
+		t.Errorf("Transport() = %#v, want the configured one", got)
+	}
+}
+
+func TestConnectTimeoutAndResponseCapReachTheTransports(t *testing.T) {
+	config := astrolab.Config{
+		Socket: "/s", Binary: "/b", ConnectTimeout: 40 * time.Millisecond, MaxResponseBytes: 1234,
+	}
+	auto, ok := clientFor(t, config).Transport().(*astrolab.AutoTransport)
+	if !ok {
+		t.Fatalf("auto mode built %T", clientFor(t, config).Transport())
+	}
+	socket, cli := auto.Socket.(*astrolab.SocketTransport), auto.CLI.(*astrolab.CLITransport)
+	if socket.ConnectTimeout != 40*time.Millisecond || socket.MaxResponseBytes != 1234 || cli.MaxResponseBytes != 1234 {
+		t.Errorf("connect/socket cap/cli cap = %v/%d/%d", socket.ConnectTimeout, socket.MaxResponseBytes, cli.MaxResponseBytes)
+	}
+
+	config.ConnectTimeout, config.MaxResponseBytes = 0, 0
+	auto = clientFor(t, config).Transport().(*astrolab.AutoTransport)
+	socket = auto.Socket.(*astrolab.SocketTransport)
+	if socket.ConnectTimeout != 250*time.Millisecond || socket.MaxResponseBytes != astrolab.DefaultMaxResponseBytes {
+		t.Errorf("zero must keep the defaults: %v/%d", socket.ConnectTimeout, socket.MaxResponseBytes)
+	}
+}

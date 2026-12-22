@@ -32,6 +32,10 @@ type Config struct {
 	// Timeout bounds the daemon's answer and, separately, the child process, so a fallback in
 	// auto mode can take up to twice as long. Zero keeps the transports' defaults.
 	Timeout time.Duration
+	// ConnectTimeout bounds only the connect to the daemon socket. Zero keeps the default.
+	ConnectTimeout time.Duration
+	// MaxResponseBytes caps what is read back from the engine. Zero keeps the default.
+	MaxResponseBytes int
 	// Log, when set, records every fallback from the daemon to the binary.
 	Log Logger
 	// Transport, when set, is used as it is and every field above is ignored. It is for tests.
@@ -95,6 +99,12 @@ func newTransport(config Config) (Transport, error) {
 	if config.Timeout > 0 {
 		socket.ReadTimeout, cli.Timeout = config.Timeout, config.Timeout
 	}
+	if config.ConnectTimeout > 0 {
+		socket.ConnectTimeout = config.ConnectTimeout
+	}
+	if config.MaxResponseBytes > 0 {
+		socket.MaxResponseBytes, cli.MaxResponseBytes = config.MaxResponseBytes, config.MaxResponseBytes
+	}
 
 	switch mode {
 	case ModeSocket:
@@ -104,6 +114,9 @@ func newTransport(config Config) (Transport, error) {
 	}
 	return &AutoTransport{Socket: socket, CLI: cli, Log: config.Log}, nil
 }
+
+// Transport returns the transport the client sends through, so a [Tracker] can share it.
+func (c *Client) Transport() Transport { return c.transport }
 
 // Get runs the query and decodes its rows by their declared types.
 //
