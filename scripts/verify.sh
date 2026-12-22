@@ -3,7 +3,7 @@
 # Built incrementally: checks report SKIP with a reason until their phase lands.
 # Never let a SKIP read as a PASS.
 set -uo pipefail
-cd "$(dirname "$0")/.." || exit 2
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 ROOT=$PWD
 TOOLS=$ROOT/tools/bin
 export PATH=$TOOLS:$PATH
@@ -12,34 +12,46 @@ export PATH=$TOOLS:$PATH
 
 NAMES=(); STATES=(); DETAILS=()
 ONLY=""; LIST=0; MUTANTS_MODE="off"; DIFF_BASE=""; DIFF_FILE=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --only) ONLY="$2"; shift 2 ;;
-    --only=*) ONLY="${1#*=}"; shift ;;
-    --list) LIST=1; shift ;;
-    # Mutation testing is OPT-IN. A full sweep on 2 vCPU takes hours (every mutant is a
-    # rebuild plus a test run), and a gate nobody can afford to run is a gate nobody runs.
-    --with-mutants) MUTANTS_MODE="full"; shift ;;
-    # The runner has no .git (sync.sh excludes it), so the diff is generated on the
-    # operator side and shipped as a file.
-    --mutants-diff-file) MUTANTS_MODE="in-diff"; DIFF_FILE="$2"; shift 2 ;;
-    --mutants-in-diff)
-      MUTANTS_MODE="in-diff"
-      case "${2:-}" in ""|--*) DIFF_BASE="HEAD~1" ;; *) DIFF_BASE="$2"; shift ;; esac
-      shift ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
-  esac
-done
+
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --only) ONLY="$2"; shift 2 ;;
+      --only=*) ONLY="${1#*=}"; shift ;;
+      --list) LIST=1; shift ;;
+      # Mutation testing is OPT-IN. A full sweep on 2 vCPU takes hours (every mutant is a
+      # rebuild plus a test run), and a gate nobody can afford to run is a gate nobody runs.
+      --with-mutants) MUTANTS_MODE="full"; shift ;;
+      # The runner has no .git (sync.sh excludes it), so the diff is generated on the
+      # operator side and shipped as a file.
+      --mutants-diff-file) MUTANTS_MODE="in-diff"; DIFF_FILE="$2"; shift 2 ;;
+      --mutants-in-diff)
+        MUTANTS_MODE="in-diff"
+        case "${2:-}" in ""|--*) DIFF_BASE="HEAD~1" ;; *) DIFF_BASE="$2"; shift ;; esac
+        shift ;;
+      *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+  done
+}
+
+# The [package] name of a crate, as `cargo -p` wants it.
+package_name() {
+  awk -F'"' '/^\[/ { in_pkg = ($0 == "[package]") } in_pkg && /^name[[:space:]]*=/ { print $2; exit }' "$1/Cargo.toml"
+}
 
 # Run one integration-test target and FAIL if it ran zero tests.
 # `cargo test --all <filter>` exits 0 when the filter matches nothing, so a check written that
 # way reports PASS having verified nothing. A check that cannot fail is worse than no check.
+# AST_LOG_DIR exists so the harness test does not overwrite a real run's logs.
 run_test_target() {
-  local target="$1" log="/tmp/ast-$1.log"
-  if [ ! -f "core/tests/$target.rs" ]; then echo "MISSING"; return 0; fi
-  if ! cargo test --test "$target" >"$log" 2>&1; then echo "FAILED"; return 0; fi
-  local n; n=$(grep -hoE '[0-9]+ passed' "$log" | head -1 | awk '{print $1}')
-  n=${n:-0}
+  local target="$1" log="${AST_LOG_DIR:-/tmp}/ast-$1.log" crate dir=""
+  for crate in core engine; do
+    if [ -f "$crate/tests/$target.rs" ]; then dir=$crate; break; fi
+  done
+  if [ -z "$dir" ]; then echo "MISSING"; return 0; fi
+  if ! cargo test -p "$(package_name "$dir")" --test "$target" >"$log" 2>&1; then echo "FAILED"; return 0; fi
+  # A target can print several result lines; every one of them counts.
+  local n; n=$(grep -hoE '[0-9]+ passed' "$log" | awk '{s+=$1} END{print s+0}')
   if [ "$n" -eq 0 ]; then echo "VACUOUS"; else echo "$n"; fi
 }
 
@@ -79,9 +91,13 @@ check0() {
   else record "0d free disk >= 5GiB" PASS "$((avail_kb/1048576))GiB free"; fi
 
   # A filter-style invocation must NOT be used anywhere: it exits 0 on zero matches.
-  if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$0" | grep -v 'cargo test --all >' | grep -q .; then
+  if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$ROOT/scripts/verify.sh" | grep -v 'cargo test --all >' | grep -q .; then
     record "0c no filter-based test checks" FAIL "a name-filtered cargo test can pass vacuously"; fail=1
   else record "0c no filter-based test checks" PASS ""; fi
+  # The helpers and verdicts of this script, exercised against a stub cargo.
+  if bash "$ROOT/scripts/tests/verify_harness.sh" >/tmp/ast-harness.log 2>&1; then
+    record "0e harness tests" PASS "$(tail -1 /tmp/ast-harness.log)"
+  else record "0e harness tests" FAIL "see /tmp/ast-harness.log"; fail=1; fi
   return $fail
 }
 
@@ -152,6 +168,11 @@ check2() {
   command -v cargo-mutants >/dev/null 2>&1 || {
     record "2 cargo-mutants" SKIP "tool absent: cargo install --root ./tools cargo-mutants"; return 0; }
 
+  local log="${AST_LOG_DIR:-/tmp}/ast-mutants.log" rc=0
+  # Outcome files older than this marker belong to an earlier run. cargo-mutants rotates an
+  # existing mutants.out to mutants.out.old itself, so nothing is removed here.
+  local started="${AST_LOG_DIR:-/tmp}/ast-mutants.started"
+  : >"$started" || { record "2 cargo-mutants" FAIL "cannot write $started"; return 1; }
   case "$MUTANTS_MODE" in
     off)
       record "2 cargo-mutants" SKIP "opt-in: --mutants-in-diff <base> per sub-phase, --with-mutants for a full sweep"
@@ -172,25 +193,36 @@ check2() {
       fi
       if [ ! -s "$diff" ]; then
         record "2 cargo-mutants (in-diff)" SKIP "no source changes to mutate"; return 0; fi
-      cargo mutants --in-diff "$diff" -j"$(nproc)" --timeout 120 > /tmp/ast-mutants.log 2>&1
+      cargo mutants --in-diff "$diff" -j"$(nproc)" --timeout 120 > "$log" 2>&1 || rc=$?
       MUT_LABEL="2 cargo-mutants (in-diff)" ;;
     full)
-      cargo mutants -j"$(nproc)" --timeout 120 > /tmp/ast-mutants.log 2>&1
+      cargo mutants -j"$(nproc)" --timeout 120 > "$log" 2>&1 || rc=$?
       MUT_LABEL="2 cargo-mutants (full sweep, -j$(nproc))" ;;
   esac
 
-  # cargo-mutants exits non-zero when mutants survive, so parse the summary rather than $?.
-  local caught missed timeout_n unviable
-  caught=$(grep -cE '^(ok|CAUGHT)' /tmp/ast-mutants.log 2>/dev/null || true)
-  missed=$(grep -cE '^MISSED' /tmp/ast-mutants.log 2>/dev/null || true)
-  timeout_n=$(grep -cE '^TIMEOUT' /tmp/ast-mutants.log 2>/dev/null || true)
-  unviable=$(grep -cE '^UNVIABLE' /tmp/ast-mutants.log 2>/dev/null || true)
-  caught=${caught:-0}; missed=${missed:-0}; timeout_n=${timeout_n:-0}; unviable=${unviable:-0}
+  # Exit codes (https://mutants.rs/exit-codes.html): 0 all caught, 2 survivors, 3 timeouts.
+  # Anything else (1 usage, 4 baseline failed, 5/6 bad diff, 70 internal) means it could not test.
+  case "$rc" in
+    0|2|3) ;;
+    *) record "$MUT_LABEL" FAIL "could not test: cargo-mutants exit $rc — see /tmp/ast-mutants.log"; return 1 ;;
+  esac
+
+  # Caught mutants are not printed by default, so count the outcome files, not the log.
+  local name file n caught=0 missed=0 timeout_n=0 unviable=0
+  for name in caught missed timeout unviable; do
+    file=mutants.out/$name.txt
+    if [ ! -f "$file" ] || [ "$file" -ot "$started" ]; then
+      record "$MUT_LABEL" FAIL "produced no outcomes — see /tmp/ast-mutants.log"; return 1; fi
+    n=$(grep -c '' "$file")
+    case "$name" in
+      caught) caught=$n ;; missed) missed=$n ;; timeout) timeout_n=$n ;; unviable) unviable=$n ;;
+    esac
+  done
   local detail="caught=$caught missed=$missed timeout=$timeout_n unviable=$unviable"
   if [ "$caught" -eq 0 ] && [ "$missed" -eq 0 ]; then
     record "$MUT_LABEL" FAIL "produced no outcomes — see /tmp/ast-mutants.log"; return 1; fi
   if [ "$missed" -gt 0 ]; then
-    grep -E '^MISSED' /tmp/ast-mutants.log | sed 's/^/    /' | head -15
+    head -15 mutants.out/missed.txt | sed 's/^/    /'
     record "$MUT_LABEL" FAIL "$detail — survivors must be killed or justified"; return 1; fi
   record "$MUT_LABEL" PASS "$detail"
 }
@@ -229,7 +261,7 @@ check4() {
     MISSING) record "4b conformance runner" SKIP "runner not written yet (phase 2c)" ;;
     FAILED)  record "4b conformance runner" FAIL "see /tmp/ast-conformance.log"; return 1 ;;
     VACUOUS) record "4b conformance runner" FAIL "target ran 0 tests — vacuous pass"; return 1 ;;
-    "")      record "4b conformance runner" FAIL "helper returned nothing — harness bug" ;;
+    "")      record "4b conformance runner" FAIL "helper returned nothing — harness bug"; return 1 ;;
     *)       record "4b conformance runner" PASS "$r fixtures executed" ;;
   esac
 }
@@ -271,9 +303,8 @@ check6() {
       MISSING) record "6c json wire profile (rust)" SKIP "core/tests/wire_profile.rs absent" ;;
       FAILED)  record "6c json wire profile (rust)" FAIL "see /tmp/ast-wire_profile.log"; fail=1 ;;
       VACUOUS) record "6c json wire profile (rust)" FAIL "target ran 0 tests — vacuous pass"; fail=1 ;;
-      "")      record "6c json wire profile (rust)" FAIL "helper returned nothing — harness bug" ;;
-      "")      record "6c json wire profile (rust)" FAIL "helper returned nothing — harness bug" ;;
-    *)       record "6c json wire profile (rust)" PASS "$r tests, $np documents refused" ;;
+      "")      record "6c json wire profile (rust)" FAIL "helper returned nothing — harness bug"; fail=1 ;;
+      *)       record "6c json wire profile (rust)" PASS "$r tests, $np documents refused" ;;
     esac
   else record "6c json wire profile (rust)" SKIP "corpus not present"; fi
   # Runtime: traversal, symlink escape, cardinality, OOM/hang — need the engine.
@@ -283,11 +314,21 @@ check6() {
       MISSING) record "6b runtime refusals" FAIL "core/tests/refusals.rs required once paths.rs exists"; fail=1 ;;
       FAILED)  record "6b runtime refusals" FAIL "see /tmp/ast-refusals.log"; fail=1 ;;
       VACUOUS) record "6b runtime refusals" FAIL "target ran 0 tests — vacuous pass"; fail=1 ;;
-      "")      record "6b runtime refusals" FAIL "helper returned nothing — harness bug" ;;
-      "")      record "6b runtime refusals" FAIL "helper returned nothing — harness bug" ;;
-    *)       record "6b runtime refusals" PASS "$r attack tests" ;;
+      "")      record "6b runtime refusals" FAIL "helper returned nothing — harness bug"; fail=1 ;;
+      *)       record "6b runtime refusals" PASS "$r attack tests" ;;
     esac
   else record "6b runtime refusals" SKIP "no source/path layer yet (phase 2b)"; fi
+  # The engine's attack tests otherwise run only inside `cargo test --all`.
+  if [ -f engine/Cargo.toml ]; then
+    local r; r=$(run_test_target attacks)
+    case "$r" in
+      MISSING) record "6d engine attacks" FAIL "engine/tests/attacks.rs required once the engine exists"; fail=1 ;;
+      FAILED)  record "6d engine attacks" FAIL "see /tmp/ast-attacks.log"; fail=1 ;;
+      VACUOUS) record "6d engine attacks" FAIL "target ran 0 tests — vacuous pass"; fail=1 ;;
+      "")      record "6d engine attacks" FAIL "helper returned nothing — harness bug"; fail=1 ;;
+      *)       record "6d engine attacks" PASS "$r attack tests" ;;
+    esac
+  else record "6d engine attacks" SKIP "no engine yet (phase 2d)"; fi
   return $fail
 }
 
@@ -312,10 +353,13 @@ check7() {
   record "7a sentinel only in allowed files" PASS "allowlisted: leak-test impl + docs"
   local r; r=$(run_test_target secret_leak)
   case "$r" in
-    MISSING) record "7b error-path leak test" SKIP "harness lands with the engine (phase 2d)" ;;
+    MISSING)
+      if [ -f engine/Cargo.toml ]; then
+        record "7b error-path leak test" FAIL "engine/tests/secret_leak.rs required once the engine exists"; return 1; fi
+      record "7b error-path leak test" SKIP "harness lands with the engine (phase 2d)" ;;
     FAILED)  record "7b error-path leak test" FAIL "see /tmp/ast-secret_leak.log"; return 1 ;;
     VACUOUS) record "7b error-path leak test" FAIL "target ran 0 tests — vacuous pass"; return 1 ;;
-    "")      record "7b error-path leak test" FAIL "helper returned nothing — harness bug" ;;
+    "")      record "7b error-path leak test" FAIL "helper returned nothing — harness bug"; return 1 ;;
     *)       record "7b error-path leak test" PASS "$r error paths checked" ;;
   esac
 }
@@ -358,27 +402,33 @@ check11() {
   else record "11 daemon fallback" FAIL "see /tmp/ast-daemon.log"; return 1; fi
 }
 
-if [ "$LIST" = 1 ]; then
-  sed -n '/^| # | Check/,/^$/p' docs/verification.md; exit 0; fi
+main() {
+  parse_args "$@"
+  if [ "$LIST" = 1 ]; then
+    sed -n '/^| # | Check/,/^$/p' docs/verification.md; exit 0; fi
 
-echo "Astrolab verification suite — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo
-RC=0
-for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
-  wanted "$i" || continue
-  "check$i" || RC=1
+  echo "Astrolab verification suite — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
-done
+  RC=0
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
+    wanted "$i" || continue
+    "check$i" || RC=1
+    echo
+  done
 
-echo "================================ SUMMARY ================================"
-printf "%-38s %-6s %s\n" "CHECK" "STATE" "DETAIL"
-printf -- "-------------------------------------------------------------------------\n"
-P=0; F=0; S=0
-for i in "${!NAMES[@]}"; do
-  printf "%-38s %-6s %s\n" "${NAMES[$i]}" "${STATES[$i]}" "${DETAILS[$i]}"
-  case "${STATES[$i]}" in PASS) P=$((P+1));; FAIL) F=$((F+1));; SKIP) S=$((S+1));; esac
-done
-printf -- "-------------------------------------------------------------------------\n"
-printf "%d passed, %d failed, %d skipped (not yet applicable)\n" "$P" "$F" "$S"
-[ "$F" -eq 0 ] && echo "RESULT: OK" || echo "RESULT: FAILURES PRESENT"
-exit $RC
+  echo "================================ SUMMARY ================================"
+  printf "%-38s %-6s %s\n" "CHECK" "STATE" "DETAIL"
+  printf -- "-------------------------------------------------------------------------\n"
+  P=0; F=0; S=0
+  for i in "${!NAMES[@]}"; do
+    printf "%-38s %-6s %s\n" "${NAMES[$i]}" "${STATES[$i]}" "${DETAILS[$i]}"
+    case "${STATES[$i]}" in PASS) P=$((P+1));; FAIL) F=$((F+1));; SKIP) S=$((S+1));; esac
+  done
+  printf -- "-------------------------------------------------------------------------\n"
+  printf "%d passed, %d failed, %d skipped (not yet applicable)\n" "$P" "$F" "$S"
+  [ "$F" -eq 0 ] && echo "RESULT: OK" || echo "RESULT: FAILURES PRESENT"
+  exit $RC
+}
+
+# Sourcing this file defines the checks without running them (scripts/tests/verify_harness.sh).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
