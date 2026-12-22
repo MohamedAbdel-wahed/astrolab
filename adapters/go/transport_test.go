@@ -524,3 +524,15 @@ func TestAutoNamesBothFailures(t *testing.T) {
 		t.Fatalf("err = %v, want both causes named", err)
 	}
 }
+
+func TestAutoKeepsTheCLIsDeliveryUncertainty(t *testing.T) {
+	// The daemon never got the batch, but the CLI may have applied it before failing.
+	socket := &stubTransport{err: &astrolab.UnavailableError{Message: "socket missing"}}
+	cli := &stubTransport{err: &astrolab.UnavailableError{Message: "timeout", RequestMayHaveBeenDelivered: true}}
+
+	_, err := (&astrolab.AutoTransport{Socket: socket, CLI: cli}).Send("ingest", nil)
+	var unavailable *astrolab.UnavailableError
+	if !errors.As(err, &unavailable) || !unavailable.RequestMayHaveBeenDelivered {
+		t.Fatalf("err = %#v, want RequestMayHaveBeenDelivered", err)
+	}
+}
