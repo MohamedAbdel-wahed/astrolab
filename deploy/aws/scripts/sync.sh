@@ -14,9 +14,9 @@ load_instance
 echo "Syncing $SRC -> ubuntu@${PUBLIC_IP}:/srv/astrolab"
 rsync -az --delete \
   -e "ssh ${SSH_OPTS[*]}" \
-  --exclude '.git/' \
+  --exclude '.git' \
   --exclude 'target/' \
-  --exclude 'mutants.out/' \
+  --exclude 'mutants.out*/' \
   --exclude 'tools/' \
   --exclude 'node_modules/' \
   --exclude 'vendor/' \
