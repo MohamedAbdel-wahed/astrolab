@@ -118,8 +118,8 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
 - **FR-004**: Supported sources: NDJSON app events (compacted to date-partitioned Parquet),
   nginx access logs, Laravel PHP app logs, generic JSON-lines app logs, and optionally
   MySQL/PostgreSQL read-only via a cargo feature.
-- **FR-005**: Relative windows are resolved to absolute instants by the adapter; the engine only
-  sees absolute `from`/`to`.
+- **FR-005**: Specs carry relative windows unresolved; the core resolves them in `time.timezone`,
+  and adapters do no calendar or timezone arithmetic (decision A3).
 - **FR-006**: Results are typed objects with `rows` plus `meta`, including the effective limits
   actually applied after clamping.
 - **FR-007**: Six resource limits, configured with defaults, clampable downward by a caller only,
@@ -184,6 +184,6 @@ README will report, including a miss.
    `#[derive(Section)]` struct. `astrolab:install` therefore differs by adapter, by necessity.
 4. Whether Laravel Rust discovers queued jobs defined in a **dependency crate** is undocumented.
    The Rust adapter's export job depends on it; a fallback is designed.
-5. Money is `f64` in v1.0. Exact decimal is deferred and recorded in `spec/v1/CHANGELOG.md`.
+5. Money is exact `i64` minor units, never `f64`, and is sent as a JSON string (decision D3).
 6. Benchmarks will run on a VPS matching the stated shape; local hardware differs, so published
    numbers must state the machine.

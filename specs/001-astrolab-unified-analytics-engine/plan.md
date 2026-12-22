@@ -109,8 +109,7 @@ composer audit && ./vendor/bin/pest          # PHP
 go vet ./... && go test ./... && govulncheck ./...   # Go
 ```
 
-> **PAUSED 2026-12-05** pending an AWS vCPU quota increase; all AWS resources destroyed.
-> Restart here: [`tasks.md`](tasks.md) — T001 closes Phase 2d and is a ten-minute fix.
+> **Resumed 2026-12-22** after the pause of 2026-12-05. Tasks: [`tasks.md`](tasks.md).
 > Full state and open findings: [`docs/RESUME.md`](../../docs/RESUME.md).
 
 ## Revised delivery order (owner, 2026-12-04 — decision A21)

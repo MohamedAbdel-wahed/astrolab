@@ -1,7 +1,6 @@
 # Tasks: Astrolab unified analytics engine
 
-**Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
-Full narrative and restart commands: [`docs/RESUME.md`](../../docs/RESUME.md).
+**Status: in progress, resumed 2026-12-22** after the pause of 2026-12-05. Current state: [`docs/RESUME.md`](../../docs/RESUME.md).
 
 **Worked on 2026-12-06 without AWS** (PHP, Go and text only; no `cargo` has run on this machine
 and none will): T009, T010 and **T008 part 1** are done and verified locally — 387 Pest tests and
