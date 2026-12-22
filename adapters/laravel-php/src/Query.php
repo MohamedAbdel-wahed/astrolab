@@ -624,9 +624,10 @@ final class Query implements JsonSerializable
     /**
      * p95 request time and request count per endpoint, slowest first. Log sources only.
      *
-     * `$field` is the grouped column. It defaults to `path` to match the reference spec
-     * `nginx-slowest-endpoints.json`; pass `'endpoint'` for the config-normalised field, which is
-     * what keeps `/users/1`, `/users/2` ... from becoming millions of groups (semantics section 8).
+     * `$field` is the grouped column. It defaults to `endpoint`, the config-normalised field (as in
+     * the reference spec `nginx-slowest-endpoints.json`), which is what keeps `/users/1`,
+     * `/users/2` ... from becoming millions of groups (semantics section 8). Pass `'path'` for the
+     * raw path.
      */
     public function slowestEndpoints(int $n = 10, string $field = 'endpoint'): self
     {
