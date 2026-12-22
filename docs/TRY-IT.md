@@ -6,6 +6,11 @@ Two walkthroughs: run the demo app, or add Astrolab to a Laravel app you already
 binary. Anything that needs PHP talking to the real engine is marked **NOT YET VERIFIED**.
 Unmarked steps were run.
 
+The engine's side was checked separately on a Linux server: a release build accepted the demo's
+generated events with none rejected, answered the dashboard's revenue, funnel and endpoint
+queries, returned `first_seen_unavailable` for retention, and its totals matched what
+`demo:seed` printed. The commands were not run there through PHP.
+
 ## Run the demo
 
 You need PHP 8.3 or newer (run on 8.5), Composer 2, Node 22.12 or newer and, to build the
@@ -14,7 +19,7 @@ not changed).
 
 All commands start from the repository root.
 
-### 1. Build the engine (NOT YET VERIFIED on a desktop)
+### 1. Build the engine (built on a Linux server, NOT YET VERIFIED on a desktop)
 
 ```bash
 cargo build --release -p astrolab-engine
@@ -86,9 +91,10 @@ guests in only when `APP_ENV=local`; anywhere else the page answers 403.
    ```
 
 2. **Revenue panel.** 30 columns at most, amounts in EGP with two decimals, and "Show daily
-   figures" adds up to the big number. Today has no column: the data ends yesterday (UTC). A few
-   late events fall on the next day in Cairo time.
-3. **Funnel.** Four steps, each smaller than the one before, roughly 40 to 55% adding to cart.
+   figures" adds up to the big number. The data ends at midnight UTC, so today's column (Cairo
+   time) is very small or missing.
+3. **Funnel.** Four steps, each smaller than the one before: roughly two thirds add to cart and
+   one third pay.
 4. **Retention.** Must show **"Retention is not available yet"** with the code
    `first_seen_unavailable`. This is correct: the engine has no `first_seen` index yet. A table of
    zeros, or an empty panel, would be a bug.
@@ -98,8 +104,8 @@ guests in only when `APP_ENV=local`; anywhere else the page answers 403.
 6. **No double counting.** Reload several times; the numbers do not change.
 7. **Narrow window.** At phone width nothing scrolls sideways.
 8. **Engine gone.** Move `storage/astrolab/bin/astrolab` away and reload: each panel shows
-   `engine_unavailable`. Put it back and press "Try again". (The message itself was checked with a
-   stand-in engine.)
+   `engine_unavailable`. Put it back and press "Try again". (Seeing the error with no binary was
+   run; recovering with the real engine was not.)
 
 ### Optional: the daemon (NOT YET VERIFIED)
 
@@ -159,7 +165,7 @@ Then:
 4. The package ships no dashboard page or route. If you build one, protect it with a
    `viewAstrolab` gate, as the demo does.
 
-Things that will surprise you:
+Things that will surprise you (the first two come from reading the code and were not run):
 
 - With no `ingest.allowlist` in your config, the engine's built-in one applies to `order_paid` and
   keeps only `amount`, `city` and `user_id`. Other properties on that event are dropped.

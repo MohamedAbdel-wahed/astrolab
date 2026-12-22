@@ -36,8 +36,9 @@ class EventGenerator
                 $customers[$id] = self::CITIES[$random->getInt(0, count(self::CITIES) - 1)];
                 $visitors[] = [$id, true];
             }
-            // Slow growth, and a Friday bump.
-            for ($i = $random->getInt(90, 130) + intdiv($day, 2) + ($friday ? 45 : 0); $i > 0; $i--) {
+            // Returning customers: slow growth and a Friday bump. Kept low so that most of them
+            // visit only once or twice a month, or the funnel would hardly narrow.
+            for ($i = $random->getInt(20, 35) + intdiv($day, 6) + ($friday ? 12 : 0); $i > 0; $i--) {
                 $visitors[] = ['cust_'.$random->getInt(1, count($customers)), false];
             }
 
