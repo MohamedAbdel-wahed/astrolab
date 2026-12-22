@@ -73,11 +73,11 @@ it('exposes structured details from the error object', function () {
         ->and($limit->limit())->toBe('max_group_cardinality')
         ->and($limit->value())->toBe(100000);
 
-    $refused = ErrorMapper::fromErrorObject(['code' => 'path_refused', 'message' => 'm', 'details' => ['source' => 'nginx', 'file' => 'access.log.3', 'reason' => 'symlink']]);
+    $refused = ErrorMapper::fromErrorObject(['code' => 'path_refused', 'message' => 'm', 'details' => ['source' => 'nginx', 'reason' => 'symlink']]);
     expect($refused)->toBeInstanceOf(PathRefused::class)
         ->and($refused->source())->toBe('nginx')
-        ->and($refused->file())->toBe('access.log.3')
-        ->and($refused->reason())->toBe('symlink');
+        ->and($refused->reason())->toBe('symlink')
+        ->and($refused->details())->toBe(['source' => 'nginx', 'reason' => 'symlink']);
 
     $money = ErrorMapper::fromErrorObject(['code' => 'money_must_be_minor_units', 'message' => 'm', 'details' => ['field' => 'amount']]);
     expect($money)->toBeInstanceOf(InvalidMoney::class)->and($money->field())->toBe('amount');

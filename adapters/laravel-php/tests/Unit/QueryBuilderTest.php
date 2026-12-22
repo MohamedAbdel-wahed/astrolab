@@ -156,7 +156,9 @@ it('divides the two returned columns in the adapter, with null for a zero denomi
 it('keeps slowestEndpoints grouping on the configured field', function () {
     $normalised = Query::onLogs('nginx')->slowestEndpoints(5, 'endpoint')->lastHours(1)->toSpec();
 
-    expect($normalised['query']['group_by'])->toBe([['field' => 'endpoint', 'as' => 'endpoint']])
+    // No redundant `as`: the schema defaults an omitted alias to the field name, and
+    // semantics §8 makes `endpoint` the config-derived field to group on in the first place.
+    expect($normalised['query']['group_by'])->toBe([['field' => 'endpoint']])
         ->and($normalised['query']['limit'])->toBe(5);
 });
 

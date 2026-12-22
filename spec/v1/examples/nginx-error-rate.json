@@ -30,8 +30,7 @@
     ],
     "group_by": [
       {
-        "field": "path",
-        "as": "endpoint"
+        "field": "endpoint"
       }
     ],
     "order_by": [

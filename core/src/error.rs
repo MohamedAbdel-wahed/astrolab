@@ -308,10 +308,9 @@ impl From<std::io::ErrorKind> for IoKind {
 /// A file name made safe to print: every byte outside `[A-Za-z0-9._-]` (so `/`, control
 /// characters, spaces and non-ASCII) is replaced by `?`, and it is cut to 64 characters.
 ///
-/// It exists because a file name found in a log directory is attacker-influenced text. Carrying
-/// one in an error as a plain `String` is exactly what `docs/security-and-limits.md` section 11
-/// withdrew; this type can only be built through [`SafeName::from_bytes`], so no absolute path
-/// (it would need a `/`) and no control character (log injection) can survive in it.
+/// Used for printable diagnostic labels. This prevents separators and control characters,
+/// but does not conceal secrets made of allowlisted characters. Discovered names must not
+/// be carried in caller-facing errors, even through this type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct SafeName(String);
@@ -433,13 +432,11 @@ pub enum Error {
     FirstSeenUnavailable,
     /// The configured engine is unavailable.
     EngineUnavailable,
-    /// A file in a configured source directory was refused by path containment. Carries the
-    /// source name and the sanitised relative file name, never an absolute path.
+    /// A file in a configured source directory was refused by path containment. Carries only
+    /// the source name and a closed reason; discovered file names belong in the operator log.
     PathRefused {
         /// Checked source name.
         source: Ident,
-        /// Sanitised file name relative to the source's base directory.
-        file: SafeName,
         /// Closed reason.
         reason: PathRefusal,
     },
@@ -487,11 +484,7 @@ impl Error {
             Self::SecurityNotConfigured => json!({"config_key":"security.source"}),
             Self::ResultTooLarge { value } => json!({"limit":"max_response_bytes","value":value}),
             Self::ProtocolVersionUnsupported => json!({"supported_versions":[1]}),
-            Self::PathRefused {
-                source,
-                file,
-                reason,
-            } => json!({"source":source,"file":file,"reason":reason}),
+            Self::PathRefused { source, reason } => json!({"source":source,"reason":reason}),
             Self::IoError { source, kind } => json!({"source":source,"kind":kind}),
             _ => json!({}),
         }
@@ -533,15 +526,10 @@ impl fmt::Display for Error {
             Self::NumericFieldRequired { field } => {
                 write!(f, "field {} must be numeric", field.as_str())
             }
-            Self::PathRefused {
-                source,
-                file,
-                reason,
-            } => write!(
+            Self::PathRefused { source, reason } => write!(
                 f,
-                "{}:{} refused: {}",
+                "source {} refused: {}",
                 source.as_str(),
-                file.as_str(),
                 reason.describe()
             ),
             Self::IoError { source, .. } => write!(f, "IO failure for source {}", source.as_str()),

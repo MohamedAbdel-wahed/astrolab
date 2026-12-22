@@ -16,7 +16,7 @@ if (($sleep = getenv('FAKE_ENGINE_SLEEP')) !== false && $sleep !== '') {
 if (($code = getenv('FAKE_ENGINE_ERROR')) !== false && $code !== '') {
     echo json_encode(['ok' => false, 'error' => [
         'code' => $code, 'message' => 'engine said no',
-        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'file' => 'access.log.3', 'reason' => 'symlink', 'field' => 'amount'],
+        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'reason' => 'symlink', 'field' => 'amount'],
     ]]);
     exit(1);
 }

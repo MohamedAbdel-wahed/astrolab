@@ -628,7 +628,7 @@ final class Query implements JsonSerializable
      * `nginx-slowest-endpoints.json`; pass `'endpoint'` for the config-normalised field, which is
      * what keeps `/users/1`, `/users/2` ... from becoming millions of groups (semantics section 8).
      */
-    public function slowestEndpoints(int $n = 10, string $field = 'path'): self
+    public function slowestEndpoints(int $n = 10, string $field = 'endpoint'): self
     {
         $this->assertLogs('slowestEndpoints()');
         $this->assertKind(['aggregate'], 'slowestEndpoints()');
@@ -637,7 +637,7 @@ final class Query implements JsonSerializable
             ->with('select', [])->with('group_by', [])->with('order_by', [])
             ->quantile('request_time', 0.95, 'p95_request_time')
             ->count('requests')
-            ->groupBy($field, 'endpoint')
+            ->groupBy($field)
             ->orderBy('p95_request_time', 'desc')
             ->limit($n);
     }
@@ -659,11 +659,11 @@ final class Query implements JsonSerializable
             ->orderBy('errors', 'desc');
     }
 
-    public function byEndpoint(string $field = 'path'): self
+    public function byEndpoint(string $field = 'endpoint'): self
     {
         $this->assertLogs('byEndpoint()');
 
-        return $this->with('group_by', [])->groupBy($field, 'endpoint');
+        return $this->with('group_by', [])->groupBy($field);
     }
 
     // ---- limits, cache, output ----------------------------------------------------------------

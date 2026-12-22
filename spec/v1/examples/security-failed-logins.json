@@ -1,22 +1,38 @@
 {
   "spec_version": "1.0",
-  "source": { "kind": "logs", "name": "auth" },
+  "source": {
+    "kind": "logs",
+    "name": "auth"
+  },
   "time": {
     "from": "2026-12-03T00:00:00Z",
     "to": "2026-12-04T00:00:00Z"
   },
   "query": {
     "kind": "threshold",
-    "filter": { "field": "outcome", "op": "eq", "value": "failed" },
-    "measure": { "as": "failed_logins", "fn": "count" },
+    "filter": {
+      "field": "outcome",
+      "op": "eq",
+      "value": "failed"
+    },
+    "measure": {
+      "as": "failed_logins",
+      "fn": "count"
+    },
     "group_by": [
-      { "field": "remote_addr" }
+      {
+        "field": "remote_addr"
+      }
     ],
     "window_seconds": 600,
     "op": "gte",
     "value": 20,
     "order_by": [
-      { "key": "failed_logins", "dir": "desc" }
-    ]
+      {
+        "key": "peak",
+        "dir": "desc"
+      }
+    ],
+    "window_mode": "sliding"
   }
 }
