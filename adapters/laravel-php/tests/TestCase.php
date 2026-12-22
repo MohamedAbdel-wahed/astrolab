@@ -19,6 +19,9 @@ abstract class TestCase extends Orchestra
         $storage = sys_get_temp_dir().'/astrolab-tests-'.getmypid();
         $app['config']->set('astrolab.engine.binary', $storage.'/bin/astrolab');
         $app['config']->set('astrolab.engine.socket', $storage.'/a.sock');
+        // Inside the temporary storage, so a test that runs astrolab:install cannot leave an
+        // astrolab.toml in the testbench skeleton and change what LATER tests pass as --config.
+        $app['config']->set('astrolab.engine.config', $storage.'/astrolab.toml');
         $app['config']->set('astrolab.storage.root', $storage);
         $app['config']->set('astrolab.storage.export_dir', $storage.'/exports');
         $app['config']->set('astrolab.reports.path', __DIR__.'/Fixtures/Reports');

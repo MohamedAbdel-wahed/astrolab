@@ -4,11 +4,24 @@ A high-performance analytics engine that aggregates app events and server logs i
 metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Laravel Rust**, and
 **Go (Goravel + plain Go)**.
 
-> **Status: Phase 2a — core foundation.** The spec contract, typed spec/config/limits/result
-> types, safe typed errors and the conformance fixture set exist. No engine, adapters, parsers
-> or query execution yet. Performance targets below are the brief's targets and remain
-> **unverified**; per Constitution Principle VII this README will publish measured numbers,
-> including misses.
+> **Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
+>
+> **Restart here:** [`specs/001-astrolab-unified-analytics-engine/tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md)
+> — task T001 closes Phase 2d and is a ten-minute fix. Full state and the seven open findings are
+> in [`docs/RESUME.md`](docs/RESUME.md).
+>
+> **Done and green on `main`:** the contract (Phase 1), the core library (2a–2c: spec validation,
+> parsers, path containment, redaction, ingest, planner, the four analyses, conformance runner),
+> and the Laravel PHP adapter (Phase 3, 372 Pest tests). The DuckDB oracle agrees with the engine
+> on 20 of 20 comparisons.
+>
+> **On branch `phase-2d`:** the engine binary (CLI + Unix-socket daemon), one assertion from green.
+>
+> **Not started:** compaction and rollups (2e), the Laravel Rust and Go adapters (4, 5), the demo
+> app and `TRY-IT.md`, measured benchmarks and the dashboard (6).
+>
+> Performance targets below are the brief's targets and remain **unverified**; per Constitution
+> Principle VII this README will publish measured numbers, including misses.
 
 ## What it does
 

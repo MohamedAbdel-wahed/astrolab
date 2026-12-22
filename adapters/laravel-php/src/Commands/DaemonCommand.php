@@ -26,7 +26,11 @@ final class DaemonCommand extends Command
             return self::FAILURE;
         }
 
-        $process = proc_open([$binary, 'daemon'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
+        // The daemon is told which configuration to read; it does not search for one.
+        $config = $settings->configPath();
+        $args = is_file($config) ? [$binary, 'daemon', '--config', $config] : [$binary, 'daemon'];
+
+        $process = proc_open($args, [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
         if (! is_resource($process)) {
             $this->components->error('Could not start the engine daemon.');
 

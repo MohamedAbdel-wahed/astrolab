@@ -21,6 +21,11 @@ return [
         'mode' => env('ASTROLAB_MODE', 'auto'),
         'socket' => env('ASTROLAB_SOCKET', 'storage/astrolab/astrolab.sock'),
         'connect_timeout_ms' => 250,
+        // The engine's own config file, written from THIS file by `astrolab:install` and passed
+        // to the binary as `--config`. Without it the engine would search its working directory,
+        // which for a web request is the document root, and fall back to its built-in defaults:
+        // two different sets of limits for the same application.
+        'config' => 'storage/astrolab/astrolab.toml',
     ],
 
     // ─── Storage ────────────────────────────────────────────────────────────────────────────

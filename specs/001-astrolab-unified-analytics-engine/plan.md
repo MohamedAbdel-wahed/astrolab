@@ -109,6 +109,10 @@ composer audit && ./vendor/bin/pest          # PHP
 go vet ./... && go test ./... && govulncheck ./...   # Go
 ```
 
+> **PAUSED 2026-12-05** pending an AWS vCPU quota increase; all AWS resources destroyed.
+> Restart here: [`tasks.md`](tasks.md) — T001 closes Phase 2d and is a ten-minute fix.
+> Full state and open findings: [`docs/RESUME.md`](../../docs/RESUME.md).
+
 ## Revised delivery order (owner, 2026-12-04 — decision A21)
 
 Reordered so the owner can **test by hand as early as possible**. The original order finished all
@@ -117,9 +121,9 @@ working Laravel app.
 
 | # | Deliverable | Status |
 | --- | --- | --- |
-| 1 | **2d** — engine binary: CLI + Unix-socket daemon | next |
+| 1 | **2d** — engine binary: CLI + Unix-socket daemon | **branch `phase-2d`, 1 assertion from green** (tasks.md T001) |
 | 2 | **2e** — compaction, rollups, `first_seen` index, data generator, criterion benches | |
-| 3 | **Phase 3** — Laravel PHP adapter | in flight |
+| 3 | **Phase 3** — Laravel PHP adapter | **done** on `main`, 372 Pest tests |
 | 4 | **`examples/laravel-demo` + `docs/TRY-IT.md`** | **the owner's manual test** |
 | 5 | Phase 4 — Laravel Rust adapter | |
 | 6 | Phase 5 — Go adapter + Goravel provider | |

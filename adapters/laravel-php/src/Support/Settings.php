@@ -64,6 +64,16 @@ final class Settings
         return $this->path((string) $this->get('engine.socket', 'storage/astrolab/astrolab.sock'));
     }
 
+    /**
+     * The engine's own configuration file (`astrolab.toml`), written by `astrolab:install` and
+     * handed to the binary as `--config`. The path is returned whether or not the file exists;
+     * callers decide what a missing file means (`astrolab:doctor` reports it).
+     */
+    public function configPath(): string
+    {
+        return $this->path((string) $this->get('engine.config', 'storage/astrolab/astrolab.toml'));
+    }
+
     public function connectTimeoutMs(): int
     {
         return max(1, (int) $this->get('engine.connect_timeout_ms', 250));

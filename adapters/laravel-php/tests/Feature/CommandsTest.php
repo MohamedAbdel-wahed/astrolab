@@ -107,6 +107,74 @@ it('install creates storage with the configured mode and verifies the binary SHA
         ->and(fileperms(config('astrolab.storage.export_dir')) & 0777)->toBe(0750);
 });
 
+it('install writes astrolab.toml from config/astrolab.php, with the storage file mode', function () {
+    $config = $this->storage.'/astrolab.toml';
+    config(['astrolab.engine.config' => $config]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:install', ['--no-publish' => true])
+        ->expectsOutputToContain('Engine configuration written')
+        ->assertSuccessful();
+
+    $toml = (string) file_get_contents($config);
+    expect(fileperms($config) & 0777)->toBe(0640)
+        ->and($toml)->toContain('[limits]')
+        ->and($toml)->toContain('timeout_ms = 5000')
+        // the engine is given absolute paths: its working directory is not the application root
+        ->and($toml)->toContain('root = "'.$this->storage.'"')
+        ->and($toml)->toContain('binary = "'.config('astrolab.engine.binary').'"')
+        // adapter-only keys would make the engine refuse the whole file
+        ->and($toml)->not->toContain('namespace');
+});
+
+it('install keeps a hand-edited astrolab.toml unless --force is given', function () {
+    $config = $this->storage.'/astrolab.toml';
+    config(['astrolab.engine.config' => $config]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    file_put_contents($config, "# hand written\n");
+
+    $this->artisan('astrolab:install', ['--no-publish' => true])
+        ->expectsOutputToContain('exists and was kept')
+        ->assertSuccessful();
+    expect(file_get_contents($config))->toBe("# hand written\n");
+
+    $this->artisan('astrolab:install', ['--no-publish' => true, '--force' => true])->assertSuccessful();
+    expect(file_get_contents($config))->toContain('[limits]');
+});
+
+it('install refuses to write the engine configuration under the public directory', function () {
+    config(['astrolab.engine.config' => public_path('astrolab.toml')]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:install', ['--no-publish' => true])
+        ->expectsOutputToContain('resolves under the public directory')
+        ->assertFailed();
+
+    expect(file_exists(public_path('astrolab.toml')))->toBeFalse();
+});
+
+it('doctor reports a missing astrolab.toml, and a stale one, without failing the run', function () {
+    $config = $this->storage.'/astrolab.toml';
+    config(['astrolab.engine.config' => $config, 'astrolab.engine.sha256' => hash_file('sha256', $this->binary)]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('astrolab.toml has not been written')
+        ->assertSuccessful();
+
+    $this->artisan('astrolab:install', ['--no-publish' => true])->assertSuccessful();
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('astrolab.toml matches config/astrolab.php')
+        ->assertSuccessful();
+
+    // A limit changed in PHP but not regenerated: the engine would apply the OLD ceiling.
+    config(['astrolab.limits.max_result_rows' => 25]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('no longer matches config/astrolab.php')
+        ->assertSuccessful();
+});
+
 it('install fails on a SHA-256 mismatch and on a missing binary', function () {
     config(['astrolab.engine.sha256' => str_repeat('0', 64)]);
     app()->forgetInstance(\Astrolab\Support\Settings::class);
@@ -208,7 +276,10 @@ it('ships a config that mirrors every top-level key of docs/configuration.md', f
     foreach (['engine', 'storage', 'limits', 'ingest', 'sources', 'security', 'reports', 'cache', 'dashboard'] as $section) {
         expect($config)->toHaveKey($section);
     }
-    expect(array_keys($config['engine']))->toBe(['binary', 'version', 'sha256', 'signature', 'mode', 'socket', 'connect_timeout_ms'])
+    // `config` is the one adapter-only key here: it names the file this adapter WRITES for the
+    // engine and passes as --config. The engine learns it from the flag, never from the file, so
+    // EngineConfig does not emit it (tests/Unit/EngineConfigTest.php).
+    expect(array_keys($config['engine']))->toBe(['binary', 'version', 'sha256', 'signature', 'mode', 'socket', 'connect_timeout_ms', 'config'])
         ->and($config['engine']['mode'])->toBe('auto')
         ->and($config['limits']['max_spec_bytes'])->toBe(262_144)
         ->and($config['ingest']['on_oversize'])->toBe('truncate_and_warn')

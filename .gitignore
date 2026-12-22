@@ -2,3 +2,4 @@
 /tools/
 go1.27.4.linux-amd64.tar.gz
 *.tar.gz
+mutants-in-diff.patch

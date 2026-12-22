@@ -36,6 +36,7 @@ final class Doctor
         return [
             ...$this->binary(),
             ...$this->storage(),
+            ...$this->engineConfigFile(),
             ...$this->socket(),
             ...$this->sources(),
             ...$this->limits(),
@@ -113,6 +114,39 @@ final class Doctor
             : new Check(Check::PASS, 'storage placement', 'outside the public directory');
 
         return $checks;
+    }
+
+    /**
+     * The engine reads `astrolab.toml`, not `config/astrolab.php`. If that file is missing or no
+     * longer matches the PHP config, the engine is applying different limits from the ones this
+     * application believes are in force — so it is reported rather than left silent.
+     *
+     * @return list<Check>
+     */
+    private function engineConfigFile(): array
+    {
+        $path = $this->settings->configPath();
+
+        if (! is_file($path)) {
+            return [new Check(Check::WARN, 'engine config', 'astrolab.toml has not been written: run astrolab:install. Until then the engine applies its own built-in defaults, not astrolab.engine/limits.')];
+        }
+
+        $found = Quiet::call(static fn () => file_get_contents($path));
+        if (! is_string($found)) {
+            return [new Check(Check::FAIL, 'engine config', 'astrolab.toml exists but could not be read (astrolab.engine.config)')];
+        }
+
+        try {
+            $expected = EngineConfig::render($this->settings);
+        } catch (AstrolabException $e) {
+            return [new Check(Check::FAIL, 'engine config', $e->getMessage())];
+        }
+
+        if ($found !== $expected) {
+            return [new Check(Check::WARN, 'engine config', 'astrolab.toml no longer matches config/astrolab.php: re-run astrolab:install --force (or keep the hand-edited file deliberately)')];
+        }
+
+        return [new Check(Check::PASS, 'engine config', 'astrolab.toml matches config/astrolab.php')];
     }
 
     /** @return list<Check> */
