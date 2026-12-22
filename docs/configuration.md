@@ -176,7 +176,7 @@ that contains them:
 | --- | --- | --- |
 | `engine.config` | `storage/astrolab/astrolab.toml` | Where `astrolab.toml` is written. The CLI transport and `astrolab:daemon` pass it as `--config` when the file exists. Without the file the engine searches its working directory, then uses its built-in defaults. Install refuses a path under `public/` |
 | `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
-| `schedule.enabled` | `true` | Schedules `astrolab:compact` daily and `astrolab:aggregate` hourly. Both fail today (not implemented), so set `false` for now |
+| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily and `astrolab:aggregate` hourly. Both fail today (not implemented): enable it once the engine supports compaction |
 | `schedule.compact_at` | `03:00` | Time of the daily compact |
 | `queue.connection` | `null` | Queue connection for `exportLater()`; `null` = the default |
 | `queue.queue` | `null` | Queue name for `exportLater()` |

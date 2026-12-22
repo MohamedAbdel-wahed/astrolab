@@ -292,9 +292,9 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 | `astrolab:doctor` | Check binary, config file, storage, socket, sources, limits, reports and schedule |
 
 `astrolab:compact`, `astrolab:aggregate` and `astrolab:prune` are registered but **do not work**:
-the engine has not implemented them. `schedule.enabled` is on by default and schedules compact
-daily and aggregate hourly, so those runs fail. Set `'schedule' => ['enabled' => false]` for now;
-`astrolab:doctor` will then warn that they are not scheduled.
+the engine has not implemented them. For that reason `schedule.enabled` is off by default, and
+`astrolab:doctor` warns that they are not scheduled. Turn it on once the engine supports
+compaction.
 
 ## Errors
 
