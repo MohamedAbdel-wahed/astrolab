@@ -117,68 +117,54 @@ Tests: `#[laravel::test(app = create)] async fn ...(app: Application)`, with the
 4. `app.routing().api(..)` is named in prose but never shown; only `.web(..)` appears. Not
    needed unless the optional dashboard routes are enabled.
 
-## Goravel
+## Laravel Go
+
+Owner decision, 2026-12-22: Astrolab serves the three official Laravels (PHP, Rust, Go). Goravel
+and plain Go are no longer targets; this section replaces the Goravel one.
+
+Read on **2026-12-22** from the live documentation, then confirmed symbol by symbol in the
+downloaded module source.
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Documentation version | **v1.18** (docs version selector on every page) | <https://www.goravel.dev> |
-| Minimum Go | **1.25** ("Golang >= 1.25") | `/getting-started/installation.html` |
-| Module root | `github.com/goravel/framework` | multiple pages |
-| Newest entry on release timeline | `v1.19` — status (released or planned) not determinable from the page | landing page |
+| Module | `go.laravel.com` (repository `github.com/laravel/go-framework`) | `go list -m -json go.laravel.com` |
+| Pinned version | **v0.5.0**, published 2026-12-22T15:41:27Z, the newest of v0.1.0 to v0.5.0 | `go list -m -versions` |
+| Minimum Go | **1.27** (the module's `go` directive); our `go.mod` is `go 1.27`, no `toolchain` line | module `go.mod` |
+| Checksum | `h1:8pAtge+R/mC6fsnNLICR2lWinGjIU8M8cO/s+qmJHE8=` | `adapters/go/go.sum` |
+| Documentation | <https://laravel.com/go/docs/packages/full.md>, `services.md`, `console/full.md`, `scheduling.md`, `configuration.md`, `lifecycle.md`, `queues.md`, `testing/full.md`, `cache.md`, `context.md`, `logging.md` under <https://laravel.com/go/docs/> | |
 
-Service provider — methods on a user struct (the docs never print a named interface
-declaration):
+Contracts the adapter relies on, as confirmed in the source:
 
-```go
-func (r *ServiceProvider) Register(app foundation.Application) {}
-func (r *ServiceProvider) Boot(app foundation.Application) {}
-func (r *ServiceProvider) Relationship() binding.Relationship   // optional
-func (r *ServiceProvider) Runners(app foundation.Application) []foundation.Runner // optional
-```
-
-- Bind in `Register` only: `app.Singleton("astrolab", func(app foundation.Application) (any, error) { ... })`.
-- Publish config in `Boot`:
-  `app.Publishes("github.com/MohamedAbdel-wahed/astrolab", map[string]string{"config/astrolab.go": app.ConfigPath("astrolab.go")})`,
-  consumed by `./artisan vendor:publish --package=...` (flags `--package/-p`, `--tag/-t`,
-  `--force/-f`, `--existing/-e`).
-- Package install writes the provider into `bootstrap/providers.go` via
-  `modify.RegisterProvider(moduleImport, serviceProvider)` from a `setup/setup.go`.
-- Providers are wired in `bootstrap/providers.go::Providers()`. **The docs spell the builder
-  method `WithProvders` (an upstream typo) — confirm the real spelling against the module
-  source before writing the adapter; do not copy the typo blind.**
-
-Console commands:
-
-```go
-func (r *Command) Signature() string            // e.g. "astrolab:compact"
-func (r *Command) Description() string
-func (r *Command) Extend() command.Extend       // Arguments, Flags, Category
-func (r *Command) Handle(ctx console.Context) error
-```
-
-Registered in the provider's `Boot` with
-`app.Commands([]console.Command{commands.NewCompactCommand()})`. Optional graceful shutdown is
-`Shutdownable { Shutdown(ctx Context) error }`. Relevant import paths:
-`contracts/console`, `contracts/console/command`, `contracts/config`, `packages`,
-`packages/modify`, `support/file`, `support/path`. The `foundation` package's own import path
-is not shown on the pages read and must be confirmed from the module.
-
-Optional long-running `Runner` (useful for a daemon supervisor):
-
-```go
-type Runner interface {
-	ShouldRun() bool
-	Run() error
-	Shutdown() error
-}
-```
+- `laravel.Package` is `Register(app *laravel.Registrar) error`. Laravel may call it more than
+  once on one value (`laravel.Migrations`, then `New`). An error stops the application.
+- The registrar has `Env()`, `Config()`, `Services(any)` (one value per type), `Commands`,
+  `Ticks` and `Schedule(func(context.Context, *schedule.Schedule))`, among others.
+- `laravel.ServicesOf[T](ctx)` finds a service; it panics without an application or the service.
+- `laravel.Command` is `Name`, `Description`, `Run(ctx, *console.Console) error`, with optional
+  `Flags(*flag.FlagSet)`, `Arguments() []laravel.Argument`, `LongRunning()` and `WithTicks()`.
+  A command that is a pointer to a struct is shallow-copied for each run.
+- `laravel.Tick{Name, Every, Run, RunOnShutdown}` runs in `serve`, `queue:work` and long-running
+  commands with ticks, never in one-off commands or tests (`laraveltest.Client.Tick` runs one).
+  `laravel.CurrentHost(ctx)` says whether ctx is in such a process.
+- `laravel.OnFinishFor(ctx, key, fn)` runs when a request, command, job, scheduled task, tick or
+  test context finishes; for a request, **before the response is sent**. It panics on a context
+  from `App.Context`.
+- **There is no package shutdown hook.** `App.Close` closes the framework's own connections
+  only. The final flush is therefore the `RunOnShutdown` tick, which Laravel skips if background
+  work is still running at the shutdown deadline.
+- A package publishes no configuration file: it reads `app.Env()` and takes changes in its
+  constructor.
+- Testing: `laraveltest.New`, `Env`, `Config`, `Client.Context`, `Command`, `Tick`. The fakes'
+  installation helper is internal, so `astrolabtest` swaps the transport itself.
+- The `daily` log channel writes `storage/logs/laravel-YYYY-MM-DD.log`; in `json` format each
+  line has `time`, `level` and `message`, which is what the default `app_log` source reads.
 
 ## Local toolchain gaps as of 2026-12-04
 
 | Requirement | Installed | Action |
 | --- | --- | --- |
 | Rust ≥ 1.99 (Laravel Rust) | **1.92.0** | `rustup update` — `rustup check` reports 1.100.1 available. Satisfiable. |
-| Go ≥ 1.25 (Goravel v1.18) | **1.24.4** | Go toolchain upgrade required before Phase 5. Blocks the Goravel adapter only; plain-Go adapter code can target an older Go if we set `go.mod` accordingly, but Goravel itself cannot. |
+| Go ≥ 1.27 (Laravel Go v0.5.0) | 1.27.4 on 2026-12-22 | Satisfied. |
 | `minisign` or `cosign` (release signing) | neither installed | Needed only in CI for Phase 6 release signing, and locally only to *verify* a downloaded binary. Decide which before Phase 6: cosign (keyless OIDC, GitHub-native) vs minisign (small, offline key). |
 | PHP 8.5.13, Composer 2.10.3 | present | OK |
 | `cargo-fuzz`, `cargo-audit`, `cargo-deny` | not checked yet | Install during Phase 2 setup. |

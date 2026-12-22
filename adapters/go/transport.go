@@ -2,7 +2,7 @@ package astrolab
 
 // A Response is one answer, and which transport produced it.
 type Response struct {
-	// Result is the engine's `result` object.
+	// Result is the engine's `result` object. Its numbers are json.Number; see [DecodeResult].
 	Result map[string]any
 	// Transport is "socket" or "cli".
 	Transport string

@@ -51,7 +51,9 @@ func (t *AutoTransport) Send(op string, payload map[string]any) (*Response, erro
 			return nil, &UnavailableError{
 				Message: "no Astrolab transport is available. Daemon: " + unavailable.Message +
 					" CLI: " + cliUnavailable.Message,
-				Err: cliErr,
+				// The CLI may have applied the request even though the daemon never saw it.
+				RequestMayHaveBeenDelivered: cliUnavailable.RequestMayHaveBeenDelivered,
+				Err:                         cliErr,
 			}
 		}
 		return nil, cliErr
