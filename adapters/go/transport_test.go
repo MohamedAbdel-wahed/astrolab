@@ -45,6 +45,11 @@ func fakeEngine() {
 		os.Exit(1)
 	}
 
+	if out := os.Getenv("ASTROLAB_FAKE_ENGINE_OUTPUT"); out != "" {
+		fmt.Print(out)
+		return
+	}
+
 	switch {
 	case len(args) == 0:
 		os.Exit(2)

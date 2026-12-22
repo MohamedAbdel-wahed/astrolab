@@ -3,7 +3,6 @@ package astrolab
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -81,7 +80,7 @@ func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error
 	output := bytes.TrimSpace(stdout.Bytes())
 	var decoded map[string]any
 	if len(output) > 0 {
-		if err := json.Unmarshal(output, &decoded); err != nil {
+		if err := decodeJSON(output, &decoded); err != nil {
 			return nil, &ProtocolError{Message: "the engine wrote output that is not JSON: " + err.Error()}
 		}
 	}
