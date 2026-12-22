@@ -13,20 +13,22 @@ is from model memory.
 | --- | --- | --- |
 | Documentation version | `0.x` (beta) | <https://laravel.com/rust/docs> |
 | Stability warning (verbatim) | "Laravel for Rust is currently in beta. Releases before 1.0 may include breaking changes to APIs and configuration." | `/rust/docs/0.x/installation.md` |
-| Cargo dependency | `laravel-rust = { version = "0.1", default-features = false }` | `/rust/docs/0.x/packages.md` |
+| Cargo dependency | `laravel-rust = { version = "=0.5.0", default-features = false }` (the docs' dev-dependency example still shows `"0.1"`) | `/rust/docs/0.x/packages/full.md`, crates.io |
+| Pinned version | **0.5.0**, published 2026-12-22; 0.1.0 was published 2026-11-29 | crates.io API |
 | Rust import root | `laravel::` (the crate is `laravel-rust`, imported as `laravel`) | `/rust/docs/0.x/packages.md` |
 | Minimum Rust | **1.99** ("Laravel needs Rust 1.99 or later.") | `/rust/docs/0.x/installation.md` |
 | Cargo features used | `database` only if the package ships migrations; `inertia` / `minijinja` deliberately NOT enabled | `/rust/docs/0.x/packages.md` |
 | Built on | Axum + Tokio | `/rust/docs/0.x/installation.md` |
 
-**Exact release date: not stated on any page read.** The docs give a version series (`0.x`) and a
-beta warning, not a dated release. The product brief states "released Dec 2026"; the
-documentation does not confirm a date, so the date is treated as unverified and only the `0.x`
-beta series is relied upon.
+**Release dates** come from crates.io, not the docs, which give only the `0.x` series and a beta
+warning. Version, trait and testing facts were confirmed on **2026-12-22** against crates.io, the
+published 0.5.0 sources of `laravel-rust`, `laravel-rust-core` and `laravel-rust-macros`, and
+`packages/full.md`.
 
 ### Conventions this project must follow (all verbatim from the docs)
 
-Service provider — the three methods, all optional:
+Service provider — four methods, all optional: `providers()`, `config`, `register`, `boot`. Three
+of them as the docs show them:
 
 ```rust
 impl ServiceProvider for InspireServiceProvider {
@@ -36,8 +38,11 @@ impl ServiceProvider for InspireServiceProvider {
 }
 ```
 
-- Trait path `laravel::foundation::ServiceProvider`. `boot` is a plain `async fn` in the impl;
-  no `async_trait` is used for it.
+- Trait path `laravel::foundation::ServiceProvider`, bounds `Send + Sync + 'static`. `boot`
+  returns `impl Future + Send` and can be a plain `async fn` in the impl; no `async_trait` is used
+  for it.
+- `providers()` is the fourth method. Its signature is not recorded here; read it in the 0.5.0
+  source before using it.
 - Order: `config` on every provider, then application config (so the app overrides package
   defaults), then `register`, then `boot` once at startup.
 - `register` **cannot** resolve services — factories run lazily. Resolve inside the factory.
@@ -100,6 +105,12 @@ Tests: `#[laravel::test(app = create)] async fn ...(app: Application)`, with the
 `Application::configure().for_testing(env!("CARGO_MANIFEST_DIR"))`, `.with_envs([..])`,
 `.refresh_database()`. Service doubles use `app.swap(..)` / `app.swap_as(..)`.
 
+Also confirmed in 0.5.0: `config.discover(env!("CARGO_CRATE_NAME"), env)` with
+`#[derive(Section)]` works from our crate under `forbid(unsafe_code)`;
+`Registrar::singleton(Fn(Container) -> Future<Result<T>>)`; `Application::swap(T) -> Arc<T>`;
+`laravel::resolve::<T>()` panics outside an application; `laravel::task::spawn_blocking`;
+`laravel::time` re-exports jiff; `.with_providers(..)` on the test builder.
+
 ### Open questions on Laravel Rust — must be resolved in Phase 4, not guessed
 
 1. **Job discovery does not document cross-crate behaviour.** The docs say Laravel "discovers
@@ -111,9 +122,8 @@ Tests: `#[laravel::test(app = create)] async fn ...(app: Application)`, with the
 2. **No `vendor:publish` equivalent exists.** Package config is embedded and env-driven, and
    assets/views are overridden by path, not copied into the app. So `astrolab:install` cannot
    mean the same thing in the Rust adapter as in the PHP adapter. See `docs/api-surface.md`.
-3. The `ServiceProvider` trait declaration itself is never printed in the docs — only an
-   example impl. Exact bounds (`Send + Sync`) and default bodies must be confirmed against the
-   published crate's rustdoc before the adapter is written.
+3. **Answered 2026-12-22** from the published 0.5.0 source: the `ServiceProvider` bounds are
+   `Send + Sync + 'static` and all four methods have defaults.
 4. `app.routing().api(..)` is named in prose but never shown; only `.web(..)` appears. Not
    needed unless the optional dashboard routes are enabled.
 

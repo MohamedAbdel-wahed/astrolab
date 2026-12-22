@@ -139,8 +139,8 @@ check1() {
   if [ -f adapters/go/go.mod ]; then
     if ! command -v go >/dev/null 2>&1; then
       record "1e go test -race" FAIL "go not on PATH"; fail=1
-    elif ! go version | grep -qE 'go1\.(2[5-9]|[3-9][0-9])|go[2-9]\.'; then
-      record "1e go test -race" FAIL "$(go version | awk '{print $3}') < go1.25 (Goravel v1.18)"; fail=1
+    elif ! go version | grep -qE 'go1\.(2[7-9]|[3-9][0-9])|go[2-9]\.'; then
+      record "1e go test -race" FAIL "$(go version | awk '{print $3}') < go1.27 (Laravel Go, adapters/go/go.mod)"; fail=1
     elif (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
       record "1e go test -race" PASS "$(go version | awk '{print $3}')"
     else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
