@@ -139,12 +139,13 @@ final class EngineConfig
         ];
 
         $allowlist = $settings->get('ingest.allowlist', []);
-        if (is_array($allowlist) && $allowlist !== []) {
-            $ingest['allowlist'] = array_map(
+        // Written even when empty: an absent table would let the engine apply a default of its own.
+        $ingest['allowlist'] = is_array($allowlist) && $allowlist !== []
+            ? array_map(
                 static fn (mixed $fields): array => array_values(array_map(strval(...), (array) $fields)),
                 $allowlist,
-            );
-        }
+            )
+            : new \stdClass;
 
         $ingest['privacy'] = [
             'ip_strategy' => (string) $settings->get('ingest.privacy.ip_strategy', 'truncate'),

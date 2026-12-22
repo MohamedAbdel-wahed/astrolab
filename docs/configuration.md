@@ -63,9 +63,11 @@ writer_id              = "web-1"   # identifies this writer in `ingest_seq` orde
                                    # names its raw file. NOT host+pid: pid reuse in containers
                                    # would break monotonicity across a restart.
 
-[ingest.allowlist]                 # optional per-event property allowlist. Omit an event name
-order_paid = ["amount", "city", "user_id"]   # to allow any property for it. Non-allowlisted
-                                   # properties are dropped and COUNTED in meta.warnings.
+[ingest.allowlist]                 # optional per-event property allowlist, EMPTY by default.
+                                   # Omit an event name to allow any property for it. For a named
+                                   # event, other properties are dropped and COUNTED in
+                                   # meta.warnings. The next line is an example, not a default:
+# order_paid = ["amount", "city", "user_id"]
 
 [ingest.privacy]
 ip_strategy    = "truncate"   # redact | truncate | hash
@@ -189,10 +191,6 @@ Where the PHP defaults differ from the TOML above:
 
 - The shipped config declares `events`, `nginx` and `app_log`. It has no `app_log_json` or
   `reporting` source; add them yourself. The engine does not run database sources yet.
-- `ingest.allowlist` is empty in PHP, and an empty list is not written to `astrolab.toml`. The
-  engine then applies ITS default, `order_paid = ["amount", "city", "user_id"]`, so other
-  properties of an `order_paid` event are dropped. Naming any event in `ingest.allowlist`
-  replaces that default.
 - `engine.mode` set to anything other than `auto`, `daemon` or `cli` is treated, and written, as
   `auto`.
 
