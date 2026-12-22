@@ -58,3 +58,51 @@ it('never sends a property bag as a JSON list, even when its keys look like inde
 
     expect(Protocol::encodeRequest('ingest', $spy->sent[0]['payload'], 'id'))->toContain('"properties":{"0":"a","1":"b"}');
 });
+
+it('logs one warning per batch for rejected events, with the count and distinct codes only', function () {
+    $spy = new SpyTransport;
+    $secret = 'alice@example.com';
+    $spy->result = ['accepted' => 0, 'rejected' => [
+        ['index' => 0, 'error' => ['code' => 'money_must_be_minor_units', 'message' => $secret, 'details' => ['field' => $secret]]],
+        ['index' => 1, 'error' => ['code' => 'spec_invalid', 'message' => $secret]],
+        ['index' => 2, 'error' => ['code' => 'spec_invalid']],
+        ['index' => 3, 'error' => ['code' => 'not a code: '.$secret]],
+    ]];
+    $client = ingestClient($spy, $logger = new ArrayLogger);
+    $client->track('signup', ['email' => $secret]);
+    $client->flush();
+
+    expect($logger->warnings())->toHaveCount(1)
+        ->and($logger->warnings()[0]['context'])->toBe(['events' => 4, 'codes' => ['money_must_be_minor_units', 'spec_invalid', 'unknown']])
+        ->and(json_encode($logger->records))->not->toContain($secret);
+});
+
+it('logs nothing when the engine rejects nothing or reports nothing', function (array $result) {
+    $spy = new SpyTransport;
+    $spy->result = $result;
+    $client = ingestClient($spy, $logger = new ArrayLogger);
+    $client->track('signup');
+    $client->flush();
+
+    expect($logger->records)->toBe([]);
+})->with([
+    'empty list' => [['accepted' => 1, 'rejected' => []]],
+    'no report' => [[]],
+    'malformed' => [['rejected' => 'nope']],
+]);
+
+it('does not throw into the request when the logger itself fails', function () {
+    $spy = new SpyTransport;
+    $spy->result = ['rejected' => [['index' => 0, 'error' => ['code' => 'spec_invalid']]]];
+    $client = ingestClient($spy, new class extends AbstractLogger
+    {
+        public function log($level, \Stringable|string $message, array $context = []): void
+        {
+            throw new RuntimeException('disk full');
+        }
+    });
+    $client->track('signup');
+    $client->flush();
+
+    expect($client->pendingCount())->toBe(0);
+});
