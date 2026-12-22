@@ -155,6 +155,11 @@ final class Astrolab implements AstrolabClient
         $size = 0;
 
         foreach ($events as $event) {
+            // The core takes a map. PHP would write an empty (or 0..n keyed) array as a JSON list.
+            if (array_is_list($event['properties'])) {
+                $event['properties'] = (object) $event['properties'];
+            }
+
             try {
                 $bytes = strlen(Json::encode($event)) + 1;
             } catch (AstrolabException) {
