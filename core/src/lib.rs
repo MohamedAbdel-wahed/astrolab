@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 
 pub mod clock;
+pub mod compact;
 pub mod config;
 pub mod error;
 pub mod exec;
@@ -13,6 +14,7 @@ pub mod paths;
 pub mod plan;
 pub mod redact;
 pub mod result;
+pub mod rollup;
 pub mod spec;
 pub mod timestamp;
 pub mod window;
