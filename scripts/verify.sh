@@ -91,7 +91,7 @@ check0() {
   else record "0d free disk >= 5GiB" PASS "$((avail_kb/1048576))GiB free"; fi
 
   # A filter-style invocation must NOT be used anywhere: it exits 0 on zero matches.
-  if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$ROOT/scripts/verify.sh" | grep -v 'cargo test --all >' | grep -q .; then
+  if grep -qE 'cargo test (--[a-z][a-z-]* )*[a-z_]+ ?>' "$ROOT/scripts/verify.sh"; then
     record "0c no filter-based test checks" FAIL "a name-filtered cargo test can pass vacuously"; fail=1
   else record "0c no filter-based test checks" PASS ""; fi
   # The helpers and verdicts of this script, exercised against a stub cargo.
@@ -112,7 +112,7 @@ check1() {
     record "1b cargo clippy -D warnings" PASS ""
   else record "1b cargo clippy -D warnings" FAIL "see /tmp/ast-clippy.log"; fail=1; fi
 
-  if cargo test --all >/tmp/ast-test.log 2>&1; then
+  if cargo test --all --no-fail-fast >/tmp/ast-test.log 2>&1; then
     detail="$(grep -hoE '[0-9]+ passed' /tmp/ast-test.log | awk -F' ' '{s+=$1} END{print s" tests"}')"
     record "1c cargo test" PASS "$detail"
   else record "1c cargo test" FAIL "see /tmp/ast-test.log"; fail=1; fi

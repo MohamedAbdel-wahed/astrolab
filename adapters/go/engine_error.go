@@ -36,7 +36,7 @@ type EngineError struct {
 	Code string
 	// Message is the engine's own message.
 	Message string
-	// Details is the error's `details` object, verbatim.
+	// Details is the error's `details` object, verbatim. Its numbers are json.Number.
 	Details map[string]any
 }
 

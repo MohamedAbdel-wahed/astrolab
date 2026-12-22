@@ -27,5 +27,9 @@ abstract class TestCase extends Orchestra
         $app['config']->set('astrolab.reports.path', __DIR__.'/Fixtures/Reports');
         $app['config']->set('astrolab.cache.store', 'array');
         $app['config']->set('astrolab.schedule.enabled', true);
+        // The shipped log sources name host paths (/var/log/nginx) that exist only on some
+        // machines, and doctor FAILS on a missing one. Keep them inside the temporary storage.
+        $app['config']->set('astrolab.sources.nginx.base_dir', $storage);
+        $app['config']->set('astrolab.sources.app_log.base_dir', $storage);
     }
 }
