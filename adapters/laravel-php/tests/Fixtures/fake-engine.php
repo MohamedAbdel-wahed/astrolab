@@ -2,6 +2,20 @@
 <?php
 // A stand-in for the `astrolab` binary, driven by environment variables. Test double only.
 $args = array_slice($argv, 1);
+
+$fail = static function (string $code, string $message): never {
+    $noise = (int) getenv('FAKE_ENGINE_STDERR_NOISE');
+    if ($noise > 0) {
+        fwrite(STDERR, str_repeat("log line from /srv/secret/app\n", intdiv($noise, 30) + 1));
+    }
+    fwrite(STDERR, (string) getenv('FAKE_ENGINE_STDERR_BEFORE'));
+    fwrite(STDERR, json_encode(['protocol_version' => 1, 'ok' => false, 'error' => [
+        'code' => $code, 'message' => $message,
+        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'reason' => 'symlink', 'field' => 'amount'],
+    ]])."\n");
+    fwrite(STDERR, (string) getenv('FAKE_ENGINE_STDERR_AFTER'));
+    exit($code === 'usage_error' ? 2 : 1);
+};
 // Only subcommands that take a payload read stdin; `daemon` and friends must not block on it.
 $stdin = in_array($args[0] ?? '', ['query', 'ingest'], true) ? stream_get_contents(STDIN) : '';
 
@@ -13,12 +27,15 @@ if (($sleep = getenv('FAKE_ENGINE_SLEEP')) !== false && $sleep !== '') {
     usleep((int) ((float) $sleep * 1_000_000));
 }
 
-if (($code = getenv('FAKE_ENGINE_ERROR')) !== false && $code !== '') {
-    echo json_encode(['ok' => false, 'error' => [
-        'code' => $code, 'message' => 'engine said no',
-        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'reason' => 'symlink', 'field' => 'amount'],
-    ]]);
+// Like the real binary (engine/src/cli.rs): a failure is one JSON envelope on STDERR, stdout stays
+// empty, exit 1 (2 for a usage mistake). Log lines may surround the envelope on the same stream.
+if (($crash = getenv('FAKE_ENGINE_CRASH')) !== false && $crash !== '') {
+    fwrite(STDERR, $crash."\n");
     exit(1);
+}
+
+if (($code = getenv('FAKE_ENGINE_ERROR')) !== false && $code !== '') {
+    $fail($code, 'engine said no'.str_repeat('.', (int) getenv('FAKE_ENGINE_ERROR_PADDING')));
 }
 
 switch ($args[0] ?? '') {
@@ -56,6 +73,5 @@ switch ($args[0] ?? '') {
         echo json_encode(['done' => $args[0]]);
         break;
     default:
-        fwrite(STDERR, 'unknown');
-        exit(2);
+        $fail('usage_error', 'unknown subcommand');
 }
