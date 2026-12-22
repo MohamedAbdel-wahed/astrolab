@@ -164,8 +164,8 @@ gate       = "viewAstrolab"        # no token-in-query-string mode exists
 
 `config/astrolab.php` is the one file a Laravel app edits. `astrolab:install` writes
 `astrolab.toml` from it and the engine reads that file. After a change, run
-`php artisan astrolab:install --force --no-publish` (`--force` alone also overwrites
-`config/astrolab.php`). The written file holds only keys the engine accepts, with `storage.root`,
+`php artisan astrolab:install --engine-config`, which rewrites only that file (`--force` also
+overwrites `config/astrolab.php`). The written file holds only keys the engine accepts, with `storage.root`,
 `storage.export_dir`, `engine.binary`, `engine.socket`, `reports.path` and each source `base_dir`
 made absolute against `base_path()`.
 

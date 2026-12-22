@@ -43,10 +43,11 @@ The engine does not read PHP. It reads `astrolab.toml`, which `astrolab:install`
 config. After you change the config, write it again:
 
 ```bash
-php artisan astrolab:install --force --no-publish
+php artisan astrolab:install --engine-config
 ```
 
-Keep `--no-publish`: `--force` alone also overwrites your `config/astrolab.php`.
+This rewrites only `astrolab.toml`. Do not use `--force` for this: it also overwrites your
+`config/astrolab.php`.
 
 Useful environment variables: `ASTROLAB_BINARY`, `ASTROLAB_BINARY_SHA256`, `ASTROLAB_MODE`,
 `ASTROLAB_SOCKET`, `ASTROLAB_WRITER_ID`, `ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_HASH_KEY`.
@@ -285,7 +286,7 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 
 | Command | What it does |
 | --- | --- |
-| `astrolab:install` `[--force] [--no-publish]` | Publish config, create storage, write `astrolab.toml`, check the binary |
+| `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config, create storage, write `astrolab.toml`, check the binary |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
 | `astrolab:doctor` | Check binary, config file, storage, socket, sources, limits, reports and schedule |
