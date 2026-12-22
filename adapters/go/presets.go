@@ -1,8 +1,9 @@
 package astrolab
 
 // SlowestEndpoints ranks a log source's endpoints by their 95th percentile `request_time` and
-// keeps the first n. field is the log field holding the endpoint, "path" by default. It replaces
-// any measures, grouping and ordering already on the query.
+// keeps the first n. field is the grouped column, by default the config-normalised "endpoint" (raw
+// paths explode group cardinality: semantics §8). It replaces any measures, grouping and ordering
+// already on the query.
 func (q Query) SlowestEndpoints(n int, field ...string) Query {
 	c, endpoint, ok := q.endpointPreset("SlowestEndpoints", field, "aggregate")
 	if !ok {
@@ -11,7 +12,7 @@ func (q Query) SlowestEndpoints(n int, field ...string) Query {
 	c.selects, c.groupBy, c.orderBy = nil, nil, nil
 	return c.Quantile("request_time", 0.95, "p95_request_time").
 		Count("requests").
-		GroupByAs(endpoint, "endpoint").
+		GroupBy(endpoint).
 		OrderBy("p95_request_time", "desc").
 		Limit(n)
 }
@@ -39,7 +40,7 @@ func (q Query) ByEndpoint(field ...string) Query {
 		return c
 	}
 	c.groupBy = nil
-	return c.GroupByAs(endpoint, "endpoint")
+	return c.GroupBy(endpoint)
 }
 
 func (q Query) endpointPreset(method string, field []string, kinds ...string) (Query, string, bool) {
@@ -52,7 +53,7 @@ func (q Query) endpointPreset(method string, field []string, kinds ...string) (Q
 	}
 	switch len(field) {
 	case 0:
-		return c, "path", true
+		return c, "endpoint", true
 	case 1:
 		return c, field[0], true
 	}

@@ -23,7 +23,8 @@ func TestSlowestEndpoints(t *testing.T) {
 		t.Fatalf("Spec: %v", err)
 	}
 	query := spec["query"].(map[string]any)
-	want := []map[string]any{{"field": "route", "as": "endpoint"}}
+	// Never aliased, as in PHP: the column is named after the field.
+	want := []map[string]any{{"field": "route"}}
 	if !reflect.DeepEqual(query["group_by"], want) || query["limit"] != 3 {
 		t.Errorf("group_by/limit = %v/%v", query["group_by"], query["limit"])
 	}
@@ -95,8 +96,8 @@ func TestFailedLogins(t *testing.T) {
 	logins := securityClient(t, securityConfig()).Security().FailedLogins().
 		Threshold(20, "gte").PerMinutes(10).Between(dayBefore, to)
 
-	// The reference file is the tumbling variant ordered by its measure, as the PHP test builds it.
-	expectSameSpec(t, logins.Tumbling().OrderBy("failed_logins", "desc"), "security-failed-logins")
+	// The preset is sliding and leaves ordering to the caller; a sliding result orders by peak.
+	expectSameSpec(t, logins.OrderBy("peak", "desc"), "security-failed-logins")
 
 	spec, err := logins.Spec()
 	if err != nil {
