@@ -41,7 +41,9 @@ func fakeEngine() {
 		}
 	}
 	if code := os.Getenv("ASTROLAB_FAKE_ENGINE_ERROR"); code != "" {
-		fmt.Printf(`{"ok":false,"error":{"code":%q,"message":"engine said no","details":{"limit":"max_group_cardinality"}}}`, code)
+		// As the real engine does (engine/src/cli.rs): the envelope goes to STDERR, stdout stays empty.
+		fmt.Fprintln(os.Stderr, "astrolab: a log line before the envelope")
+		fmt.Fprintf(os.Stderr, `{"protocol_version":1,"ok":false,"error":{"code":%q,"message":"engine said no","details":{"limit":"max_group_cardinality"}}}`+"\n", code)
 		os.Exit(1)
 	}
 
