@@ -13,6 +13,7 @@ mkdir -p "$repo/scripts/release" "$repo/engine" "$TMP/bin"
 cp "$HERE/build-release.sh" "$HERE/package.sh" "$repo/scripts/release/"
 printf '[package]\nversion = "1.2.3"\n' >"$repo/engine/Cargo.toml"
 echo licence >"$repo/LICENSE"
+echo 'VERSION=1.2.3' >"$repo/install.sh"
 echo 'target/' >"$repo/.gitignore"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$repo/scripts/release/$1"; }
 stub install-tool.sh 'exit 0'
@@ -46,9 +47,13 @@ rm "$repo/untracked"
 echo changed >"$repo/LICENSE"
 run "a changed file" 1 "not clean" 1.2.3
 git -C "$repo" checkout -q LICENSE
+echo 'VERSION=1.2.2' >"$repo/install.sh"
+git -C "$repo" commit -qam old
+run "an installer of another version" 1 "another version" 1.2.3
+git -C "$repo" checkout -q HEAD~1 -- install.sh && git -C "$repo" commit -qm back
 run "a clean checkout" 0 "aarch64: smoke-tested under emulation" 1.2.3 "$TMP/out"
-if (cd "$TMP/out" && sha256sum --check --quiet SHA256SUMS) && [ "$(find "$TMP/out" -type f | wc -l)" = 5 ]; then
-  echo "ok   five files, sums verify"
+if (cd "$TMP/out" && sha256sum --check --quiet SHA256SUMS) && [ "$(find "$TMP/out" -type f | wc -l)" = 6 ]; then
+  echo "ok   six files, sums verify"
 else
   echo "FAIL the out directory"
   FAILS=$((FAILS + 1))

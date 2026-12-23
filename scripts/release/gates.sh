@@ -111,7 +111,7 @@ case ${1-} in
     ;;
   lint)
     actionlint .github/workflows/*.yml
-    shellcheck "$HERE"/*.sh
+    shellcheck "$HERE"/*.sh "$HERE/../../install.sh"
     bash "$HERE/check-drift.sh"
     for test in "$HERE"/test-*.sh; do bash "$test"; done
     ;;

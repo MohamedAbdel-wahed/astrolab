@@ -121,7 +121,7 @@ jobs:
       - env:
           VERSION: ${{ needs.guard.outputs.version }}
         run: |
-          cp LICENSE dist/
+          cp LICENSE install.sh dist/
           bash scripts/release/package.sh dist "$VERSION"
       - name: Sign with cosign (keyless), then verify as a user would
         env:
@@ -129,7 +129,7 @@ jobs:
         run: |
           cd dist
           identity="https://github.com/MohamedAbdel-wahed/laravel-astrolab/.github/workflows/release.yml@refs/tags/$TAG"
-          for file in astrolab-* LICENSE THIRD-PARTY-NOTICES.txt SHA256SUMS; do
+          for file in astrolab-* LICENSE THIRD-PARTY-NOTICES.txt install.sh SHA256SUMS; do
             cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
             cosign verify-blob --bundle "$file.sigstore.json" \
               --certificate-identity "$identity" \
