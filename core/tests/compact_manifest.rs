@@ -3,7 +3,8 @@
 #![cfg(unix)]
 use astrolab::{
     compact::manifest::{
-        Compaction, MAX_MANIFEST_BYTES, Manifest, ManifestError, Part, RawCheckpoint, RawScan, Step,
+        Compaction, FirstSeen, MAX_MANIFEST_BYTES, Manifest, ManifestError, Part, RawCheckpoint,
+        RawScan, Step,
     },
     error::{IoKind, PathRefusal},
 };
@@ -202,8 +203,9 @@ fn a_corrupt_manifest_is_an_error_never_empty() {
             r#"{{"dt":"{dt}","name":"{name}","writer_id":"w1","rows":1,"skipped_lines":0,"oversize_lines":0}}"#
         )
     };
-    let doc =
-        |parts: &str, raw: &str| format!(r#"{{"version":1,"parts":[{parts}],"raw":[{raw}]}}"#);
+    let doc = |parts: &str, raw: &str| {
+        format!(r#"{{"version":1,"parts":[{parts}],"raw":[{raw}],"first_seen":null}}"#)
+    };
     let good_raw = raw("w1", DT, 4, &hash);
     let good_part = part(DT, "a.parquet");
     // The control: the builder itself produces a loadable manifest.
@@ -216,8 +218,10 @@ fn a_corrupt_manifest_is_an_error_never_empty() {
         "{}".into(),
         "null".into(),
         r#"{"version":1,"parts":[]}"#.into(),
-        r#"{"version":1,"parts":[],"raw":[],"extra":0}"#.into(),
-        r#"{"version":1,"version":1,"parts":[],"raw":[]}"#.into(),
+        r#"{"version":1,"parts":[],"raw":[],"first_seen":null,"extra":0}"#.into(),
+        r#"{"version":1,"version":1,"parts":[],"raw":[],"first_seen":null}"#.into(),
+        // `first_seen` is required: `null` or a whole entry.
+        r#"{"version":1,"parts":[],"raw":[]}"#.into(),
         format!("{}x", doc("", "")),
         doc(&good_part.replace("}", r#","x":1}"#), ""),
         doc(&good_part.replace(r#""rows":1"#, r#""rows":-1"#), ""),
@@ -721,4 +725,64 @@ fn oversize_lines_are_never_more_than_the_skipped_lines() {
     assert_ne!(bad, text);
     fs::write(file(&tmp.root()), bad).unwrap();
     assert_eq!(Manifest::load(&tmp.root()), Err(ManifestError::Corrupt));
+}
+
+#[test]
+fn the_first_seen_entry_is_committed_and_validated_like_a_part_name() {
+    let with = |name: &str| {
+        let mut m = sample(1);
+        m.first_seen = Some(FirstSeen {
+            name: name.into(),
+            rows: 3,
+        });
+        m
+    };
+    let tmp = Tmp::new("first-seen");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    let good = with("first_seen-0123.parquet");
+    lock.commit(&good).unwrap();
+    assert_eq!(lock.load().unwrap(), good);
+    let long = format!("{}.parquet", "a".repeat(248));
+    for bad in [
+        "",
+        "a",
+        ".a.parquet",
+        "../a.parquet",
+        "a/b.parquet",
+        "a b.parquet",
+        "é.parquet",
+        long.as_str(),
+    ] {
+        assert_eq!(
+            lock.commit(&with(bad)),
+            Err(ManifestError::Invalid),
+            "{bad}"
+        );
+    }
+    assert_eq!(lock.load().unwrap(), good);
+
+    let text = fs::read_to_string(file(&tmp.root())).unwrap();
+    let entry = r#""first_seen":{"name":"first_seen-0123.parquet","rows":3}"#;
+    assert!(text.contains(entry), "{text}");
+    for bad in [
+        r#""first_seen":{"name":"../a.parquet","rows":3}"#,
+        r#""first_seen":{"name":"a.parquet"}"#,
+        r#""first_seen":{"rows":3}"#,
+        r#""first_seen":{"name":"a.parquet","rows":-1}"#,
+        r#""first_seen":{"name":"a.parquet","rows":3,"x":1}"#,
+        r#""first_seen":"a.parquet""#,
+    ] {
+        fs::write(file(&tmp.root()), text.replace(entry, bad)).unwrap();
+        assert_eq!(
+            Manifest::load(&tmp.root()),
+            Err(ManifestError::Corrupt),
+            "{bad}"
+        );
+    }
+    fs::write(
+        file(&tmp.root()),
+        text.replace(entry, r#""first_seen":null"#),
+    )
+    .unwrap();
+    assert_eq!(Manifest::load(&tmp.root()).unwrap(), sample(1));
 }
