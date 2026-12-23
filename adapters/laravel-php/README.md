@@ -13,18 +13,37 @@ The package is not finished. Read [What does not work yet](#what-does-not-work-y
 
 ## Install
 
-The package and the engine have no published release yet. Install the package from a local
-checkout:
+**Not published yet:** neither the Packagist package nor the engine download exists until the first
+release. From that day:
+
+```bash
+composer require mohamedabdel-wahed/astrolab
+php artisan astrolab:install
+```
+
+Until then, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/astrolab):
 
 ```bash
 composer config repositories.astrolab path /path/to/astrolab/adapters/laravel-php
 composer require mohamedabdel-wahed/astrolab:@dev
-php artisan astrolab:install
 ```
 
 `astrolab:install` publishes `config/astrolab.php`, creates `storage/astrolab/`, writes
 `storage/astrolab/astrolab.toml` and checks the engine binary. The first run fails on the last
-step if the binary is missing. Build it from the repository root and copy it into place:
+step if the binary is missing.
+
+The engine is a separate binary that Composer does not install. From the first release, download it
+from the [releases page](https://github.com/MohamedAbdel-wahed/astrolab/releases) together with `SHA256SUMS`, check it,
+and put it in place (`x86_64` or `aarch64`):
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+install -m 0755 astrolab-0.1.0-linux-x86_64 /path/to/app/storage/astrolab/bin/astrolab
+```
+
+The checksum shows that the file arrived as listed, not who built it; see
+[verifying a download](https://github.com/MohamedAbdel-wahed/astrolab/blob/main/docs/RELEASING.md#verifying-a-download).
+Or build it yourself from a checkout:
 
 ```bash
 cargo build --release -p astrolab-engine
@@ -36,7 +55,7 @@ Then check the setup with `php artisan astrolab:doctor`.
 ## Configuration and the engine binary
 
 `config/astrolab.php` is the only place for paths, limits, sources and allowlists. Every key is
-described in [`docs/configuration.md`](../../docs/configuration.md). Relative paths start at
+described in [`docs/configuration.md`](https://github.com/MohamedAbdel-wahed/astrolab/blob/main/docs/configuration.md). Relative paths start at
 `base_path()`.
 
 The engine does not read PHP. It reads `astrolab.toml`, which `astrolab:install` writes from your
@@ -402,7 +421,7 @@ with 8 children each.
 
 - `astrolab:aggregate`.
 - Result caching.
-- Retention queries, `anyOrder()` funnels.
+- `anyOrder()` funnels.
 - Parquet export and export compression.
 - Database sources.
 - The dashboard: `dashboard.*` is accepted, but no route exists.
