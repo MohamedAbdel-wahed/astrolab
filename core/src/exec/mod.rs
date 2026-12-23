@@ -107,6 +107,14 @@ fn run(
     }
 }
 
+/// Test seam: [`execute`] without the retries, saying what the query was charged at most.
+#[doc(hidden)]
+pub fn execute_measured(plan: &Plan) -> Result<(QueryResult, u64), Error> {
+    let mut b = Budget::new(plan.limits.clone(), CancellationToken::default());
+    let result = run_as(plan, &mut b, None, crate::clock::monotonic_start())?;
+    Ok((result, b.peak_bytes))
+}
+
 fn run_as(
     plan: &Plan,
     b: &mut Budget,
