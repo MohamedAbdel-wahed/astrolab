@@ -2,18 +2,22 @@
 #![allow(dead_code)]
 
 use astrolab_laravel::core::spec::{Compression, Output};
-use astrolab_laravel::{Astrolab, AstrolabConfig, AstrolabServiceProvider, Query, Report, reports};
+use astrolab_laravel::{
+    Astrolab, AstrolabConfig, AstrolabServiceProvider, Query, Report, ReportName, reports,
+};
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
 pub struct DailyRevenue;
 
-impl Report for DailyRevenue {
+impl ReportName for DailyRevenue {
     fn name(&self) -> &'static str {
         "daily-revenue"
     }
+}
 
+impl Report for DailyRevenue {
     fn query(&self, q: Query) -> Query {
         q.events("order_paid")
             .sum("amount")

@@ -21,12 +21,19 @@ pub use astrolab::{
     result::{Meta, Value},
     spec::{Ident, Spec},
 };
+pub use astrolab_laravel_macros::report;
 pub use client::{Astrolab, QueryResult, Row, row};
 pub use config::AstrolabConfig;
 pub use error::Error;
+#[cfg(feature = "auto-discover")]
+#[doc(hidden)]
+pub use linkme as __linkme;
 pub use provider::AstrolabServiceProvider;
 pub use query::{Op, Query, Security};
-pub use report::{Report, Reports};
+#[cfg(feature = "auto-discover")]
+#[doc(hidden)]
+pub use report::__REPORTS;
+pub use report::{Report, ReportName, Reports};
 pub use track::{MAX_BUFFERED_EVENTS, Props, track};
 pub use value::{IntoScalar, IntoSeconds};
 

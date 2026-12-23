@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use astrolab_laravel::{
-    Astrolab, AstrolabConfig, AstrolabServiceProvider, Error, Op, Query, Report, Value,
+    Astrolab, AstrolabConfig, AstrolabServiceProvider, Error, Op, Query, Report, ReportName, Value,
     core::{
         self,
         error::{IoKind, LimitName, PathRefusal, SpecIssue},
@@ -145,11 +145,13 @@ async fn environment_variables_override_the_core_defaults() {
 
 struct Twin;
 
-impl Report for Twin {
+impl ReportName for Twin {
     fn name(&self) -> &'static str {
         "daily-revenue"
     }
+}
 
+impl Report for Twin {
     fn query(&self, q: Query) -> Query {
         q.count()
     }
