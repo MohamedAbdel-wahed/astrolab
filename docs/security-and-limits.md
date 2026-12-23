@@ -284,7 +284,9 @@ asserts the resulting modes under `umask 077`.
 ## 8. Binary distribution
 
 - Binaries come from `https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases`. Nothing downloads them at run
-  time: a person puts the file in place and records its version and SHA256 in config.
+  time. `install.sh`, run by a person, downloads the engine and `SHA256SUMS` over HTTPS, makes the
+  file executable only if it matches, and records its SHA256 in `.env`; or a person does the same by
+  hand. `install.sh` itself comes over HTTPS and is trusted like the release page it comes from.
 - **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
   the command to run; it is not resolved silently.
 - `engine.sha256` is checked by install and doctor. It proves that the file is the one you
