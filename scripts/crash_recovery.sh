@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Check 8 of docs/verification.md: the real engine is killed with SIGKILL while it compacts and
-# while it ingests, and nothing may be lost or counted twice.
+# Check 8 of docs/verification.md: the real engine is killed with SIGKILL while it compacts,
+# prunes and ingests, and nothing may be lost or counted twice.
 #
 #   compact_kill9          at least 40 kills that hit a running compaction, ingest in between;
 #                          after each, a query (CLI or daemon) gives exactly the right totals
 #   final_state            a clean compact: exact totals, no orphan, a second compact does nothing
+#   prune_kill9            at least 30 kills that hit a running prune, at least 4 each after the
+#                          raw commit, between raw unlinks, after the parts commit and between
+#                          part unlinks; after each, uncompacted events are still there and every
+#                          query is exact inside the retention; a last prune finishes the job
 #   ingest_kill9           acknowledged events are kept, none is stored twice
 #   ingest_torn_line       a write cut off mid-line is skipped once and breaks nothing after it
 #   daemon_unacknowledged  the daemon stores a batch and dies before replying: PHP and Go report

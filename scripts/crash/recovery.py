@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (  # noqa: E402
@@ -20,6 +21,7 @@ RANDOM = random.Random(20261223)
 DAYS = ["2026-11-02", "2026-11-03", "2026-11-04"]
 WRITERS = ["w1", "w2", "w3"]
 MIN_KILLS, KILLS = 40, 44
+PRUNE_KILLS, MIN_PER_POINT = 30, 4
 
 
 compacted = Store(WORK, "compact")
@@ -115,6 +117,239 @@ def final_state():
     compacted.stop_daemon()
     events, torn = compacted.stored()
     check((len(events), torn) == (ledger.next, 0), f"{len(events)} stored of {ledger.next}")
+
+
+def sorted_rows(*ledgers):
+    """The expected rows of a query that sees the events of all `ledgers`."""
+    rows = {}
+    for one in ledgers:
+        for city, figures in one.rows.items():
+            rows[city] = tuple(map(sum, zip(rows.get(city, (0, 0, 0)), figures)))
+    return rows
+
+
+def prune_kill9():
+    """Kills of a running `prune`, under the default retention: raw files 14 days, parts 400.
+
+    Each round stores and compacts events in new days of every age, then adds events that stay
+    uncompacted, then kills a prune. A prune reads the system clock, so days are counted back
+    from today, none near a boundary.
+    """
+    store, made = Store(WORK, "prune"), Ledger()
+    store.start_daemon()
+    today = datetime.now(timezone.utc).date()
+
+    def ago(days):
+        return (today - timedelta(days=days)).isoformat()
+
+    # Never expired: whatever happens, a query over these days counts every event.
+    inside, inside_days = Ledger(), (ago(390), ago(0))
+    cohorts = {}  # day -> identities first seen there
+    pending = {}  # day past the parquet retention, all compacted -> its events: there or gone
+    gone_days = set()
+    asked = 0
+    past_days = (ago(800), ago(440))
+
+    def fill(events, day, count):
+        batch = made.make(count, day)
+        events.extend(batch)
+        return batch
+
+    def count_inside(batch, day):
+        inside.add(batch)
+        cohorts[day] = cohorts.get(day, 0) + len(batch)
+
+    def retention(via):
+        spec = {
+            "spec_version": "1.0",
+            "source": {"kind": "events"},
+            "time": {"from": f"{inside_days[0]}T00:00:00Z", "to": f"{inside_days[1]}T00:00:00Z"},
+            "query": {"kind": "retention", "cohort_event": "order_paid",
+                      "return_event": "order_paid", "identity": "user_id",
+                      "cohort_bucket": "day", "offsets": [1]},
+        }
+        reply = store.request(via, "query", spec)
+        check("result" in reply, f"retention via {via} failed: {reply}")
+        rows = reply["result"]["rows"]
+        sizes = {r["cohort"][:10]: r["cohort_size"] for r in rows if r["cohort_size"]}
+        check(sizes == cohorts, f"retention via {via}: cohorts {sizes}, expected {cohorts}")
+        check(not any(r["returned"] for r in rows), f"retention via {via}: someone returned")
+
+    def answers(via, held):
+        """Every answer is right: exact inside the retention, all or nothing past it."""
+        nonlocal asked
+        asked += 1
+        rows, meta = store.totals(via, days=inside_days)
+        check(rows == inside.rows, f"inside the retention, {via}: {rows}, expected {inside.rows}")
+        check(meta["skipped_lines"] == 0, f"skipped lines: {meta['skipped_lines']}")
+        for day, expected in list(pending.items()):
+            next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+            rows, _ = store.totals(via, days=(day, next_day))
+            check(rows in ({}, expected.rows), f"{day}, {via}: {rows}, neither all nor nothing")
+            if not rows:
+                gone_days.add(day)
+                del pending[day]
+        # Also sees a pruned day that came back.
+        rows, _ = store.totals(via, days=past_days)
+        expected = sorted_rows(*pending.values(), *held.values())
+        check(rows == expected, f"past the retention, {via}: {rows}, expected {expected}")
+        if asked % 3 == 0:
+            retention(via)
+
+    def still_there(tail):
+        stored = {e["user_id"] for _, e in store.stored()[0]}
+        lost = [e["user_id"] for e in tail if e["user_id"] not in stored]
+        check(not lost, f"never-compacted events are gone: {len(lost)}, e.g. {lost[:5]}")
+
+    def version():
+        try:
+            stat = (store.root / "checkpoints/compact.json").stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns
+
+    def raw_path(entry):
+        return store.root / f"events/raw/dt={entry['dt']}/events-{entry['writer_id']}.ndjson"
+
+    fresh = [ago(3), ago(2)]
+    held, tail = {}, []  # the day past the parquet retention that has uncompacted events
+    hits = misses = rounds = 0
+    landed = dict.fromkeys(
+        ("after the raw commit", "between raw unlinks",
+         "after the parts commit", "between part unlinks"), 0)
+    estimate = 0.1  # seconds a prune takes; follows what is observed
+    while hits < PRUNE_KILLS or min(landed.values()) < MIN_PER_POINT:
+        check(rounds < 100, f"after {rounds} rounds: {hits} kills, {misses} misses, {landed}")
+        older = [ago(20 + 2 * rounds), ago(21 + 2 * rounds)]
+        gone_day, held_day = ago(450 + rounds), ago(600 + rounds)
+        day_ledgers = {gone_day: Ledger(), held_day: Ledger()}
+        for writer in WRITERS:
+            events = []
+            for day in older + fresh:
+                count_inside(fill(events, day, 20), day)
+            for day, one in day_ledgers.items():
+                one.add(fill(events, day, 20))
+            # Seen first in a day that will be pruned, then again inside the retention: only the
+            # first-seen index will know it is not new.
+            seen = next(e for e in events if e["ts"].startswith(gone_day))
+            again = dict(seen, ts=f"{fresh[1]}T12:00:00Z")
+            inside.add([again])
+            store.ingest(events + [again], writer=writer)
+        store.compact()
+        # The last round's held day is all compacted now.
+        pending.update(held)
+        pending[gone_day] = day_ledgers[gone_day]
+        held = {held_day: day_ledgers[held_day]}
+
+        # Never compacted before the kill: into a new file of an old day, a compacted day past
+        # the parquet retention, and a day inside it.
+        tail = []
+        for day in (older[0], fresh[0]):
+            count_inside(fill(tail, day, 5), day)
+        held[held_day].add(fill(tail, held_day, 5))
+        if rounds:
+            # Late events into a day whose raw file an earlier prune was removing.
+            day = ago(20 + 2 * (rounds - 1))
+            count_inside(fill(tail, day, 5), day)
+        store.ingest(tail, writer=WRITERS[rounds % 3])
+
+        manifest = store.manifest()
+        doomed_parts = [
+            store.root / f"events/parquet/dt={p['dt']}/{p['name']}"
+            for p in manifest["parts"] if p["dt"] in pending
+        ]
+        old_raw = [p for p in store.raw_files() if p.parent.name[3:] < ago(14)]
+        parts_before, raw_before = store.part_files(), set(store.raw_files())
+        deletions, before_version = manifest.get("deletions", 0), version()
+
+        aim = rounds % 5
+        rounds += 1
+        started = time.monotonic()
+        child = store.start("prune")
+
+        def wait_for(happened):
+            while child.poll() is None and not happened():
+                time.sleep(0.00005)
+
+        delay = RANDOM.random() * 0.001
+        if aim == 0:  # the first commit, which names the raw files
+            wait_for(lambda: version() != before_version)
+        elif aim == 1:  # among the raw unlinks
+            count = RANDOM.randrange(1, 8)
+            wait_for(lambda: sum(not p.exists() for p in old_raw) >= count)
+        elif aim == 2:  # the commit that drops the parts
+            last = [before_version]
+
+            def parts_dropped():
+                now = version()
+                if now == last[0]:
+                    return False
+                last[0] = now
+                return len(store.manifest()["parts"]) < len(manifest["parts"])
+
+            wait_for(parts_dropped)
+        elif aim == 3:  # among the part unlinks
+            count = RANDOM.randrange(1, 4)
+            wait_for(lambda: sum(not p.exists() for p in doomed_parts) >= count)
+        else:
+            delay = RANDOM.random() * estimate
+        time.sleep(delay)
+        child.send_signal(signal.SIGKILL)
+        _, err = child.communicate()
+        if child.returncode != -signal.SIGKILL:
+            check(child.returncode == 0, f"prune failed: {child.returncode} {err[:300]!r}")
+            misses += 1
+            estimate = max(0.01, (time.monotonic() - started) * 0.8)
+        else:
+            hits += 1
+            estimate *= 1.05
+            after = store.manifest()
+            raw_removed = raw_before - set(store.raw_files())
+            part_removed = parts_before - store.part_files()
+            committed = after.get("deletions", 0) > deletions
+            dropped = len(after["parts"]) < len(manifest["parts"])
+            if committed and not raw_removed and not part_removed and not dropped:
+                landed["after the raw commit"] += 1
+            if raw_removed and any(raw_path(e).exists() for e in after.get("deleted", [])):
+                landed["between raw unlinks"] += 1
+            if dropped and not part_removed:
+                landed["after the parts commit"] += 1
+            if part_removed and store.part_files() - store.listed():
+                landed["between part unlinks"] += 1
+        still_there(tail)
+        answers("daemon" if rounds % 4 < 2 else "cli", held)
+
+    def prune_to_the_end(via):
+        reply = store.request(via, "prune")
+        check("result" in reply, f"prune via {via}: {reply}")
+        still_there(tail)
+        answers(via, held)
+        return reply["result"]
+
+    # Left alone. The held day still has uncompacted events, so it stays.
+    prune_to_the_end("cli")
+    check(not pending, f"past retention and not pruned: {sorted(pending)}")
+    store.compact()
+    pending.update(held)
+    held, tail = {}, []
+    prune_to_the_end("daemon")
+    check(not pending, f"past retention and not pruned: {sorted(pending)}")
+    left = [p.parent.name for p in store.raw_files() if p.parent.name[3:] < ago(14)]
+    check(not left, f"raw files past retention are left: {left[:5]}")
+    left = [p.parent.name for p in store.part_files() if p.parent.name[3:] < ago(400)]
+    check(not left, f"parts past retention are left: {left[:5]}")
+    stray = store.part_files() - store.listed()
+    check(not stray, f"orphans left: {sorted(p.name for p in stray)[:5]}")
+    for via in ["cli", "daemon"]:
+        retention(via)
+        report = prune_to_the_end(via)
+        check(not any(report.values()), f"a second prune did something: {report}")
+    store.stop_daemon()
+    points = ", ".join(f"{n} {point}" for point, n in landed.items())
+    return (
+        f"{hits} kills of a running prune, {misses} runs finished first; {points}; "
+        f"{len(gone_days)} days expired"
+    )
 
 
 def ingest_kill9():
@@ -290,12 +525,13 @@ sys.exit(
         [
             ("compact_kill9", compact_kill9),
             ("final_state", final_state),
+            ("prune_kill9", prune_kill9),
             ("ingest_kill9", ingest_kill9),
             ("ingest_torn_line", ingest_torn_line),
             ("daemon_unacknowledged_php", lambda: daemon_unacknowledged("php")),
             ("daemon_unacknowledged_go", lambda: daemon_unacknowledged("go")),
         ],
-        6,
+        7,
         "OK: nothing is lost or stored twice, wherever the engine is killed",
     )
 )

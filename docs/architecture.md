@@ -230,14 +230,17 @@ after its raw files, and only if the first-seen index covers them; the index is 
 holds the compaction lock. A query that a prune overtakes is planned again inside the engine.
 Details: `core/src/compact/prune.rs`.
 
-**Compaction commit (designed and in progress, not finished).** The manifest
-`checkpoints/compact.json` is the single commit point. It lists every committed Parquet part
-(`dt`, file name, row count) and, per raw file (`writer_id`, `dt`), the consumed byte offset,
-always just after a newline, with a SHA-256 fingerprint of the bytes before it. Readers use
-**only** the listed parts plus the raw bytes after each recorded offset, so a crash after writing
-a part and before committing leaves an orphan nobody reads, never a duplicate. The manifest is
-committed by temp file, `fsync`, rename and directory `fsync`; one compactor runs at a time under
-an exclusive lock.
+**Compaction commit.** The manifest `checkpoints/compact.json` is the single commit point. It
+lists every committed Parquet part (`dt`, file name, `writer_id`, row count, skipped-line counts)
+and, per raw file (`writer_id`, `dt`), the consumed byte offset, always just after a newline, with
+two SHA-256 fingerprints; it also names the first-seen index, and what a prune has removed. Readers
+use **only** the listed parts plus the raw bytes after each recorded offset, so a crash after
+writing a part and before committing leaves an orphan nobody reads, never a duplicate; the next
+compaction removes it. The manifest is committed by temp file, `fsync`, rename and directory
+`fsync`. Compaction and prune hold the same exclusive lock; queries and ingest take neither. The
+compactor verifies the fingerprint of the whole consumed prefix; a query checks a second one over
+the offset and the first and last 64 KiB of that prefix. Details: `core/src/compact/run.rs` and
+`core/src/compact/manifest.rs`.
 
 **Rotation.** The SHA-256 content fingerprint replaces
 inode+size, which a `copytruncate` rotation defeats. A raw file whose consumed prefix no longer
