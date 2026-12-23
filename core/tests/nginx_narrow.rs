@@ -432,6 +432,28 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(20000))]
+
+    /// The fixed shape with every field in and out of range, against chrono.
+    #[test]
+    fn times_of_the_usual_shape_read_like_chrono(
+        day in 0..40u32,
+        month in pick(&["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Foo"]),
+        year in prop_oneof![0..3u32, 1968..2030u32, 9997..10000u32],
+        clock in (0..26u32, 0..62u32, 0..62u32),
+        offset in (pick(&["+", "-", " "]), 0..26u32, 0..62u32),
+    ) {
+        let text = format!(
+            "{day:02}/{month}/{year:04}:{:02}:{:02}:{:02} {}{:02}{:02}",
+            clock.0, clock.1, clock.2, offset.0, offset.1, offset.2,
+        );
+        let line = format!("[{text}] GET / HTTP/1.1");
+        let got = full(&parser("[$time_local] $request", false), &line).map(|r| r.0);
+        prop_assert_eq!(got, time(&text), "{}", text);
+    }
+}
+
 const LINE: &str = r#"192.0.2.12 - alice [03/Dec/2026:10:02:00 +0200] "GET /users/42?x=1 HTTP/1.1" 200 514 "-" "Mozilla/5.0 (X11)" 0.600"#;
 
 #[test]
@@ -450,7 +472,15 @@ fn every_listed_time_is_accepted_or_refused_like_chrono() {
 #[test]
 fn the_narrow_parse_allocates_nothing_for_strings_and_endpoints() {
     let parser = parser(COMBINED_REQUEST_TIME, false);
-    let strings = ["remote_addr", "remote_user", "method", "target", "path", "protocol", "endpoint"];
+    let strings = [
+        "remote_addr",
+        "remote_user",
+        "method",
+        "target",
+        "path",
+        "protocol",
+        "endpoint",
+    ];
     for wanted in [&strings[..], &["endpoint"], &[]] {
         let narrow = parser.narrow(&idents(wanted));
         let mut out = vec![Value::Null; wanted.len()];
@@ -500,7 +530,10 @@ fn ns_per_line() {
     report(
         "parse_line",
         Box::new(move |l| {
-            std::hint::black_box(p.parse_line(l.as_bytes(), &mut ParseStats::default()).unwrap());
+            std::hint::black_box(
+                p.parse_line(l.as_bytes(), &mut ParseStats::default())
+                    .unwrap(),
+            );
         }),
     );
     for wanted in [

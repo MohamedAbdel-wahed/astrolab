@@ -41,6 +41,8 @@ use crate::{
     spec::Ident,
     timestamp::Timestamp,
 };
+use chrono::Datelike;
+use memchr::{memchr, memchr_iter, memrchr};
 use serde_json::{Map, Number, Value};
 use std::sync::Arc;
 
@@ -353,7 +355,9 @@ impl NginxParser {
             time_local,
             method,
             target,
-            path: target.split('?').next().unwrap_or(target),
+            path: memchr(b'?', target.as_bytes())
+                .and_then(|at| target.get(..at))
+                .unwrap_or(target),
             protocol,
             status: optional_int(slots.status)?,
             body_bytes_sent: optional_int(slots.body_bytes_sent)?,
@@ -487,7 +491,7 @@ impl NarrowNginx {
         out: &mut [Value],
     ) -> Option<(Timestamp, Option<usize>)> {
         debug_assert_eq!(out.len(), self.fields.len());
-        if line.as_bytes().contains(&0) {
+        if memchr(0, line.as_bytes()).is_some() {
             return None;
         }
         let c = self.parser.check(line)?;
@@ -590,17 +594,17 @@ impl<'a> Slots<'a> {
 
 /// First occurrence of `needle` in `hay`, as an offset. `needle` is never empty here.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
+    let Some(&first) = needle.first() else {
         return Some(0);
-    }
-    hay.windows(needle.len()).position(|w| w == needle)
+    };
+    memchr_iter(first, hay).find(|&at| hay[at..].starts_with(needle))
 }
 
 /// `GET /path?q HTTP/1.1` -> `("GET", "/path?q", "HTTP/1.1")`. The target is everything between
 /// the first and the last space, so a stray space inside it does not shift the other two.
 fn split_request(request: &str) -> Option<(&str, &str, &str)> {
-    let first = request.find(' ')?;
-    let last = request.rfind(' ')?;
+    let first = memchr(b' ', request.as_bytes())?;
+    let last = memrchr(b' ', request.as_bytes())?;
     if last <= first {
         return None;
     }
@@ -618,8 +622,60 @@ fn split_request(request: &str) -> Option<(&str, &str, &str)> {
 
 /// `04/Dec/2026:09:30:17 +0200` -> UTC microseconds.
 fn parse_time_local(text: &str) -> Option<Timestamp> {
-    let parsed = chrono::DateTime::parse_from_str(text, "%d/%b/%Y:%H:%M:%S %z").ok()?;
-    Timestamp::from_micros(parsed.timestamp_micros()).ok()
+    let micros = match fixed_time_local(text.as_bytes()) {
+        Some(micros) => micros,
+        // Anything the fixed reading is not sure of is chrono's to accept or refuse.
+        None => chrono::DateTime::parse_from_str(text, "%d/%b/%Y:%H:%M:%S %z")
+            .ok()?
+            .timestamp_micros(),
+    };
+    Timestamp::from_micros(micros).ok()
+}
+
+/// The exact shape nginx writes, `dd/Mon/yyyy:HH:MM:SS +ZZZZ`, when every part of it is
+/// unambiguously valid. `None` means undecided, not invalid.
+fn fixed_time_local(text: &[u8]) -> Option<i64> {
+    let b: &[u8; 26] = text.try_into().ok()?;
+    if [b[2], b[6], b[11], b[14], b[17], b[20]] != *b"//::: " {
+        return None;
+    }
+    let digit = |i: usize| {
+        let d = b[i].wrapping_sub(b'0');
+        (d < 10).then_some(u32::from(d))
+    };
+    let two = |i: usize| Some(digit(i)? * 10 + digit(i + 1)?);
+    let month = match &b[3..6] {
+        b"Jan" => 1,
+        b"Feb" => 2,
+        b"Mar" => 3,
+        b"Apr" => 4,
+        b"May" => 5,
+        b"Jun" => 6,
+        b"Jul" => 7,
+        b"Aug" => 8,
+        b"Sep" => 9,
+        b"Oct" => 10,
+        b"Nov" => 11,
+        b"Dec" => 12,
+        _ => return None,
+    };
+    let year = i32::try_from(two(7)? * 100 + two(9)?).ok()?;
+    let (hour, minute, second) = (two(12)?, two(15)?, two(18)?);
+    let (east_hours, east_minutes) = (two(22)?, two(24)?);
+    let sign = match b[21] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    if hour > 23 || minute > 59 || second > 59 || east_hours > 23 || east_minutes > 59 {
+        return None;
+    }
+    let date = chrono::NaiveDate::from_ymd_opt(year, month, two(0)?)?;
+    // 1970-01-01 is day 719163 of the common era.
+    let days = i64::from(date.num_days_from_ce()) - 719_163;
+    let local = days * 86_400 + i64::from(hour * 3600 + minute * 60 + second);
+    let east = sign * i64::from(east_hours * 3600 + east_minutes * 60);
+    Some((local - east) * 1_000_000)
 }
 
 /// `-` is null; digits are an integer; anything else makes the whole line malformed (`None`).
