@@ -1,6 +1,7 @@
 # Releasing the engine
 
-A release is the engine binary for Linux x86_64 and aarch64. Pushing a tag `vX.Y.Z` runs
+A release is the engine binary for Linux x86_64 and aarch64, with the notices of the third-party code
+inside it. Pushing a tag `vX.Y.Z` runs
 `.github/workflows/release.yml`, which ends in a **draft** GitHub release. Nothing is public until
 a person publishes the draft.
 
@@ -9,11 +10,10 @@ run on a Linux server; signing, provenance and the draft release have not run an
 
 ## Before the first release
 
-- Choose a licence (see below). The binaries also contain third-party code whose licences ask for
-  their notices to travel with it; the release does not yet include such a file.
-- The repository should be public. GitHub offers artifact attestations for private repositories
-  only on Enterprise Cloud, so the `sign` job would fail there. Keyless signing also writes the
-  repository and workflow name to the public Rekor log.
+- Choose a licence (see below).
+- Keep the repository public, as it is now. GitHub offers artifact attestations for private
+  repositories only on Enterprise Cloud, so the `sign` job would fail there. Keyless signing also
+  writes the repository and workflow name to the public Rekor log.
 - In the repository settings, add a rule that limits who can create `v*` tags. A tag runs the
   workflow as it is in the tagged commit.
 
@@ -36,17 +36,31 @@ run on a Linux server; signing, provenance and the draft release have not run an
 4. The workflow stops unless the tag equals the version in `engine/Cargo.toml` and the commit is on
    `main`. It then runs the CI gates, builds, smoke-tests both binaries on their own architecture,
    writes `SHA256SUMS`, signs, attests and creates the draft.
-5. Open the draft release, check that it has these six files, verify one download as below, and
+5. Open the draft release, check that it has these eight files, verify one download as below, and
    publish it:
 
    ```
    astrolab-X.Y.Z-linux-x86_64     astrolab-X.Y.Z-linux-x86_64.sigstore.json
    astrolab-X.Y.Z-linux-aarch64    astrolab-X.Y.Z-linux-aarch64.sigstore.json
+   THIRD-PARTY-NOTICES.txt         THIRD-PARTY-NOTICES.txt.sigstore.json
    SHA256SUMS                      SHA256SUMS.sigstore.json
    ```
 
 If a run fails after the draft was created, delete the draft before running it again. Never move a
 published tag; release a new version.
+
+## Third-party notices
+
+`scripts/release/notices.sh <file>` writes `THIRD-PARTY-NOTICES.txt`: the crates of the musl engine
+(normal and build dependencies, both architectures) with their licence files, the C code among
+them, musl, libunwind and Zig's runtime support, the Rust standard library and the time zone data.
+It runs in the CI supply-chain job too, and fails when a crate has no licence text, declares a
+licence `deny.toml` does not allow, or compiles native code that `notices.py` does not list.
+
+Two crates publish no licence file, so their text is committed in `scripts/release/licenses/`, one
+file for each exact version. `polars-parquet-format` has none upstream either: its file holds the
+standard texts of the licences its manifest declares, which is worth a look before the first
+release. After an upgrade, check upstream again before renaming a file to the new version.
 
 ## Verifying a download
 
@@ -87,10 +101,10 @@ library. Install it where `engine.binary` points and set `engine.sha256` to its 
 
 | Choice | State today | What it involves |
 | --- | --- | --- |
-| Licence | The README says TBD. The PHP adapter's `composer.json` says MIT, which should be checked against whatever is chosen. | A `LICENSE` file, the `license` fields, and third-party notices beside the binaries. |
+| Licence | The README says TBD. The PHP adapter's `composer.json` says MIT, which should be checked against whatever is chosen. | A `LICENSE` file and the `license` fields. |
 | Packagist | Not published. | Packagist reads `composer.json` from a repository's root, so `adapters/laravel-php` needs a repository of its own, filled by a subtree split. |
 | crates.io | Not published; every crate has `publish = false`. | Publishing `core` before the Laravel Rust adapter, versions on the path dependencies, and checking that the names are free. Publication cannot be undone. |
-| Go proxy | Not published. | The module lives in a subdirectory, so its tags are `adapters/go/vX.Y.Z`. Once the repository is public, the proxy serves a pushed tag and keeps it for good. |
+| Go proxy | Not published. | The module lives in a subdirectory, so its tags are `adapters/go/vX.Y.Z`. The repository is public, so the proxy serves a pushed tag and keeps it for good. |
 
 ## Changing the pinned tools
 

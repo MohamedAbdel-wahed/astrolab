@@ -84,6 +84,8 @@ case ${1-} in
     audit adapters/laravel-rust cargo deny check
     audit adapters/laravel-php composer audit --locked --no-interaction
     audit examples/laravel-demo composer audit --locked --no-interaction
+    # A release must be able to write its notices: found out here, not at the tag.
+    audit . bash scripts/release/notices.sh "$WORK/notices.txt"
     audit adapters/go env PATH="$goroot/bin:$PATH" GOTOOLCHAIN=local "$WORK/bin/govulncheck" ./...
     [ -z "$failed" ] || { echo "gates: failed:$failed" >&2; exit 1; }
     ;;
