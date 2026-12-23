@@ -51,9 +51,10 @@ astrolab/
 │   │   └── tests/                        # Pest
 │   ├── laravel-rust/                     # crate `astrolab-laravel` — core IN-PROCESS
 │   │   └── src/{lib.rs,provider.rs,config.rs,report.rs,commands/,jobs/}
-│   └── go/                               # module github.com/MohamedAbdel-wahed/astrolab
-│       ├── astrolab/                      # package astrolab: client, query builder, types
-│       └── goravel/                       # optional Goravel service provider + commands
+│   └── go/                               # module github.com/MohamedAbdel-wahed/astrolab/adapters/go
+│       ├── *.go                          # package astrolab: the Laravel Go package and the
+│       │                                 # client it is built on
+│       └── astrolabtest/                 # fake for application tests
 │
 ├── examples/dashboard/                   # Inertia + React example (Phase 6)
 ├── docs/
@@ -80,7 +81,7 @@ permissions, the concurrency semaphore, the timeout watchdog.
 | --- | --- | --- |
 | Laravel PHP | Unix socket to `astrolab` daemon; falls back to `proc_open` of the CLI with args as an **array** and the spec on **stdin** | separate process |
 | Laravel Rust | **In-process** `astrolab` crate call. No subprocess, no socket. | same process |
-| Go / Goravel | Unix socket to the daemon; falls back to `exec.Command` with args as a slice, spec on stdin | separate process |
+| Laravel Go | Unix socket to the daemon; falls back to `exec.Command` with args as a slice, spec on stdin | separate process |
 
 The Laravel Rust adapter being in-process is the one asymmetry in the design, and it has a
 consequence worth stating plainly: **limits that the engine enforces with a process boundary
@@ -196,7 +197,7 @@ storage/astrolab/            # 0750, outside any web-served directory
 ├── rollups/
 │   ├── hourly/dt=2026-12-04/…parquet
 │   └── daily/…parquet
-├── checkpoints/compact.json                              # idempotent compaction cursor
+├── checkpoints/compact.json                              # compaction manifest: the commit point
 ├── indexes/first_seen.parquet                            # identity -> first-ever event day
 │                                                         # per cohort event (decision D12)
 ├── exports/                                              # export target dir, 0750
@@ -220,11 +221,18 @@ every query. The index is append-mostly — an entry is only ever revised to an 
 it is safe to rebuild from scratch and a partial update can never make a cohort look newer than
 it is.
 
-Compaction idempotency: the checkpoint records, per raw file, the byte offset consumed and the
-file's inode plus size at that offset. A re-run resumes from the offset; a file whose inode
-changed is treated as a new file rather than a continuation, so log rotation cannot cause
-silent data loss or double counting. Compaction writes a new Parquet part to a temp name and
-renames it into place, so a crash mid-write leaves no partial partition visible to readers.
+**Compaction commit (designed and in progress, not finished).** The manifest
+`checkpoints/compact.json` is the single commit point. It lists every committed Parquet part
+(`dt`, file name, row count) and, per raw file (`writer_id`, `dt`), the consumed byte offset,
+always just after a newline, with a SHA-256 fingerprint of the bytes before it. Readers use
+**only** the listed parts plus the raw bytes after each recorded offset, so a crash after writing
+a part and before committing leaves an orphan nobody reads, never a duplicate. The manifest is
+committed by temp file, `fsync`, rename and directory `fsync`; one compactor runs at a time under
+an exclusive lock.
+
+**Rotation (designed and in progress, not finished).** The SHA-256 content fingerprint replaces
+inode+size, which a `copytruncate` rotation defeats. A raw file whose consumed prefix no longer
+matches is a new file, read from offset 0; parts already committed stay.
 
 Query-time partition pruning: the planner converts the **effective** window into the exact set of
 `dt=` partitions to open. For a funnel that window extends `within_seconds` past `time.to`
