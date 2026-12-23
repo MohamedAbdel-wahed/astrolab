@@ -215,6 +215,9 @@ receiving a different answer.
 | `max_distinct_states` | 10 M | Checked as distinct/identity/window state grows | `limit_exceeded` |
 | `max_partitions_scanned` | 5 000 | Checked during planning, before any row is read | `limit_exceeded` |
 
+A `quantile` keeps every sample it reads. A sample is not a state: it is 8 bytes, charged to
+`max_memory_mb` as the list that holds them grows.
+
 The last three exist because the first six bound **syntax and output**, not accumulated state or
 planning work. The review built a 250 KB spec capped to one output row that would still
 accumulate ~800 M distinct-count entries, and an all-time `bucket: minute` spec that plans ~3.65 M

@@ -28,7 +28,11 @@ fn peak_mb() -> u64 {
 fn time(label: &str, config: &Config, wire: &Value, rows: u64) {
     let spec = spec::from_slice(wire.to_string().as_bytes()).unwrap();
     let mut best = u128::MAX;
-    for _ in 0..3 {
+    let runs = std::env::var("ASTROLAB_BENCH_RUNS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    for _ in 0..runs {
         let started = Instant::now();
         let plan = plan::build(&spec, config, &FixedClock::parse(NOW).unwrap()).unwrap();
         let result = exec::execute(&plan, CancellationToken::default(), None).unwrap();
@@ -98,8 +102,38 @@ fn time_per_row() {
     daily["time"]["bucket"] = json!("day");
     daily["time"]["timezone"] = json!("Africa/Cairo");
     time("nginx p95+count by endpoint", &config, &nginx, rows);
+    // For a profile of the first query alone.
+    if std::env::var_os("ASTROLAB_BENCH_NGINX_ONLY").is_some() {
+        fs::remove_dir_all(&dir).unwrap();
+        return;
+    }
     time("events raw daily revenue", &config, &daily, rows);
     run::run(&config, &CancellationToken::default()).unwrap();
     time("events parts daily revenue", &config, &daily, rows);
+    cancel(&config, &daily);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The longest time from a cancel to the query's return, over several moments.
+fn cancel(config: &Config, wire: &Value) {
+    let spec = spec::from_slice(wire.to_string().as_bytes()).unwrap();
+    let clock = FixedClock::parse(NOW).unwrap();
+    let mut worst = 0;
+    for after in (10..400).step_by(20) {
+        let plan = plan::build(&spec, config, &clock).unwrap();
+        let token = CancellationToken::default();
+        let cancel = token.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(after));
+            cancel.cancel();
+            Instant::now()
+        });
+        let result = exec::execute(&plan, token, None);
+        let returned = Instant::now();
+        let cancelled = canceller.join().unwrap();
+        if result.is_err() {
+            worst = worst.max(returned.duration_since(cancelled).as_millis());
+        }
+    }
+    println!("BENCH cancel to return, worst: {worst} ms");
 }

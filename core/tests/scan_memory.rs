@@ -125,3 +125,44 @@ fn a_scan_charges_what_it_holds() {
         "held far more than charged: {failures:?}"
     );
 }
+
+/// A quantile's samples are charged as memory, eight bytes each, and are not states.
+#[test]
+fn quantile_samples_are_memory_and_not_states() {
+    let dir = std::env::temp_dir().join(format!("astrolab-samples-{}", std::process::id()));
+    let path = dir.join("events/raw/dt=2026-03-01/events-a.ndjson");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut text = String::new();
+    for i in 0..100_000 {
+        writeln!(
+            text,
+            r#"{{"ts":"2026-03-01T00:00:00Z","event":"x","writer_id":"a","ingest_seq":{i},"v":{i}}}"#
+        )
+        .unwrap();
+    }
+    fs::write(path, text).unwrap();
+    let wire = json!({"spec_version":"1.0","source":{"kind":"events"},
+        "time":{"from":"2026-03-01T00:00:00Z","to":"2026-03-02T00:00:00Z"},
+        "query":{"kind":"aggregate","select":[{"fn":"quantile","field":"v","q":0.95,"as":"p"}]}});
+    let run = |states: u64, memory: u64| {
+        let mut config = config(&dir);
+        config.limits.max_distinct_states = states;
+        config.limits.max_memory_mb = memory;
+        let spec = spec::from_slice(wire.to_string().as_bytes()).unwrap();
+        let mut plan = plan::build(
+            &spec,
+            &config,
+            &FixedClock::parse("2026-04-02T00:00:00Z").unwrap(),
+        )
+        .unwrap();
+        plan.set_scan(1, 1 << 18);
+        exec::execute_measured(&plan)
+    };
+    let (result, charged) = run(1, 64).unwrap();
+    assert_eq!(result.meta.rows_scanned, 100_000);
+    // The list has grown to 131072 samples.
+    assert!(charged >= 131_072 * 8, "{charged}");
+    assert!(charged < 131_072 * 8 + (4 << 20), "{charged}");
+    assert_eq!(run(1, 1).unwrap_err().code(), "limit_exceeded");
+    fs::remove_dir_all(dir).unwrap();
+}

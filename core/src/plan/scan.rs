@@ -538,8 +538,9 @@ impl<'a> Shape<'a> {
         let text: u64 = (0..columns.len())
             .map(|i| columns.props(i).map_or(0, str::len) as u64)
             .sum();
+        // Half as much text again for what decoding it takes while it is decoded.
         work.chunk.held = Some(
-            file.saturating_add(text)
+            file.saturating_add(text.saturating_add(text / 2))
                 .saturating_add(part.rows.saturating_mul(128)),
         );
         let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
@@ -739,9 +740,8 @@ impl<'a> Shape<'a> {
                     .and_then(|f| f.into_file().metadata().ok())
                     .map_or(0, |m| m.len());
                 let rows = part.rows.min(store::MAX_PART_ROWS);
-                let (per_byte, per_row) = if self.exact { (5, 1024) } else { (4, 256) };
-                file.saturating_mul(per_byte)
-                    .saturating_add(rows.saturating_mul(per_row))
+                file.saturating_mul(5)
+                    .saturating_add(rows.saturating_mul(1024))
             }
             _ => 0,
         }

@@ -75,7 +75,7 @@ fn tumbling(
             d.begin_row();
             let mut key = vec![Key(Json::from(row.timestamp.div_euclid(w) * w))];
             key.extend(group_key(&row, ds));
-            groups.update(key, std::slice::from_ref(&q.measure), &row, p, b, d)?;
+            groups.update(&key, std::slice::from_ref(&q.measure), &row, p, b, d)?;
             d.end_row();
         }
         Ok(())
