@@ -1,22 +1,25 @@
-//! `astrolab:doctor`: what the adapter can check without the engine. Nothing is written, and no
-//! line holds an absolute path or a secret.
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+//! `astrolab:doctor`: the core's checks of the configuration, plus what only the application knows
+//! (its public directory, log sources, hash key, reports). Nothing is written, and no line holds an
+//! absolute path or a secret.
+use std::{fs, path::Path};
 
 use astrolab::{
     config::{Config, IpStrategy, SourceConfig},
+    doctor::{self, Status},
     error::SafeName,
     paths::SourceDir,
     redact::Redactor,
 };
 use laravel::{console::Console, console::clap, container::Inject};
 
-use super::{parse_mode, resolves_under};
+use super::resolves_under;
 use crate::{Astrolab, Reports};
 
 enum Check {
     Pass(String),
     Warn(String),
     Fail(String),
+    Skip(String),
 }
 
 /// Check Astrolab's storage, sources, hash key and reports
@@ -36,6 +39,11 @@ impl Doctor {
         let mut checks = Vec::new();
         storage(config, &laravel::config().app.public_path(""), &mut checks);
         sources(config, &mut checks);
+        core(
+            config,
+            &mut checks,
+            &[doctor::check_databases, doctor::check_limits],
+        );
         hash_key(config, &mut checks);
         money(config, &mut checks);
         let names = reports.names();
@@ -49,6 +57,7 @@ impl Doctor {
             match check {
                 Check::Pass(line) => console.info(line),
                 Check::Warn(line) => console.warn(line),
+                Check::Skip(line) => console.line(line),
                 Check::Fail(line) => {
                     failures += 1;
                     console.error(line);
@@ -64,22 +73,40 @@ impl Doctor {
     }
 }
 
+type CoreCheck = fn(&Config, &mut doctor::Report);
+
+/// Runs checks the engine's doctor runs too, in its words.
+fn core(config: &Config, checks: &mut Vec<Check>, run: &[CoreCheck]) {
+    let mut report = doctor::Report::default();
+    for check in run {
+        check(config, &mut report);
+    }
+    checks.extend(report.checks.into_iter().map(|check| match check.status {
+        Status::Pass => Check::Pass(check.detail),
+        Status::Warn => Check::Warn(check.detail),
+        Status::Fail => Check::Fail(check.detail),
+        Status::Skip => Check::Skip(check.detail),
+    }));
+}
+
 fn storage(config: &Config, public: &Path, checks: &mut Vec<Check>) {
     let root = Path::new(&config.storage.root);
-    let Some(metadata) = fs::metadata(root).ok().filter(fs::Metadata::is_dir) else {
+    if !fs::metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
         checks.push(Check::Fail(
             "storage root: does not exist; run astrolab:install".to_owned(),
         ));
         return;
-    };
-    let actual = metadata.permissions().mode() & 0o777;
-    checks.push(match parse_mode(&config.storage.dir_mode) {
-        Some(expected) if expected == actual => Check::Pass(format!("storage mode: {actual:04o}")),
-        Some(expected) => Check::Fail(format!(
-            "storage mode: is {actual:04o}, expected {expected:04o}"
-        )),
-        None => Check::Fail("storage mode: storage.dir_mode is not an octal mode".to_owned()),
-    });
+    }
+    core(
+        config,
+        checks,
+        &[
+            doctor::check_storage,
+            doctor::check_ownership_and_links,
+            doctor::check_containment,
+        ],
+    );
+    // The application may serve a directory that the core cannot know by its name.
     checks.push(match resolves_under(public, root) {
         true => Check::Fail(
             "storage placement: storage.root resolves under the web-served public directory"
