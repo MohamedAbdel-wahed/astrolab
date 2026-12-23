@@ -1,0 +1,5 @@
+name = "retention-censored"
+description = "Offset days that have not fully elapsed leave the denominator, per cohort and offset; the return event equals the cohort event."
+spec_version = "1.0"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_censoring", "frozen_clock"]
+now = "2026-11-10T12:00:00Z"

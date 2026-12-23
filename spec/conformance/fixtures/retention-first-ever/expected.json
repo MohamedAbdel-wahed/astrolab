@@ -1,0 +1,87 @@
+{
+  "rows": [
+    {
+      "cohort": "2026-11-02T00:00:00Z",
+      "offset": 1,
+      "cohort_size": 2,
+      "returned": 1,
+      "rate": 0.5,
+      "censored": false
+    },
+    {
+      "cohort": "2026-11-02T00:00:00Z",
+      "offset": 3,
+      "cohort_size": 2,
+      "returned": 1,
+      "rate": 0.5,
+      "censored": false
+    },
+    {
+      "cohort": "2026-11-03T00:00:00Z",
+      "offset": 1,
+      "cohort_size": 2,
+      "returned": 2,
+      "rate": 1.0,
+      "censored": false
+    },
+    {
+      "cohort": "2026-11-03T00:00:00Z",
+      "offset": 3,
+      "cohort_size": 2,
+      "returned": 1,
+      "rate": 0.5,
+      "censored": false
+    },
+    {
+      "cohort": "2026-11-04T00:00:00Z",
+      "offset": 1,
+      "cohort_size": 1,
+      "returned": 1,
+      "rate": 1.0,
+      "censored": false
+    },
+    {
+      "cohort": "2026-11-04T00:00:00Z",
+      "offset": 3,
+      "cohort_size": 1,
+      "returned": 1,
+      "rate": 1.0,
+      "censored": false
+    }
+  ],
+  "meta": {
+    "columns": [
+      {
+        "name": "cohort",
+        "type": "timestamp"
+      },
+      {
+        "name": "offset",
+        "type": "i64"
+      },
+      {
+        "name": "cohort_size",
+        "type": "i64"
+      },
+      {
+        "name": "returned",
+        "type": "i64"
+      },
+      {
+        "name": "rate",
+        "type": "f64"
+      },
+      {
+        "name": "censored",
+        "type": "bool"
+      }
+    ],
+    "effective_window": {
+      "from": "2026-11-02T00:00:00Z",
+      "to": "2026-11-08T00:00:00Z"
+    },
+    "rows_scanned": 25,
+    "skipped_lines": 0,
+    "skipped_null_identity": 2
+  }
+}

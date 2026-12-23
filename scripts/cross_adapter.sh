@@ -4,6 +4,7 @@
 #
 #   specs    every document in spec/v1/examples, built with each adapter's own query builder
 #   results  every fixture of spec/conformance/manifest.toml plus one with money beyond 2^53
+#   daemon   the retention fixtures again, PHP and Go through a running daemon
 #   errors   failing queries must give the same stable code
 #
 # Each adapter is driven by a helper in scripts/cross_adapter/. PHP and Go go through the real
@@ -24,11 +25,18 @@ cd "$ROOT" || exit 2
 EXCLUDE=(meta.duration_ms)
 
 EXPECTED_SPECS=8
-EXPECTED_RESULTS=12
+EXPECTED_RESULTS=15
+# The daemon has no frozen clock, so a fixture with `now` is compared through the binary only.
+EXPECTED_DAEMON=2
 EXPECTED_ERRORS=7
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ast-cross.XXXXXX") || exit 2
-trap 'rm -rf "$WORK"' EXIT
+DAEMON=''
+stop_daemon() {
+  [ -n "$DAEMON" ] && kill "$DAEMON" 2>/dev/null && wait "$DAEMON" 2>/dev/null
+  DAEMON=''
+}
+trap 'stop_daemon; rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
 
 # shellcheck source=cross_adapter/lib.sh
@@ -137,7 +145,17 @@ TOML
 # events <dir> <day> : stdin becomes that day's partition.
 events() { mkdir -p "$1/storage/events/raw/dt=$2" && cat >"$1/storage/events/raw/dt=$2/events.ndjson"; }
 
-SPECS=0 RESULTS=0 ERRORS=0 FAILED=0
+# day_events <dir> <file>: each line goes to the partition of its `ts`, in order.
+day_events() {
+  local line day
+  while IFS= read -r line; do
+    day=${line#*\"ts\":\"}
+    mkdir -p "$1/storage/events/raw/dt=${day:0:10}" &&
+      printf '%s\n' "$line" >>"$1/storage/events/raw/dt=${day:0:10}/events.ndjson"
+  done <"$2"
+}
+
+SPECS=0 RESULTS=0 DAEMONS=0 ERRORS=0 FAILED=0
 pass() { echo "PASS $1 $2: agreed: $3"; }
 fail() {
   echo "FAIL $1 $2: $3"
@@ -205,6 +223,36 @@ run_result() {
   else pass result "$name" "$AGREED ($want rows)"; fi
 }
 
+# run_daemon <case> <dir>: PHP and Go ask a daemon, with no binary to fall back to, and must give
+# what run_result saw them and Laravel Rust give.
+run_daemon() {
+  local name=$1 dir=$2 adapter ok=1 i
+  DAEMONS=$((DAEMONS + 1))
+  mkdir -p "$dir/daemon"
+  # A Unix socket path has about 100 bytes.
+  local socket=$WORK/$DAEMONS.sock
+  printf '\n[engine]\nsocket = "%s"\n' "$socket" >>"$dir/astrolab.toml"
+  "$ENGINE" daemon --config "$dir/astrolab.toml" >/dev/null 2>"$dir/daemon/log" &
+  DAEMON=$!
+  for ((i = 0; i < 200; i++)); do
+    grep -q listening "$dir/daemon/log" && break
+    kill -0 "$DAEMON" 2>/dev/null || break
+    sleep 0.05
+  done
+  for adapter in php go; do
+    if ! CA_MODE=daemon CA_SOCKET=$socket CA_BINARY=$WORK/no-such-binary \
+      answer "$adapter" run "$name" "$dir/daemon" "${EXCLUDE[@]}"; then
+      ok=0
+    elif ! cmp -s "$dir/rust.json" "$dir/daemon/$adapter.json"; then
+      show_diff rust "$adapter over the daemon" "$dir/rust.json" "$dir/daemon/$adapter.json"
+      ok=0
+    fi
+  done
+  stop_daemon
+  if [ "$ok" = 1 ]; then pass daemon "$name" "php go (daemon) with rust"
+  else fail daemon "$name" "the daemon's answer differs"; fi
+}
+
 unset CA_SECURITY
 MANIFEST=spec/conformance/manifest.toml
 # "<path> <now>" per fixture; absolute fixtures get the late instant the conformance runners use.
@@ -221,7 +269,11 @@ while read -r path now <&3; do
   dir=$WORK/results/$name
   write_config "$dir" '[]' ''
   export CA_NOW=$now
-  if [ -f "$source/input/events.ndjson" ]; then
+  by_day=''
+  grep -q '"day_partitions"' "$source/fixture.toml" && by_day=1
+  if [ -n "$by_day" ]; then
+    day_events "$dir" "$source/input/events.ndjson"
+  elif [ -f "$source/input/events.ndjson" ]; then
     day=$(tr -d ' \n' <"$source/expected.json" | grep -o '"effective_window":{"from":"[0-9-]*')
     [ -n "$day" ] || day=$(tr -d ' \n' <"$source/spec.json" | grep -o '"time":{"from":"[0-9-]*')
     events "$dir" "${day##*\"}" <"$source/input/events.ndjson"
@@ -230,6 +282,9 @@ while read -r path now <&3; do
   fi
   want=$("$GO_HELPER" rows <"$source/expected.json") || die "cannot read $name expected.json"
   run_result "$name" "$dir" "$want"
+  if [[ $name == retention-* ]] && ! grep -q '^now *=' "$source/fixture.toml"; then
+    run_daemon "$name" "$dir"
+  fi
 done 3<"$WORK/fixtures"
 
 dir=$WORK/results/money-beyond-2-53
@@ -284,8 +339,8 @@ run_error arithmetic_overflow error-arithmetic-overflow '[]' '' "$MAX" "$MAX"
 run_error spec_invalid error-bad-timezone '[]' '' "$EVENT"
 
 echo
-echo "specs $SPECS/$EXPECTED_SPECS, results $RESULTS/$EXPECTED_RESULTS, errors $ERRORS/$EXPECTED_ERRORS, failures $FAILED"
+echo "specs $SPECS/$EXPECTED_SPECS, results $RESULTS/$EXPECTED_RESULTS, daemon $DAEMONS/$EXPECTED_DAEMON, errors $ERRORS/$EXPECTED_ERRORS, failures $FAILED"
 [ "$SPECS" -eq "$EXPECTED_SPECS" ] && [ "$RESULTS" -eq "$EXPECTED_RESULTS" ] &&
-  [ "$ERRORS" -eq "$EXPECTED_ERRORS" ] || die "fewer or more cases ran than expected"
+  [ "$DAEMONS" -eq "$EXPECTED_DAEMON" ] && [ "$ERRORS" -eq "$EXPECTED_ERRORS" ] || die "fewer or more cases ran than expected"
 [ "$FAILED" -eq 0 ] || die "$FAILED case(s) disagreed"
 echo "OK: PHP, Laravel Rust and Go agree"
