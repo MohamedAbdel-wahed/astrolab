@@ -2,7 +2,7 @@
 
 Astrolab is a high-performance analytics engine that aggregates app events and server logs
 into dashboard metrics. One shared Rust core serves three ecosystems: Laravel (PHP),
-Laravel Rust, and Go (Goravel + plain Go).
+Laravel Rust, and Laravel Go (go.laravel.com).
 
 ## Core Principles
 
@@ -105,7 +105,7 @@ is published as not met, with the real number. Unmeasured targets are labeled un
 
 ### VIII. Pinned, Verified Dependencies
 
-Upstream APIs that post-date the implementer's knowledge (Laravel Rust, Goravel) are read
+Upstream APIs that post-date the implementer's knowledge (Laravel Rust, Laravel Go) are read
 from their official documentation before code is written, never recalled. The exact version
 read is pinned and recorded in `/docs/upstream-versions.md` together with the date and the
 doc URL. Release binaries are fetched over HTTPS from this repository's GitHub Releases at a
@@ -158,7 +158,7 @@ principle wins or the scope shrinks — never the principle.
 - Any deviation from Principles I, III, IV, or VI requires the project owner's explicit
   written approval in the phase hand-off.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-04 | **Last Amended**: 2026-12-04
+**Version**: 1.1.1 | **Ratified**: 2026-12-04 | **Last Amended**: 2026-12-22
 
 <!-- 1.1.0: adversarial review of the Phase 1 design (Codex, 2026-12-04) found that Principle II
      as written ("both validations must agree") contradicted the actual design, in which Rust is
@@ -166,3 +166,7 @@ principle wins or the scope shrinks — never the principle.
      states the one-way invariant. Principle III's "byte-identical" was unachievable across three
      runtimes and now reads "identical after normalization". Principles I and IV record the two
      owner-approved deviations explicitly, since disclosure is not approval. -->
+
+<!-- 1.1.1: owner decision D18 (2026-12-22): Astrolab serves exactly the three official Laravels.
+     The introduction and Principle VIII now name Laravel Go instead of Goravel and plain Go.
+     PATCH: a clarification of the targets; no principle is added, removed or redefined. -->

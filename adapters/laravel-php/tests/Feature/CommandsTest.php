@@ -238,6 +238,15 @@ it('doctor FAILS when storage sits under the public directory', function () {
     }
 });
 
+it('doctor FAILS when a configured source base_dir does not exist', function () {
+    config(['astrolab.sources.nginx.base_dir' => $this->storage.'/no-such-directory']);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('source nginx: base_dir does not exist or is not readable')
+        ->assertFailed();
+});
+
 it('doctor names both classes of a report collision', function () {
     config(['astrolab.reports.path' => __DIR__.'/../Fixtures/ReportsCollision']);
     app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);

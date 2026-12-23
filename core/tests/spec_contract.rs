@@ -236,6 +236,14 @@ proptest::proptest! {
     }
 }
 
+/// Whether a threshold query orders by a column only the sliding mode has.
+fn orders_by_sliding_key(doc: &Value) -> bool {
+    doc["query"]["order_by"].as_array().is_some_and(|keys| {
+        keys.iter()
+            .any(|k| k["key"] == "peak" || k["key"] == "first_breach_at")
+    })
+}
+
 #[test]
 fn all_union_variants_are_closed_and_required_fields_are_required() {
     let validator = schema();
@@ -333,6 +341,20 @@ fn all_union_variants_are_closed_and_required_fields_are_required() {
                 .as_object_mut()
                 .unwrap()
                 .remove(field);
+            // Absent `window_mode` means tumbling, and the legal `order_by` keys depend on the
+            // mode (section 12), which the schema cannot express. A sliding key left behind is
+            // refused by Rust alone; with a tumbling key the two must agree again.
+            if field == "window_mode" && orders_by_sliding_key(&omitted) {
+                assert!(validator.is_valid(&omitted), "{omitted}");
+                let error = from_slice(&serde_json::to_vec(&omitted).unwrap()).unwrap_err();
+                assert_eq!(
+                    serde_json::to_value(error).unwrap()["details"]["reason"],
+                    "order_key_invalid",
+                    "{omitted}"
+                );
+                let measure = omitted["query"]["measure"]["as"].clone();
+                omitted["query"]["order_by"] = json!([{ "key": measure }]);
+            }
             let schema_accepts = validator.is_valid(&omitted);
             let rust_accepts = from_slice(&serde_json::to_vec(&omitted).unwrap()).is_ok();
             assert_eq!(
