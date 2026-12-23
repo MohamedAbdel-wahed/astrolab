@@ -10,7 +10,7 @@ use std::{
 };
 
 use astrolab_laravel::{
-    Astrolab, AstrolabConfig,
+    Astrolab,
     core::{
         clock::FixedClock,
         config::SourceConfig,
@@ -92,7 +92,7 @@ async fn every_conformance_fixture_passes_through_the_adapter(app: Application) 
         let spec = from_slice(&fs::read(dir.join("spec.json")).unwrap()).unwrap();
 
         let storage = TempDir::new(name);
-        let mut config = AstrolabConfig::default();
+        let mut config = common::example_config();
         config.core.storage.root = storage.0.to_str().unwrap().to_owned();
         match &spec.source {
             Source::Events { .. } => {

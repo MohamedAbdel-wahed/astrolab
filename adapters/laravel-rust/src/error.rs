@@ -3,6 +3,7 @@ use std::fmt;
 
 use astrolab::{
     error::{IoKind, LimitName, ManifestIssue, PathRefusal, SafeName, SpecIssue},
+    export::{ExportError, Unsupported},
     spec::Ident,
 };
 
@@ -126,8 +127,13 @@ pub enum Error {
     },
     /// `cache_unsupported`.
     CacheUnsupported,
-    /// `export_unsupported`: file export is not implemented by this adapter yet.
-    ExportUnsupported,
+    /// `export_target_exists`: the file is there and `output.overwrite` is false.
+    ExportTargetExists,
+    /// `export_unsupported`: Parquet and compression cannot be written yet.
+    ExportUnsupported {
+        /// What was asked for.
+        what: Unsupported,
+    },
     /// `result_type_mismatch`: rows do not fit the requested type.
     ResultTypeMismatch,
     /// `not_registered`: `AstrolabServiceProvider` is not registered.
@@ -147,7 +153,8 @@ impl Error {
             Self::InvalidReportName { .. } => "report_name_invalid",
             Self::DuplicateReport { .. } => "report_duplicate",
             Self::CacheUnsupported => "cache_unsupported",
-            Self::ExportUnsupported => "export_unsupported",
+            Self::ExportTargetExists => "export_target_exists",
+            Self::ExportUnsupported { .. } => "export_unsupported",
             Self::ResultTypeMismatch => "result_type_mismatch",
             Self::NotRegistered => "not_registered",
             Self::Internal => "internal",
@@ -210,6 +217,16 @@ impl From<astrolab::Error> for Error {
     }
 }
 
+impl From<ExportError> for Error {
+    fn from(error: ExportError) -> Self {
+        match error {
+            ExportError::Core(error) => error.into(),
+            ExportError::TargetExists => Self::ExportTargetExists,
+            ExportError::Unsupported(what) => Self::ExportUnsupported { what },
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(core) = self.core() {
@@ -245,7 +262,8 @@ impl fmt::Display for Error {
                 name.as_str()
             ),
             Self::CacheUnsupported => f.write_str("caching is not supported yet: remove cached()"),
-            Self::ExportUnsupported => f.write_str("file export is not supported yet"),
+            Self::ExportTargetExists => ExportError::TargetExists.fmt(f),
+            Self::ExportUnsupported { what } => ExportError::Unsupported(*what).fmt(f),
             Self::ResultTypeMismatch => f.write_str("result rows do not match the requested type"),
             Self::NotRegistered => f.write_str("AstrolabServiceProvider is not registered"),
             _ => f.write_str("query task did not finish"),

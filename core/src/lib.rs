@@ -5,8 +5,10 @@
 pub mod clock;
 pub mod compact;
 pub mod config;
+pub mod doctor;
 pub mod error;
 pub mod exec;
+pub mod export;
 pub mod ingest;
 pub mod limits;
 pub mod parsers;

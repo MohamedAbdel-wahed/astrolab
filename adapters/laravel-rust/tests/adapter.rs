@@ -262,7 +262,7 @@ async fn an_export_query_is_not_silently_run_as_rows() {
         .to_spec(&config())
         .unwrap();
     let error = Astrolab::fake().execute(spec).await.unwrap_err();
-    assert_eq!(error, Error::ExportUnsupported);
+    assert_eq!(error, Error::NotApplicable { method: "get" });
 }
 
 #[test]
@@ -308,13 +308,20 @@ fn every_core_error_keeps_its_code_and_message() {
 
 #[laravel::test(app = common::create)]
 async fn engine_refusals_arrive_as_typed_errors_without_paths(app: Application) {
+    // A store that was never written is empty; one that is not a directory is an error.
+    let file = std::env::temp_dir().join(format!(
+        "astrolab-laravel-secret-file-{}",
+        std::process::id()
+    ));
+    std::fs::write(&file, "").unwrap();
     let mut config = AstrolabConfig::default();
-    config.core.storage.root = "/nonexistent/astrolab-secret-dir".into();
+    config.core.storage.root = file.to_str().unwrap().to_owned();
     app.swap(Astrolab::new(config.engine_config()));
 
     let missing = window(Astrolab::events().count()).get().await.unwrap_err();
     assert_eq!(missing.code(), "io_error");
     assert!(!missing.to_string().contains("secret"));
+    std::fs::remove_file(file).unwrap();
 
     let unknown = window(Astrolab::logs("nope").count())
         .get()

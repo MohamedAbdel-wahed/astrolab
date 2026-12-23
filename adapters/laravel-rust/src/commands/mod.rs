@@ -1,8 +1,10 @@
 //! The console commands the provider registers.
+mod compact;
 mod doctor;
 mod install;
 mod make_report;
 
+pub(crate) use compact::Compact;
 pub(crate) use doctor::Doctor;
 pub(crate) use install::Install;
 pub(crate) use make_report::MakeReport;

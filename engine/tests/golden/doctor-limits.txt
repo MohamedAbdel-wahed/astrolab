@@ -1,0 +1,28 @@
+exit 1
+[PASS] 0   configuration: --config (astrolab.toml)
+[PASS] 1   engine version 0.1.0 matches engine.version
+[WARN] 1   engine.sha256 is not set; integrity is unverified
+[WARN] 1   engine.signature is not set; the signature cannot be checked
+[PASS] 2   storage.root exists with mode 0750
+[PASS] 2   storage.export_dir exists with mode 0750
+[PASS] 2   storage.root is not under a web-root-named directory
+[WARN] 3   no daemon socket exists; engine.mode auto will use the CLI
+[WARN] 4   source events: no raw event directory yet (nothing ingested)
+[FAIL] 4   source gone: IO failure for source gone
+[PASS] 4   source nginx: base_dir is readable (0 matching files)
+[PASS] 4b  base directories are owned by the running user, not group/other-writable, with no hard-linked files
+[PASS] 4c  source nginx: path containment is M(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)
+[PASS] 4c  storage: path containment is M(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)
+[SKIP] 5   source warehouse: database sources need the sqlx feature, which this build does not include; queries against it return analysis_unsupported
+[FAIL] 6   max_result_rows exceeds max_rows_scanned
+[FAIL] 6   max_group_cardinality exceeds max_distinct_states
+[FAIL] 6   max_record_bytes exceeds max_response_bytes
+[FAIL] 6   max_concurrent_queries is 0, which would refuse every query
+[FAIL] 6   timeout_ms is 0, which would time out every query
+[FAIL] 6   max_spec_bytes exceeds the 256 KiB hard ceiling, which still applies
+[PASS] 6   worst-case query memory 0 MiB fits in this host's N MiB of RAM
+[FAIL] 7   ip_strategy is hash but $ASTROLAB_HASH_KEY is not set
+[PASS] 0   money field events.amount: currency EGP, scale 2 (integer minor units)
+[SKIP] 8   report registry is discovered by the host adapter (astrolab:doctor)
+[SKIP] 9   scheduler entries are registered by the host adapter (astrolab:doctor)
+8 failed, 4 warnings

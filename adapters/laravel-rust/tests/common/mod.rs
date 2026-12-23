@@ -89,10 +89,16 @@ pub fn example(name: &str) -> Query {
 /// Operator config in which `security()` resolves to the `auth` log source.
 pub fn example_config() -> AstrolabConfig {
     let mut config = AstrolabConfig::default();
-    let auth = config.core.sources[&ident("nginx")].clone();
-    config.core.sources.insert(ident("auth"), auth);
+    add_source(&mut config, "nginx", "nginx");
+    add_source(&mut config, "auth", "nginx");
     config.core.security.source = Some(ident("auth"));
     config
+}
+
+/// Adds the core's documented log source `from` under `name`.
+pub fn add_source(config: &mut AstrolabConfig, name: &str, from: &str) {
+    let source = astrolab_laravel::core::config::Config::default().sources[&ident(from)].clone();
+    config.core.sources.insert(ident(name), source);
 }
 
 pub fn ident(name: &str) -> astrolab_laravel::Ident {
