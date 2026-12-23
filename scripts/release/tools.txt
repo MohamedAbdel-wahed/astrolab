@@ -1,0 +1,10 @@
+# Tools CI downloads: name  sha256  url. All Linux x86_64. Read by install-tool.sh.
+# To update one: change the URL, download it, compare with the publisher's checksum, record it here.
+actionlint     8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+shellcheck     28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+cargo-audit    4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811 https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+cargo-deny     f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+cargo-zigbuild 20a4b392889ff06823585df5df214db0ba10d083763efe2aa52f097f3fbb6715 https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz
+zig            3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+cosign         51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+uv             faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08 https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-musl.tar.gz
