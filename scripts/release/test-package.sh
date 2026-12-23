@@ -17,9 +17,16 @@ mkdir "$TMP/dist"
 echo a >"$TMP/dist/astrolab-1.2.3-linux-x86_64"
 run "one binary missing" 1
 echo b >"$TMP/dist/astrolab-1.2.3-linux-aarch64"
-run "both binaries" 0
+run "no notices" 1
+echo n >"$TMP/dist/THIRD-PARTY-NOTICES.txt"
+run "no licence" 1
+echo l >"$TMP/dist/LICENSE"
+run "both binaries, the notices and the licence" 0
 run "run twice" 0
 (cd "$TMP/dist" && sha256sum -c SHA256SUMS >/dev/null) || { echo "FAIL sums do not verify"; FAILS=1; }
+for file in LICENSE THIRD-PARTY-NOTICES.txt; do
+  grep -q " $file\$" "$TMP/dist/SHA256SUMS" || { echo "FAIL $file is not in SHA256SUMS"; FAILS=1; }
+done
 echo c >"$TMP/dist/extra"
 run "an unexpected file" 1
 rm "$TMP/dist/extra"

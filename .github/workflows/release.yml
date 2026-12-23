@@ -60,6 +60,9 @@ jobs:
       - env:
           ARCH: ${{ matrix.arch }}
         run: bash scripts/release/build.sh "$ARCH-unknown-linux-musl" dist
+      # One file for both architectures, from the toolchain and zig that built the binaries.
+      - if: matrix.arch == 'x86_64'
+        run: bash scripts/release/notices.sh dist/THIRD-PARTY-NOTICES.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.arch }}
@@ -116,14 +119,16 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
       - env:
           VERSION: ${{ needs.guard.outputs.version }}
-        run: bash scripts/release/package.sh dist "$VERSION"
+        run: |
+          cp LICENSE dist/
+          bash scripts/release/package.sh dist "$VERSION"
       - name: Sign with cosign (keyless), then verify as a user would
         env:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
           identity="https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/$TAG"
-          for file in astrolab-* SHA256SUMS; do
+          for file in astrolab-* LICENSE THIRD-PARTY-NOTICES.txt SHA256SUMS; do
             cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
             cosign verify-blob --bundle "$file.sigstore.json" \
               --certificate-identity "$identity" \
@@ -158,4 +163,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* --draft --verify-tag --title "Astrolab $TAG" \
-            --notes "Static Linux binaries (x86_64, aarch64). Verify a download as described in docs/RELEASING.md."
+            --notes "Static Linux binaries (x86_64, aarch64). MIT licence in LICENSE; third-party licences in THIRD-PARTY-NOTICES.txt. Verify a download as described in docs/RELEASING.md."
