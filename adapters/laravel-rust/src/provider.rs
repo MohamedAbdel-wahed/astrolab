@@ -7,9 +7,10 @@ use laravel::{
     config::{Config, Env},
     container::{Container, Registrar},
     foundation::ServiceProvider,
+    time::ToSpan,
 };
 
-use crate::{Astrolab, AstrolabConfig, Error, Report, Reports};
+use crate::{Astrolab, AstrolabConfig, Error, Report, Reports, track::flush_tracked};
 
 /// Puts relative storage and log directories under the application's base path, so they do not
 /// depend on the process working directory. Joining keeps an absolute directory as it is.
@@ -57,6 +58,10 @@ impl ServiceProvider for AstrolabServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
+        app.ticks()
+            .every(1.seconds(), flush_tracked)
+            .name("astrolab:flush")
+            .run_on_shutdown();
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();
             anchor(&app.config().app.base_path, &mut config)?;

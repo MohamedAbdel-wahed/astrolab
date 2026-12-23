@@ -1,5 +1,20 @@
 //! The package's Laravel config section.
+use std::collections::BTreeMap;
+
+use astrolab::config::{Config, Ingest};
 use laravel::config::Section;
+
+/// The core's defaults, with the ingest settings stated here: the core's documented example
+/// allowlist would silently drop properties of an application's `order_paid` events.
+fn core_defaults() -> Config {
+    Config {
+        ingest: Ingest {
+            allowlist: BTreeMap::new(),
+            ..Ingest::default()
+        },
+        ..Config::default()
+    }
+}
 
 /// Astrolab's settings. There is no published file: override them from the environment, or in the
 /// application's `with_config` through `config.section_mut::<AstrolabConfig>()`.
@@ -20,7 +35,12 @@ pub struct AstrolabConfig {
     /// Result-row ceiling.
     #[env("ASTROLAB_MAX_RESULT_ROWS")]
     pub max_result_rows: Option<u64>,
-    /// Everything else the core is configured with: sources, money fields, security mapping.
+    /// Identifies this writer in event files and sequence numbers.
+    #[env("ASTROLAB_WRITER_ID")]
+    pub writer_id: Option<String>,
+    /// Everything else the core is configured with: sources, money fields, security mapping,
+    /// and `ingest` (privacy, size limits and the per-event property allowlist, empty here).
+    #[section(default = core_defaults())]
     pub core: astrolab::config::Config,
 }
 
@@ -30,6 +50,9 @@ impl AstrolabConfig {
         let mut config = self.core.clone();
         if let Some(root) = &self.storage_root {
             config.storage.root.clone_from(root);
+        }
+        if let Some(writer_id) = &self.writer_id {
+            config.ingest.writer_id.clone_from(writer_id);
         }
         let limits = &mut config.limits;
         for (target, value) in [

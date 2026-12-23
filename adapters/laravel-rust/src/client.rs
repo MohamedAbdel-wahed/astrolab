@@ -15,7 +15,10 @@ use astrolab::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::{Error, Query, Security};
+use crate::{
+    Error, Props, Query, Security,
+    track::{Buffer, warn_dropped},
+};
 
 /// One result row, keyed by column name.
 pub type Row = BTreeMap<Ident, Value>;
@@ -55,6 +58,7 @@ impl QueryResult {
 struct Fake {
     queries: Mutex<Vec<Spec>>,
     stubs: Mutex<BTreeMap<Ident, Vec<Row>>>,
+    tracked: Mutex<Vec<(String, Props)>>,
 }
 
 /// The engine handle held by the container, and the facade for starting queries.
@@ -62,6 +66,17 @@ pub struct Astrolab {
     config: Arc<Config>,
     clock: Arc<dyn Clock>,
     fake: Option<Fake>,
+    buffer: Buffer,
+}
+
+/// What no flush has written yet is written when the service is dropped with the application,
+/// which covers processes that run no ticks.
+impl Drop for Astrolab {
+    fn drop(&mut self) {
+        if let Some(batch) = self.buffer.take() {
+            warn_dropped(&batch.write(&self.config, self.clock.as_ref()));
+        }
+    }
 }
 
 impl Astrolab {
@@ -71,6 +86,7 @@ impl Astrolab {
             config: Arc::new(config),
             clock: Arc::new(SystemClock),
             fake: None,
+            buffer: Buffer::default(),
         }
     }
 
@@ -126,7 +142,7 @@ impl Astrolab {
             return Err(Error::CacheUnsupported);
         }
         if let Some(fake) = &self.fake {
-            return self.record(fake, spec);
+            return self.record_query(fake, spec);
         }
         let config = Arc::clone(&self.config);
         let clock = Arc::clone(&self.clock);
@@ -143,12 +159,69 @@ impl Astrolab {
         })
     }
 
+    /// Records an event; see [`crate::track`]. It only buffers.
+    pub async fn track(name: &str, props: Props) {
+        crate::track(name, props).await;
+    }
+
+    /// Buffers one event on this service: no I/O, no error.
+    pub fn record(&self, name: &str, props: Props) {
+        match &self.fake {
+            Some(fake) => lock(&fake.tracked).push((name.to_owned(), props)),
+            None => self.buffer.push(name, props, self.clock.as_ref()),
+        }
+    }
+
+    /// Writes the buffered events now, on a blocking thread. The `astrolab:flush` tick calls this
+    /// in servers and queue workers; call it yourself at the end of a command that tracks a lot.
+    pub async fn flush(&self) {
+        let Some(batch) = self.buffer.take() else {
+            return;
+        };
+        let events = batch.len();
+        let config = Arc::clone(&self.config);
+        let clock = Arc::clone(&self.clock);
+        let write = move || batch.write(&config, clock.as_ref());
+        match laravel::task::spawn_blocking(write).await {
+            Ok(dropped) => warn_dropped(&dropped),
+            Err(_) => warn_dropped(&BTreeMap::from([("internal", events)])),
+        }
+    }
+
+    /// Asserts that a tracked event named `name` satisfies `matches`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when none does, or on a real engine.
+    #[track_caller]
+    pub fn assert_tracked(&self, name: &str, matches: impl Fn(&Props) -> bool) {
+        let fake = self.fake.as_ref().expect("not a fake");
+        assert!(
+            lock(&fake.tracked)
+                .iter()
+                .any(|(event, props)| event == name && matches(props)),
+            "no tracked {name} event matched"
+        );
+    }
+
+    /// Asserts that nothing was tracked.
+    ///
+    /// # Panics
+    ///
+    /// Panics when something was, or on a real engine.
+    #[track_caller]
+    pub fn assert_nothing_tracked(&self) {
+        let fake = self.fake.as_ref().expect("not a fake");
+        let count = lock(&fake.tracked).len();
+        assert!(count == 0, "expected nothing tracked, found {count} events");
+    }
+
     /// A double that records specs and reads nothing: `app.swap(Astrolab::fake())`.
     pub fn fake() -> Self {
-        Self {
-            fake: Some(Fake::default()),
-            ..Self::new(Config::default())
-        }
+        // Not struct update syntax: `Astrolab` implements `Drop`.
+        let mut astrolab = Self::new(Config::default());
+        astrolab.fake = Some(Fake::default());
+        astrolab
     }
 
     /// Stubs the rows of a registered report. Does nothing on a real engine.
@@ -202,7 +275,7 @@ impl Astrolab {
         self.assert_queried_count(0);
     }
 
-    fn record(&self, fake: &Fake, spec: Spec) -> Result<QueryResult, Error> {
+    fn record_query(&self, fake: &Fake, spec: Spec) -> Result<QueryResult, Error> {
         spec.validate()?;
         let meta = Meta {
             spec_version: spec.spec_version,

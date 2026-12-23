@@ -12,6 +12,7 @@ mod error;
 mod provider;
 mod query;
 mod report;
+mod track;
 mod value;
 
 /// The analytics core this adapter runs in-process.
@@ -26,4 +27,5 @@ pub use error::Error;
 pub use provider::AstrolabServiceProvider;
 pub use query::{Op, Query, Security};
 pub use report::{Report, Reports};
+pub use track::{MAX_BUFFERED_EVENTS, Props, track};
 pub use value::{IntoScalar, IntoSeconds};
