@@ -44,9 +44,11 @@ final class Astrolab implements AstrolabClient
         $this->buffer->add(EventNormalizer::normalize($name, $properties, $this->moneyFields));
     }
 
-    public function events(): Query
+    public function events(string ...$names): Query
     {
-        return Query::make($this);
+        $query = Query::make($this);
+
+        return $names === [] ? $query : $query->events(...$names);
     }
 
     public function logs(string $source): Query

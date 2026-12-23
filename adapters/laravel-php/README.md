@@ -118,8 +118,7 @@ Queries are immutable: every method returns a new one. Every query needs a time 
 ### Aggregate
 
 ```php
-Astrolab::events()
-    ->events('order_paid')
+Astrolab::events('order_paid')
     ->where('city', 'in', ['Cairo', 'Giza'])
     ->count('orders')
     ->sum('amount', 'revenue')
@@ -192,8 +191,7 @@ because it has no first-seen index. `weeks()` and `months()` offsets are also no
 ### Threshold
 
 ```php
-Astrolab::events()
-    ->events('login_failed')
+Astrolab::events('login_failed')
     ->count('attempts')
     ->groupBy('user_id')
     ->threshold(20)
