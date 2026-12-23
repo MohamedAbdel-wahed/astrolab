@@ -6,6 +6,7 @@ namespace Astrolab\Commands;
 
 use Astrolab\Client\Transport;
 use Astrolab\Exceptions\AstrolabException;
+use Astrolab\Exceptions\CompactionLocked;
 use Astrolab\Support\Json;
 use Illuminate\Console\Command;
 
@@ -22,6 +23,10 @@ abstract class MaintenanceCommand extends Command
     {
         try {
             $response = $transport->send($this->op(), []);
+        } catch (CompactionLocked $e) {
+            $this->components->error(sprintf('Another compaction is running [%s]. Nothing was changed; run it again later.', $e->errorCode()));
+
+            return self::FAILURE;
         } catch (AstrolabException $e) {
             $this->components->error(sprintf('%s failed%s: %s', $this->op(), $e->errorCode() !== null ? ' ['.$e->errorCode().']' : '', $e->getMessage()));
 
@@ -32,10 +37,20 @@ abstract class MaintenanceCommand extends Command
         if ($response->fallbackReason !== null) {
             $this->components->warn('Daemon unavailable, used the CLI: '.$response->fallbackReason);
         }
-        if ($response->result !== []) {
-            $this->line(Json::encode($response->result));
-        }
+        $this->report($response->result);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Print the engine's result.
+     *
+     * @param  array<mixed>  $result
+     */
+    protected function report(array $result): void
+    {
+        if ($result !== []) {
+            $this->line(Json::encode($result));
+        }
     }
 }

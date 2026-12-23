@@ -48,8 +48,9 @@ final class AstrolabServiceProvider extends ServiceProvider
                 $settings->connectTimeoutMs(),
                 $settings->readTimeoutMs(),
                 $settings->maxResponseBytes(),
+                $settings->maintenanceTimeoutMs(),
             );
-            $cli = new CliTransport($settings->binary(), $settings->readTimeoutMs(), $settings->maxResponseBytes(), $settings->configPath());
+            $cli = new CliTransport($settings->binary(), $settings->readTimeoutMs(), $settings->maxResponseBytes(), $settings->configPath(), $settings->maintenanceTimeoutMs());
 
             return match ($settings->engineMode()) {
                 'daemon' => $socket,

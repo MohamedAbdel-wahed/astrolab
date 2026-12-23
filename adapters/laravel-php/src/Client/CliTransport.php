@@ -25,6 +25,7 @@ final class CliTransport implements Transport
         private readonly int $timeoutMs = 6_000,
         private readonly int $maxResponseBytes = 8_388_608,
         private readonly ?string $configPath = null,
+        private readonly int $maintenanceTimeoutMs = 3_600_000,
     ) {}
 
     public function send(string $op, array $payload): Response
@@ -36,7 +37,9 @@ final class CliTransport implements Transport
             throw new EngineUnavailable('The Astrolab engine binary is missing or not executable (check astrolab.engine.binary).');
         }
 
-        [$exit, $stdout, $stderr] = ProcessRunner::run([$this->binary, ...$args], $stdin, $this->timeoutMs, $this->maxResponseBytes);
+        $timeoutMs = in_array($op, Protocol::MAINTENANCE, true) ? $this->maintenanceTimeoutMs : $this->timeoutMs;
+
+        [$exit, $stdout, $stderr] = ProcessRunner::run([$this->binary, ...$args], $stdin, $timeoutMs, $this->maxResponseBytes);
 
         $decoded = trim($stdout) === '' ? [] : $this->decodeOutput($stdout);
 

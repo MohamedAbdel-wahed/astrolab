@@ -311,7 +311,7 @@ final class Doctor
     private function scheduler(): array
     {
         if (! $this->settings->get('schedule.enabled', false)) {
-            return [new Check(Check::PASS, 'scheduler', 'off, the default until the engine supports compaction (astrolab.schedule.enabled)')];
+            return [new Check(Check::PASS, 'scheduler', 'off by default: it also schedules aggregate, which the engine does not implement yet (astrolab.schedule.enabled)')];
         }
 
         if ($this->schedule === null) {
