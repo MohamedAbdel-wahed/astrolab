@@ -41,8 +41,15 @@ func fakeEngine() {
 		}
 	}
 	if code := os.Getenv("ASTROLAB_FAKE_ENGINE_ERROR"); code != "" {
-		fmt.Printf(`{"ok":false,"error":{"code":%q,"message":"engine said no","details":{"limit":"max_group_cardinality"}}}`, code)
+		// As the real engine does (engine/src/cli.rs): the envelope goes to STDERR, stdout stays empty.
+		fmt.Fprintln(os.Stderr, "astrolab: a log line before the envelope")
+		fmt.Fprintf(os.Stderr, `{"protocol_version":1,"ok":false,"error":{"code":%q,"message":"engine said no","details":{"limit":"max_group_cardinality"}}}`+"\n", code)
 		os.Exit(1)
+	}
+
+	if out := os.Getenv("ASTROLAB_FAKE_ENGINE_OUTPUT"); out != "" {
+		fmt.Print(out)
+		return
 	}
 
 	switch {
@@ -517,5 +524,17 @@ func TestAutoNamesBothFailures(t *testing.T) {
 	_, err := (&astrolab.AutoTransport{Socket: socket, CLI: cli}).Send("ping", nil)
 	if err == nil || !strings.Contains(err.Error(), "socket missing") || !strings.Contains(err.Error(), "binary missing") {
 		t.Fatalf("err = %v, want both causes named", err)
+	}
+}
+
+func TestAutoKeepsTheCLIsDeliveryUncertainty(t *testing.T) {
+	// The daemon never got the batch, but the CLI may have applied it before failing.
+	socket := &stubTransport{err: &astrolab.UnavailableError{Message: "socket missing"}}
+	cli := &stubTransport{err: &astrolab.UnavailableError{Message: "timeout", RequestMayHaveBeenDelivered: true}}
+
+	_, err := (&astrolab.AutoTransport{Socket: socket, CLI: cli}).Send("ingest", nil)
+	var unavailable *astrolab.UnavailableError
+	if !errors.As(err, &unavailable) || !unavailable.RequestMayHaveBeenDelivered {
+		t.Fatalf("err = %#v, want RequestMayHaveBeenDelivered", err)
 	}
 }

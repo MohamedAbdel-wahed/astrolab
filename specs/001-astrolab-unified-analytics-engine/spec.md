@@ -4,7 +4,7 @@
 **Created**: 2026-12-04
 **Status**: Phase 1 — awaiting owner approval
 **Input**: Product brief: an analytics engine aggregating app events and server logs into
-dashboard metrics, usable from Laravel (PHP), Laravel Rust and Go (Goravel + plain Go) from one
+dashboard metrics, usable from Laravel (PHP), Laravel Rust and Laravel Go (go.laravel.com) from one
 shared Rust core.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -118,8 +118,8 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
 - **FR-004**: Supported sources: NDJSON app events (compacted to date-partitioned Parquet),
   nginx access logs, Laravel PHP app logs, generic JSON-lines app logs, and optionally
   MySQL/PostgreSQL read-only via a cargo feature.
-- **FR-005**: Relative windows are resolved to absolute instants by the adapter; the engine only
-  sees absolute `from`/`to`.
+- **FR-005**: Specs carry relative windows unresolved; the core resolves them in `time.timezone`,
+  and adapters do no calendar or timezone arithmetic (decision A3).
 - **FR-006**: Results are typed objects with `rows` plus `meta`, including the effective limits
   actually applied after clamping.
 - **FR-007**: Six resource limits, configured with defaults, clampable downward by a caller only,
@@ -128,8 +128,8 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
   conformance suite with identical normalized output.
 - **FR-009**: Console commands `astrolab:install|make-report|compact|aggregate|prune|daemon|doctor`
   wherever the host framework supports them, with documented, justified omissions.
-- **FR-010**: Compaction is idempotent via a checkpoint recording consumed offset plus inode
-  identity, so rotation cannot cause loss or double counting.
+- **FR-010**: Compaction is idempotent via a manifest, its single commit point, recording the
+  consumed offset plus a SHA-256 content fingerprint (designed, in progress), so rotation cannot cause loss or double counting.
 - **FR-011**: Rollups precompute hourly/daily summaries; reports use them only when every measure
   is rollup-safe, and `meta.rollup_used` reports which path ran.
 - **FR-012**: An `Astrolab::fake()` equivalent in each adapter asserts tracked events without
@@ -179,11 +179,11 @@ README will report, including a miss.
    recorded in `docs/upstream-versions.md`. The brief's claim of a Dec 2026 release is **not
    confirmed** by the documentation, which states only a `0.x` beta series with no date.
 2. **Toolchain upgrades are required**: Rust ≥ 1.99 (local 1.92.0, upgradeable to 1.100.1) and
-   Go ≥ 1.25 (local 1.24.4). The Go upgrade blocks the Goravel adapter specifically.
+   Go ≥ 1.27, which Laravel Go v0.5.0 needs (decision D18).
 3. Laravel Rust **has no `vendor:publish` mechanism**; package config is an env-driven
    `#[derive(Section)]` struct. `astrolab:install` therefore differs by adapter, by necessity.
 4. Whether Laravel Rust discovers queued jobs defined in a **dependency crate** is undocumented.
    The Rust adapter's export job depends on it; a fallback is designed.
-5. Money is `f64` in v1.0. Exact decimal is deferred and recorded in `spec/v1/CHANGELOG.md`.
+5. Money is exact `i64` minor units, never `f64`, and is sent as a JSON string (decision D3).
 6. Benchmarks will run on a VPS matching the stated shape; local hardware differs, so published
    numbers must state the machine.

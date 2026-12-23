@@ -1,11 +1,14 @@
 package astrolab
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 )
 
 // The daemon wire protocol (docs/architecture.md): a u32 big-endian length, then that many bytes
@@ -90,7 +93,7 @@ func Frame(body []byte) []byte {
 // reported. An id that does not match the request is a protocol error, never a result.
 func ParseEnvelope(body []byte, expectedID string) (map[string]any, error) {
 	var envelope map[string]any
-	if err := json.Unmarshal(body, &envelope); err != nil {
+	if err := decodeJSON(body, &envelope); err != nil {
 		return nil, &ProtocolError{Message: "the engine sent a response that is not JSON: " + err.Error()}
 	}
 
@@ -116,6 +119,21 @@ func ParseEnvelope(body []byte, expectedID string) (map[string]any, error) {
 		return nil, &ProtocolError{Message: "the engine response has no result object."}
 	}
 	return result, nil
+}
+
+// decodeJSON is json.Unmarshal with numbers kept as json.Number: decoding into float64 silently
+// corrupts an integer above 2^53 (semantics §11). Like Unmarshal, it refuses anything but
+// whitespace after the document.
+func decodeJSON(data []byte, v any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(v); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected content after the JSON document")
+	}
+	return nil
 }
 
 // marshal encodes without HTML escaping, so a value travels as the bytes the caller wrote.

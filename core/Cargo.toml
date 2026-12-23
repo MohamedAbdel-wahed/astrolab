@@ -1,13 +1,14 @@
 [package]
 name = "astrolab"
 version = "0.1.0"
+publish = false
 edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
 polars = { version = "=0.55.2", default-features = false, features = ["lazy"] }
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.149", features = ["arbitrary_precision", "float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 chrono = { version = "=0.4.43", default-features = false, features = ["std"] }
 chrono-tz = "=0.10.4"
 hmac = { version = "=0.13.0", default-features = false }

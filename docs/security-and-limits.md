@@ -319,7 +319,8 @@ Applied in `track()`'s path **before** anything is written to disk, so raw PII n
 
 The package registers no routes. The optional dashboard routes are off in config and, when
 enabled, are wrapped in a gate (`Gate::authorize('viewAstrolab')` in PHP, a middleware in
-Laravel Rust, a Goravel middleware in Go). There is no token-in-query-string mode.
+Laravel Rust). The Laravel Go package has no routes to enable. There is no token-in-query-string
+mode.
 
 ## 11. Error messages
 

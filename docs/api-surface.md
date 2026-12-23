@@ -2,7 +2,7 @@
 
 Same concepts, same order of operations, same resulting spec document. Names are idiomatic
 per language: `camelCase` fluent methods in PHP, `snake_case` async in Rust, `PascalCase` with
-an explicit `ctx` in Go.
+an explicit `ctx` in Laravel Go.
 
 Every builder below is a **spec builder**, not a query executor. Nothing touches a source until
 the terminal call (`get` / `export` / `stream`). The builder's only output is a spec document
@@ -10,25 +10,25 @@ that the core validates — which is why all three adapters can be thin.
 
 ## Concept map
 
-| Concept | Laravel PHP | Laravel Rust | Go / Goravel |
+| Concept | Laravel PHP | Laravel Rust | Go (Laravel Go) |
 | --- | --- | --- | --- |
 | Record an event | `Astrolab::track($name, $props)` | `astrolab::track(name, props)` | `astrolab.Track(ctx, name, props)` |
-| Named report | `Astrolab::report('daily-revenue')` | `Astrolab::report("daily-revenue")` | `astrolab.Report("daily-revenue")` |
-| Ad-hoc events | `Astrolab::events()` | `Astrolab::events()` | `astrolab.Events()` |
-| Log source | `Astrolab::logs('nginx')` | `Astrolab::logs("nginx")` | `astrolab.Logs("nginx")` |
+| Named report | `Astrolab::report('daily-revenue')` | `Astrolab::report("daily-revenue")` | `astrolab.From(ctx).Report("daily-revenue")` |
+| Ad-hoc events | `Astrolab::events()` | `Astrolab::events()` | `astrolab.New()` |
+| Log source | `Astrolab::logs('nginx')` | `Astrolab::logs("nginx")` | `astrolab.OnLogs("nginx")` |
 | Funnel | `Astrolab::funnel([...])` | `Astrolab::funnel([...])` | `astrolab.Funnel(...)` |
 | Retention | `Astrolab::retention('e')` | `Astrolab::retention("e")` | `astrolab.Retention("e")` |
-| Security presets | `Astrolab::security()` | `Astrolab::security()` | `astrolab.Security()` |
-| Absolute window | `->between($from, $to)` | `.between(from, to)` | `.Between(from, to)` |
+| Security presets | `Astrolab::security()` | `Astrolab::security()` | `astrolab.From(ctx).Security()` |
+| Absolute window | `->between($from, $to)` | `.between(from, to)` | `.Between(from, to)`, `.BetweenTime(from, to)` |
 | Relative window | `->lastDays(30)`, `->lastHours(24)` | `.last_days(30)`, `.last_hours(24)` | `.LastDays(30)`, `.LastHours(24)` |
-| Filter | `->where('city', 'Cairo')` | `.where("city", "Cairo")` | `.Where("city", "Cairo")` |
-| Measures | `->sum('amount')`, `->countDistinct('user_id')` | `.sum("amount")`, `.count_distinct("user_id")` | `.Sum("amount")`, `.CountDistinct("user_id")` |
+| Filter | `->where('city', 'Cairo')` | `.where("city", "Cairo")` | `.WhereEq("city", "Cairo")` |
+| Measures | `->sum('amount')`, `->countDistinct('user_id')` | `.sum("amount")`, `.count_distinct("user_id")` | `.Sum("amount", "revenue")`, `.CountDistinct("user_id", "users")` |
 | Grouping | `->groupBy('city')` | `.group_by("city")` | `.GroupBy("city")` |
 | Bucketing | `->daily()`, `->monthly()` | `.daily()`, `.monthly()` | `.Daily()`, `.Monthly()` |
 | Cache | `->cached(600)` | `.cached(600)` | `.Cached(600)` |
-| Run | `->get()` | `.get().await?` | `.Get(ctx)` |
-| Export | `->export('revenue.csv')` | `.export("revenue.csv").await?` | `.Export(ctx, "revenue.csv")` |
-| Test double | `Astrolab::fake()` | `app.swap(Astrolab::fake())` | `astrolab.Fake()` |
+| Run | `->get()` | `.get().await?` | `client.Get(ctx, query)` |
+| Export | `->export('revenue.csv')` | `.export("revenue.csv").await?` | `client.Export(ctx, query, "revenue.csv")` |
+| Test double | `Astrolab::fake()` | `app.swap(Astrolab::fake())` | `astrolabtest.New(t, client)` |
 
 ### Every query needs a time window
 
@@ -41,7 +41,8 @@ sensible default for an analytics engine pointed at years of data. So every chai
 
 `within('1 day')` in PHP is a string because that is the Laravel idiom. In Rust it is a span —
 `within(1.days())` — because Laravel Rust's own prelude provides `5.minutes()` and a string
-would be the un-idiomatic choice there. In Go it is a `time.Duration`. All three normalise to
+would be the un-idiomatic choice there. In Go it is the same closed string grammar as PHP's,
+`Within("1 day")`. All three normalise to
 `within_seconds: 86400` in the spec, so conformance is unaffected.
 
 The PHP string grammar is closed and strict: `^\d{1,6} (second|minute|hour|day|week)s?$`.
@@ -209,72 +210,133 @@ behaviour and are known to be fragile under some `--gc-sections` and LTO configu
 always works. `astrolab:doctor` prints the discovered report list from whichever path is active,
 so a silently-empty registry is visible immediately instead of at the first 404.
 
-## Go / Goravel
+## Laravel Go
+
+One module, `github.com/MohamedAbdel-wahed/astrolab/adapters/go`, added with `go get` and listed
+in `bootstrap/app.go`. The blocks below are compiled by `adapters/go/example_test.go` and
+`adapters/go/astrolabtest/example_test.go`.
 
 ```go
-package reports
+// bootstrap/app.go
+laravel.Options{
+	Packages: []laravel.Package{astrolab.NewPackage(func(s *astrolab.Settings) {
+		s.Reports = []astrolab.Report{DailyRevenue{}}
+		s.Sources["nginx"] = astrolab.Source{
+			Kind: "logs", Parser: "nginx_combined_request_time",
+			BaseDir: "/var/log/nginx", Glob: "access.log*",
+			EndpointRules: []string{"/users/:id"},
+		}
+		s.Limits = map[string]any{"timeout_ms": 10_000}
+	})},
+}
+```
 
-import "github.com/MohamedAbdel-wahed/astrolab"
+The constructor is `NewPackage`: `astrolab.New()` is the query builder. Settings come from the
+environment first (`ASTROLAB_MODE`, `ASTROLAB_SOCKET`, `ASTROLAB_BINARY`,
+`ASTROLAB_BINARY_SHA256`, `ASTROLAB_ENGINE_VERSION`, `ASTROLAB_STORAGE`, `ASTROLAB_WRITER_ID`,
+`ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_SCHEDULE`) and then from the
+function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
+no publishable config file and there are no HTTP routes.
 
+Reports are listed in the settings; Go has no discovery.
+
+```go
 type DailyRevenue struct{}
 
 func (DailyRevenue) Name() string { return "daily-revenue" }
 
-func (DailyRevenue) Query(q *astrolab.Query) *astrolab.Query {
-    return q.Events("order_paid").Sum("amount").GroupBy("city").Daily()
+func (DailyRevenue) Query(q astrolab.Query) astrolab.Query {
+	return q.Events("order_paid").Sum("amount", "revenue").GroupBy("city").Daily()
 }
 ```
 
-```go
-astrolab.Track(ctx, "order_paid", astrolab.Props{"amount": 450, "city": "Cairo"})
-
-res, err := astrolab.Report("daily-revenue").Between(from, to).Get(ctx)
-res.Rows            // []astrolab.Row
-res.Meta.RowsScanned
-res.Meta.CacheHit
-
-astrolab.Report("daily-revenue").LastDays(30).Cached(600 * time.Second).Get(ctx)
-astrolab.Report("daily-revenue").Export(ctx, "revenue.csv")
-
-astrolab.Funnel("product_viewed", "added_to_cart", "order_paid").
-    Identity("user_id").Within(24 * time.Hour).LastDays(30).Get(ctx)
-
-astrolab.Retention("user_signed_up").Identity("user_id").Weekly().Days(1, 7, 30).Get(ctx)
-astrolab.Logs("nginx").SlowestEndpoints(10).LastHours(24).Get(ctx)
-astrolab.Security().FailedLogins().Threshold(20).PerMinutes(10).Get(ctx)
-astrolab.Events().Where("city", "Cairo").CountDistinct("user_id").Monthly().Get(ctx)
-```
-
-Goravel service provider, following the documented v1.18 contract:
+Record an event through any context Laravel hands you: a request, or a job's, listener's or
+command's `ctx`.
 
 ```go
-func (r *ServiceProvider) Register(app foundation.Application) {
-    app.Singleton(astrolab.Binding, func(app foundation.Application) (any, error) {
-        return astrolab.NewFromConfig(app.MakeConfig())
-    })
-}
-
-func (r *ServiceProvider) Boot(app foundation.Application) {
-    app.Commands([]console.Command{
-        commands.NewInstall(), commands.NewMakeReport(), commands.NewCompact(),
-        commands.NewAggregate(), commands.NewPrune(), commands.NewDaemon(), commands.NewDoctor(),
-    })
-    app.Publishes("github.com/MohamedAbdel-wahed/astrolab", map[string]string{
-        "config/astrolab.go": app.ConfigPath("astrolab.go"),
-    }, "astrolab-config")
+func Pay(r *web.Request) *web.Response {
+	// Amounts are integer minor units: 45075 is 450.75.
+	err := astrolab.Track(r, "order_paid", astrolab.Props{"amount": 45075, "city": "Cairo"})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.Text("Paid")
 }
 ```
 
-Reports are registered explicitly — Go has no attribute discovery and faking one with `init()`
-side effects would be worse than a list:
+A server, a queue worker or a command with ticks buffers events and sends them from the
+`astrolab:flush` tick, which also runs during a graceful shutdown. Elsewhere they are sent when
+the command or job finishes. A `Track` that finds the buffer half full sends it itself. A batch
+that cannot be sent is logged and dropped. The framework
+has no hook for a package at process exit, so a process that is killed, or whose background work
+outlasts `SERVER_SHUTDOWN_TIMEOUT`, loses what is still buffered.
+
+Read a report:
 
 ```go
-astrolab.RegisterReports(reports.DailyRevenue{}, reports.Checkout{})
+func Revenue(ctx context.Context, from, to time.Time) error {
+	client := astrolab.From(ctx)
+
+	query, err := client.Report("daily-revenue")
+	if err != nil {
+		return err
+	}
+	result, err := client.Get(ctx, query.BetweenTime(from, to))
+	if err != nil {
+		return err
+	}
+	for _, row := range result.Rows {
+		fmt.Println(row["city"], row["revenue"])
+	}
+
+	if _, err := client.Get(ctx, query.LastDays(30).Cached(600)); err != nil {
+		return err
+	}
+	_, err = client.Export(ctx, query.LastDays(30), "revenue.csv")
+	return err
+}
 ```
 
-Plain-Go (non-Goravel) users call `astrolab.New(cfg)` and get the same builder off that client.
-The `goravel` subpackage imports the framework; the root `astrolab` package does **not**, so a
-plain-Go user never pulls Goravel into their module graph.
+The other analyses:
+
+```go
+func Analyses(ctx context.Context) error {
+	client := astrolab.From(ctx)
+	queries := []astrolab.Query{
+		astrolab.Funnel("product_viewed", "added_to_cart", "order_paid").
+			Identity("user_id").Within("1 day").LastDays(30),
+		astrolab.Retention("user_signed_up").Identity("user_id").ReturnEvent("order_paid").
+			Weekly().Days(1, 7, 30).LastDays(90),
+		astrolab.OnLogs("nginx").SlowestEndpoints(10).LastHours(24),
+		astrolab.OnLogs("nginx").ErrorRate().ByEndpoint().LastHours(24),
+		client.Security().FailedLogins().Threshold(20, "gte").PerMinutes(10).LastHours(24),
+		astrolab.New().WhereEq("city", "Cairo").CountDistinct("user_id", "users").Monthly().LastMonths(6),
+	}
+	for _, query := range queries {
+		if _, err := client.Get(ctx, query); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+In tests, `astrolabtest.New` swaps the engine for a fake, in the way of the framework's own
+`mailtest` and `queuetest`:
+
+```go
+client := tests.New(t)
+analytics := astrolabtest.New(t, client)
+analytics.Report("daily-revenue", astrolab.Row{"city": "Cairo", "revenue": astrolabtest.Money{Minor: 45075, Currency: "EGP", Scale: 2}})
+
+client.Get("/orders/1/pay").AssertOK()
+
+analytics.AssertTracked("order_paid", func(e astrolabtest.Event) bool {
+	return e.Props["city"] == "Cairo"
+})
+analytics.AssertTrackedCount("order_paid", 1)
+analytics.AssertNotTracked("refund")
+```
 
 ### Error mapping
 
@@ -283,21 +345,23 @@ string-matches a message:
 
 | Core code | PHP | Rust | Go |
 | --- | --- | --- | --- |
-| `spec_invalid` | `Astrolab\Exceptions\InvalidSpec` | `astrolab::Error::SpecInvalid` | `astrolab.ErrSpecInvalid` |
-| `limit_exceeded` | `LimitExceeded` | `Error::LimitExceeded { limit, value }` | `*astrolab.LimitError` |
-| `timeout` | `QueryTimeout` | `Error::Timeout` | `astrolab.ErrTimeout` |
-| `source_unknown` | `UnknownSource` | `Error::UnknownSource` | `astrolab.ErrUnknownSource` |
-| `path_refused` | `PathRefused` | `Error::PathRefused { source, reason }` | `*astrolab.PathRefusedError` |
-| `money_must_be_minor_units` | `InvalidMoney` | `Error::MoneyMustBeMinorUnits` | `astrolab.ErrInvalidMoney` |
-| `arithmetic_overflow` | `ArithmeticOverflow` | `Error::ArithmeticOverflow` | `astrolab.ErrArithmeticOverflow` |
-| `field_not_allowed` | `FieldNotAllowed` | `Error::FieldNotAllowed` | `astrolab.ErrFieldNotAllowed` |
-| `engine_unavailable` | `EngineUnavailable` | n/a (in-process) | `astrolab.ErrEngineUnavailable` |
+| `spec_invalid` | `Astrolab\Exceptions\InvalidSpec` | `astrolab::Error::SpecInvalid` | `*astrolab.SpecError`, `*astrolab.EngineError` |
+| `limit_exceeded` | `LimitExceeded` | `Error::LimitExceeded { limit, value }` | `*astrolab.EngineError` |
+| `timeout` | `QueryTimeout` | `Error::Timeout` | `*astrolab.EngineError` |
+| `source_unknown` | `UnknownSource` | `Error::UnknownSource` | `*astrolab.EngineError` |
+| `path_refused` | `PathRefused` | `Error::PathRefused { source, reason }` | `*astrolab.EngineError` |
+| `money_must_be_minor_units` | `InvalidMoney` | `Error::MoneyMustBeMinorUnits` | `*astrolab.SpecError` (at `Track`), `*astrolab.EngineError` |
+| `arithmetic_overflow` | `ArithmeticOverflow` | `Error::ArithmeticOverflow` | `*astrolab.EngineError` |
+| `field_not_allowed` | `FieldNotAllowed` | `Error::FieldNotAllowed` | `*astrolab.EngineError` |
+| `engine_unavailable` | `EngineUnavailable` | n/a (in-process) | `*astrolab.UnavailableError` |
+
+In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooBusy` and so on).
 
 ## Console commands
 
-| Command | PHP | Laravel Rust | Goravel |
+| Command | PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| `astrolab:install` | publishes `config/astrolab.php`, creates `storage/astrolab/`, verifies the binary | **no config to publish** — creates dirs, writes a `.env` block, verifies toolchain | `vendor:publish` + dirs |
+| `astrolab:install` | publishes `config/astrolab.php`, creates `storage/astrolab/`, verifies the binary | **no config to publish** — creates dirs, writes a `.env` block, verifies toolchain | no config to publish: writes `astrolab.toml` from the settings, creates the directories, verifies the binary |
 | `astrolab:make-report` | yes | yes | yes |
 | `astrolab:compact` | yes | yes | yes |
 | `astrolab:aggregate` | yes | yes | yes |
@@ -321,6 +385,7 @@ to stub a result.
 Rust: `app.swap(Astrolab::fake())`, per the documented Laravel Rust testing idiom, with
 `fake.assert_tracked("order_paid", |p| …)`.
 
-Go: `astrolab.Fake()` returns a client plus a recorder; table-driven tests assert on the
-recorder. The fake implements the same interface as the real client, so a compile error catches
-drift between them.
+Laravel Go: `astrolabtest.New(t, client)` swaps the transport of the package's client and tracker
+for an in-memory recorder, so events are still encoded and money still checked by the real code.
+`Report` and `Result` stub rows; `AssertTracked`, `AssertNotTracked`, `AssertTrackedCount` and
+`AssertNothingTracked` assert.

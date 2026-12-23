@@ -91,7 +91,7 @@ check0() {
   else record "0d free disk >= 5GiB" PASS "$((avail_kb/1048576))GiB free"; fi
 
   # A filter-style invocation must NOT be used anywhere: it exits 0 on zero matches.
-  if grep -nE 'cargo test (--all )?[a-z_]+ ?>' "$ROOT/scripts/verify.sh" | grep -v 'cargo test --all >' | grep -q .; then
+  if grep -qE 'cargo test (--[a-z][a-z-]* )*[a-z_]+ ?>' "$ROOT/scripts/verify.sh"; then
     record "0c no filter-based test checks" FAIL "a name-filtered cargo test can pass vacuously"; fail=1
   else record "0c no filter-based test checks" PASS ""; fi
   # The helpers and verdicts of this script, exercised against a stub cargo.
@@ -112,7 +112,7 @@ check1() {
     record "1b cargo clippy -D warnings" PASS ""
   else record "1b cargo clippy -D warnings" FAIL "see /tmp/ast-clippy.log"; fail=1; fi
 
-  if cargo test --all >/tmp/ast-test.log 2>&1; then
+  if cargo test --all --no-fail-fast >/tmp/ast-test.log 2>&1; then
     detail="$(grep -hoE '[0-9]+ passed' /tmp/ast-test.log | awk -F' ' '{s+=$1} END{print s" tests"}')"
     record "1c cargo test" PASS "$detail"
   else record "1c cargo test" FAIL "see /tmp/ast-test.log"; fail=1; fi
@@ -139,10 +139,11 @@ check1() {
   if [ -f adapters/go/go.mod ]; then
     if ! command -v go >/dev/null 2>&1; then
       record "1e go test -race" FAIL "go not on PATH"; fail=1
-    elif ! go version | grep -qE 'go1\.(2[5-9]|[3-9][0-9])|go[2-9]\.'; then
-      record "1e go test -race" FAIL "$(go version | awk '{print $3}') < go1.25 (Goravel v1.18)"; fail=1
+    # Asked inside the module: an older Go runs the toolchain go.mod requires, and that one counts.
+    elif ! (cd adapters/go && go version 2>&1) | grep -qE 'go1\.(2[7-9]|[3-9][0-9])|go[2-9]\.'; then
+      record "1e go test -race" FAIL "$(go version | awk '{print $3}') < go1.27 (Laravel Go, adapters/go/go.mod)"; fail=1
     elif (cd adapters/go && go test -race ./... >/tmp/ast-go.log 2>&1); then
-      record "1e go test -race" PASS "$(go version | awk '{print $3}')"
+      record "1e go test -race" PASS "$(cd adapters/go && go version | awk '{print $3}')"
     else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
   else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
 
