@@ -9,7 +9,7 @@ use astrolab::{
     spec::Ident,
     timestamp::{MAX_MICROS, MIN_MICROS, Timestamp},
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -91,13 +91,30 @@ fn no_rows_round_trip() {
     assert_eq!(round_trip(&[]), Vec::<EventRecord>::new());
 }
 
+/// Queries see `ts` as text, so the text has to survive, not just the instant.
 #[test]
-fn an_offset_is_presentation_and_reads_back_as_the_same_utc_instant() {
-    let mut row = record(0, json!({}));
-    row.ts = Timestamp::parse("2026-11-04T11:15:00+02:00").unwrap();
-    let back = round_trip(&[row.clone()]);
-    assert_eq!(back[0].ts.micros(), row.ts.micros());
-    assert_eq!(back[0].ts.offset_seconds(), 0);
+fn timestamp_text_round_trips_exactly() {
+    let texts = [
+        "2026-11-04T09:15:00Z",
+        "2026-11-04T09:15:00+00:00",
+        "2026-11-04T11:15:00+02:00",
+        "2026-11-04T05:45:00.000001-03:30",
+        "1969-12-31T23:59:59.999999-03:30",
+        "0000-01-01T23:59:00+23:59",
+        "9999-12-31T00:00:00-23:59",
+    ];
+    let rows: Vec<EventRecord> = texts
+        .iter()
+        .map(|text| {
+            let mut row = record(0, json!({}));
+            row.ts = Timestamp::parse(text).unwrap();
+            row
+        })
+        .collect();
+    let back = round_trip(&rows);
+    let written: Vec<String> = back.iter().map(|r| r.ts.to_string()).collect();
+    assert_eq!(written, texts);
+    assert_eq!(back, rows);
 }
 
 #[test]
@@ -151,23 +168,79 @@ fn files_that_are_not_our_parts_are_typed_errors() {
     }
 }
 
+/// A fingerprint as the manifest's raw checkpoint holds it: 64 lowercase hex characters.
+fn sha(raw: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[test]
 fn part_names_are_deterministic_and_distinct() {
     let day = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
     let writer = WriterId::new("web-1").unwrap();
-    let name = part_name(day, &writer, 0, 4096);
+    let prefix = sha(b"first file\n");
+    let name = part_name(day, &writer, 0, 4096, &prefix).unwrap();
     assert_eq!(
         name,
-        "part-2026-03-09-web-1-00000000000000000000-00000000000000004096.parquet"
+        format!(
+            "part-2026-03-09-web-1-00000000000000000000-00000000000000004096-{}.parquet",
+            &prefix[..16]
+        )
     );
-    assert_eq!(name, part_name(day, &writer, 0, 4096));
+    // The same bytes again give the same name.
+    assert_eq!(
+        name,
+        part_name(day, &writer, 0, 4096, &sha(b"first file\n")).unwrap()
+    );
     let others = [
-        part_name(day.succ_opt().unwrap(), &writer, 0, 4096),
-        part_name(day, &WriterId::new("web-2").unwrap(), 0, 4096),
-        part_name(day, &writer, 1, 4096),
-        part_name(day, &writer, 0, 4097),
+        part_name(day.succ_opt().unwrap(), &writer, 0, 4096, &prefix),
+        part_name(day, &WriterId::new("web-2").unwrap(), 0, 4096, &prefix),
+        part_name(day, &writer, 1, 4096, &prefix),
+        part_name(day, &writer, 0, 4097, &prefix),
     ];
-    assert!(others.iter().all(|other| *other != name));
+    assert!(others.iter().all(|other| other.as_deref() != Some(&*name)));
+}
+
+#[test]
+fn a_rotated_file_with_the_same_range_gets_a_different_name() {
+    let day = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+    let writer = WriterId::new("web-1").unwrap();
+    let before = part_name(day, &writer, 0, 4096, &sha(b"before rotation\n"));
+    let after = part_name(day, &writer, 0, 4096, &sha(b"after rotation\n"));
+    assert!(before.is_some() && after.is_some());
+    assert_ne!(before, after);
+}
+
+#[test]
+fn part_names_satisfy_the_manifest_rules() {
+    let writer = WriterId::new(&"w_-Z9".repeat(13)[..64]).unwrap();
+    let day = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
+    let name = part_name(day, &writer, u64::MAX, u64::MAX, &sha(b"x\n")).unwrap();
+    assert!(name.len() <= 255, "{}", name.len());
+    assert!(!name.starts_with('.') && name.ends_with(".parquet"));
+    assert!(
+        name.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    );
+}
+
+#[test]
+fn a_fingerprint_that_is_not_a_sha256_names_nothing() {
+    let day = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+    let writer = WriterId::new("web-1").unwrap();
+    let good = sha(b"x\n");
+    for bad in [
+        "",
+        &good[..63],
+        &good.to_uppercase(),
+        &format!("{}/", &good[..63]),
+        &format!("{}é", &good[..62]),
+    ] {
+        assert_eq!(part_name(day, &writer, 0, 1, bad), None, "{bad:?}");
+    }
 }
 
 fn json_value() -> impl Strategy<Value = Value> {
@@ -190,19 +263,39 @@ fn json_value() -> impl Strategy<Value = Value> {
     })
 }
 
+/// A timestamp in `Z` or in any whole-minute offset. The instant stays a day inside the range so
+/// that its local rendering does too.
+fn timestamp() -> impl Strategy<Value = Timestamp> {
+    const DAY: i64 = 86_400_000_000;
+    (
+        MIN_MICROS + DAY..=MAX_MICROS - DAY,
+        prop::option::of(-1439i32..=1439),
+    )
+        .prop_map(|(micros, offset)| {
+            let Some(minutes) = offset else {
+                return Timestamp::from_micros(micros).unwrap();
+            };
+            let zone = FixedOffset::east_opt(minutes * 60).unwrap();
+            let local = DateTime::from_timestamp_micros(micros)
+                .unwrap()
+                .with_timezone(&zone);
+            Timestamp::parse(&local.to_rfc3339_opts(SecondsFormat::Micros, false)).unwrap()
+        })
+}
+
 fn event_record() -> impl Strategy<Value = EventRecord> {
     let text = || prop::option::of(any::<String>());
     (
-        (MIN_MICROS..=MAX_MICROS, any::<String>()),
+        (timestamp(), any::<String>()),
         (text(), text(), text(), text()),
         prop::option::of(any::<u64>()),
         // A small key pool, so one name carries different types across events.
         prop::collection::btree_map("[a-c]|\\PC{0,4}", json_value(), 0..5),
     )
         .prop_map(
-            |((micros, event), (user_id, session_id, anon_id, writer_id), ingest_seq, props)| {
+            |((ts, event), (user_id, session_id, anon_id, writer_id), ingest_seq, props)| {
                 EventRecord {
-                    ts: Timestamp::from_micros(micros).unwrap(),
+                    ts,
                     event,
                     user_id,
                     session_id,

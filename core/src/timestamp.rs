@@ -101,6 +101,23 @@ impl Timestamp {
         // floor division even before 1970.
         Self::build(parsed.timestamp_micros(), zone)
     }
+    /// Rebuilds a stored timestamp from [`Timestamp::micros`] and [`Timestamp::stored_offset`].
+    pub(crate) fn from_stored(micros: i64, offset: Option<i32>) -> Result<Self, Error> {
+        let zone = match offset {
+            None => Zone::Utc,
+            // RFC 3339 writes whole minutes, at most 23:59 either way.
+            Some(s) if s % 60 == 0 && s.unsigned_abs() < 86_400 => Zone::Offset(s),
+            Some(_) => return Err(invalid()),
+        };
+        Self::build(micros, zone)
+    }
+    /// The written offset in seconds east of UTC, or `None` for `Z` (which is not `+00:00`).
+    pub(crate) fn stored_offset(&self) -> Option<i32> {
+        match self.zone {
+            Zone::Utc => None,
+            Zone::Offset(seconds) => Some(seconds),
+        }
+    }
     fn build(micros: i64, zone: Zone) -> Result<Self, Error> {
         if !(MIN_MICROS..=MAX_MICROS).contains(&micros) {
             return Err(invalid());
