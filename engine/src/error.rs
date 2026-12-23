@@ -33,6 +33,8 @@ pub enum RequestIssue {
     ExportRequiresFileOutput,
     /// `query` was given a spec with a file `output`; use `export` (a query has no side effects).
     QueryRejectsFileOutput,
+    /// `prune` was told to expect another retention than this engine is configured with.
+    RetentionMismatch,
 }
 impl RequestIssue {
     fn describe(self) -> &'static str {
@@ -46,6 +48,9 @@ impl RequestIssue {
             Self::ExportRequiresFileOutput => "export requires a spec with a file output",
             Self::QueryRejectsFileOutput => {
                 "a query has no side effects; send a spec with a file output to export"
+            }
+            Self::RetentionMismatch => {
+                "nothing was deleted: the engine's configured retention is not the expected one"
             }
         }
     }

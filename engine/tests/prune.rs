@@ -57,10 +57,69 @@ fn the_cli_and_the_daemon_prune_and_dry_run() {
 }
 
 #[test]
+fn an_engine_with_another_retention_than_expected_deletes_nothing() {
+    let sb = sandbox();
+    assert_eq!(
+        sb.ingest(&[event(&format!("{DAY}T10:00:00Z"), "hit", "u", "c", 1)])
+            .code,
+        0
+    );
+    ok(sb.cli(&["compact"], b""));
+    let raw = sb.path(&format!("storage/events/raw/dt={DAY}/events-web-1.ndjson"));
+    let daemon = sb.spawn_daemon(&[]);
+    // The engine has 14 and 100000.
+    for (raw_days, parquet_days) in [(15, 100_000), (14, 400), (0, 0)] {
+        for dry_run in [false, true] {
+            let reply = call(
+                &sb.socket(),
+                "prune",
+                &json!({"dry_run": dry_run, "retention_days_raw": raw_days,
+                        "retention_days_parquet": parquet_days}),
+            );
+            assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+            assert_eq!(reply["error"]["details"]["reason"], "retention_mismatch");
+        }
+        let (raw_days, parquet_days) = (raw_days.to_string(), parquet_days.to_string());
+        let out = sb.cli(
+            &[
+                "prune",
+                "--retention-days-raw",
+                &raw_days,
+                "--retention-days-parquet",
+                &parquet_days,
+            ],
+            b"",
+        );
+        assert_ne!(out.code, 0);
+        assert!(out.stderr.contains("retention_mismatch"), "{}", out.stderr);
+    }
+    // Only one of the two is not an expectation.
+    let reply = call(&sb.socket(), "prune", &json!({"retention_days_raw": 14}));
+    assert_eq!(reply["error"]["details"]["reason"], "payload_shape");
+    assert_ne!(sb.cli(&["prune", "--retention-days-raw=14"], b"").code, 0);
+    assert!(raw.exists(), "a refused prune deletes nothing");
+
+    let same = ["--retention-days-raw=14", "--retention-days-parquet=100000"];
+    let dry = ok(sb.cli(&["prune", "--dry-run", same[0], same[1]], b""));
+    assert_eq!(dry["raw_deleted"], 1);
+    assert!(raw.exists());
+    let reply = call(
+        &sb.socket(),
+        "prune",
+        &json!({"retention_days_raw": 14, "retention_days_parquet": 100_000}),
+    );
+    assert_eq!(reply["result"]["raw_deleted"], 1, "{reply}");
+    assert!(!raw.exists());
+    drop(daemon);
+}
+
+#[test]
 fn dry_run_is_a_flag_of_prune_alone() {
     let sb = sandbox();
     for args in [
         &["compact", "--dry-run"][..],
+        &["compact", "--retention-days-raw", "14"],
+        &["prune", "--retention-days-raw", "x"],
         &["prune", "--dry-run=false"],
         &["prune", "--dry-run", "false"],
         &["prune", "--now", "2030-01-01T00:00:00Z"],

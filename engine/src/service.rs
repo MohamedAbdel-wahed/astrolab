@@ -44,6 +44,9 @@ struct IngestPayload {
 struct PrunePayload {
     #[serde(default)]
     dry_run: bool,
+    /// What the caller believes the retention to be; both or neither.
+    retention_days_raw: Option<u64>,
+    retention_days_parquet: Option<u64>,
 }
 
 impl Service {
@@ -132,7 +135,9 @@ impl Service {
         serde_json::to_value(report).map_err(|_| EngineError::Internal)
     }
 
-    /// Maintenance like `compact`. The payload is `{}` or `{"dry_run": <bool>}`.
+    /// Maintenance like `compact`. Every field of the payload object is optional. An engine whose
+    /// configuration is missing or older than the caller's would delete by the wrong retention, so
+    /// a caller can say which one it expects and is refused if this is not it.
     fn prune(&self, bytes: &[u8], token: &CancellationToken) -> Result<Value, EngineError> {
         let shape = || EngineError::InvalidRequest(RequestIssue::PayloadShape);
         // An array would also deserialise, and `[]` would then delete for real.
@@ -140,6 +145,16 @@ impl Service {
             return Err(shape());
         }
         let request: PrunePayload = serde_json::from_slice(bytes).map_err(|_| shape())?;
+        let storage = &self.config.storage;
+        match (request.retention_days_raw, request.retention_days_parquet) {
+            (None, None) => {}
+            (Some(raw), Some(parquet)) => {
+                if (raw, parquet) != (storage.retention_days_raw, storage.retention_days_parquet) {
+                    return Err(EngineError::InvalidRequest(RequestIssue::RetentionMismatch));
+                }
+            }
+            _ => return Err(shape()),
+        }
         let report = compact::prune::run(&self.config, &*self.clock, token, request.dry_run)?;
         serde_json::to_value(report).map_err(|_| EngineError::Internal)
     }

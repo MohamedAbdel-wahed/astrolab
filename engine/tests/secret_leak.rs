@@ -1028,6 +1028,7 @@ fn every_closed_reason_enum_renders_safely() {
         RequestIssue::PayloadShape,
         RequestIssue::ExportRequiresFileOutput,
         RequestIssue::QueryRejectsFileOutput,
+        RequestIssue::RetentionMismatch,
     ];
     for r in requests {
         match r {
@@ -1038,7 +1039,8 @@ fn every_closed_reason_enum_renders_safely() {
             | RequestIssue::IdInvalid
             | RequestIssue::PayloadShape
             | RequestIssue::ExportRequiresFileOutput
-            | RequestIssue::QueryRejectsFileOutput => {}
+            | RequestIssue::QueryRejectsFileOutput
+            | RequestIssue::RetentionMismatch => {}
         }
         assert_text_is_safe(&EngineError::InvalidRequest(r).to_value().to_string());
     }
