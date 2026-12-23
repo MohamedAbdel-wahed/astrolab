@@ -119,7 +119,7 @@ jobs:
           coverage: none
       - name: Install pinned tools
         run: |
-          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" cargo-audit cargo-deny
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" cargo-audit cargo-deny zig
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
       - run: bash scripts/release/gates.sh supply-chain
 
