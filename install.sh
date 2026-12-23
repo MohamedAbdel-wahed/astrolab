@@ -3,11 +3,15 @@
 #
 #   curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
 #
-# It finds out whether the application is Laravel (PHP), Laravel Rust or Laravel Go, adds the
-# package of this script's version, puts the engine binary in place for PHP and Go, and runs the
-# adapter's own install and doctor commands. It asks nothing, never uses sudo, writes only inside
-# the project (your package manager keeps its own caches), and never edits your code.
-# `sh install.sh --dry-run` only prints the steps.
+# It finds out whether the application is Laravel (PHP), Laravel Rust or Laravel Go, shows what it
+# will do, asks once, and does it: the package of this script's version, the engine binary for PHP
+# and Go, the registration line for Rust and Go, and the adapter's own install and doctor commands.
+# It never uses sudo and writes only inside the project (your package manager keeps its own caches).
+# It edits code only where it recognises the standard skeleton, checks that the project still builds,
+# and puts the files back if it does not.
+#
+#   --yes       do not ask (needed where there is no terminal, such as CI)
+#   --dry-run   show what would be done and stop
 #
 # Everything is inside functions and main is called on the last line, so a cut download runs nothing.
 
@@ -17,18 +21,32 @@ PHP_PACKAGE=mohamedabdel-wahed/laravel-astrolab
 GO_MODULE=github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
 RUST_CRATE=laravel-astrolab
 
+RUST_PROVIDER='providers.add(astrolab_laravel::AstrolabServiceProvider::default());'
+GO_PACKAGE='astrolab.NewPackage()'
+
 say() { printf '%s\n' "$*"; }
 fail() {
-    printf 'astrolab: %s\n' "$*" >&2
+    printf '%sastrolab:%s %s\n' "$RED" "$PLAIN" "$*" >&2
     exit 1
 }
 need() {
     command -v "$1" >/dev/null 2>&1 || fail "$1 is needed and was not found. Install it and run this again; nothing was changed."
 }
-# run <command...>: prints it, and runs it unless this is a dry run.
-run() {
-    say "+ $*"
-    [ "$DRY" = 1 ] || "$@" </dev/null
+tick() { say "  $GREEN$TICK$PLAIN $*"; }
+cross() { say "  $RED$CROSS$PLAIN $*"; }
+
+# step <what> <command...>: runs it quietly; its output is shown only if it fails.
+step() {
+    what=$1
+    shift
+    if "$@" </dev/null >"$WORK/log" 2>&1; then
+        tick "$what"
+        return 0
+    fi
+    cross "$what"
+    say "    this failed:  $*"
+    tail -n 25 "$WORK/log" | sed 's/^/    /'
+    return 1
 }
 
 # Is this a Laravel (PHP) application? Only "require" counts.
@@ -192,12 +210,8 @@ binary_path() {
 fetch_engine() {
     name=astrolab-$VERSION-linux-$ARCH
     dir=$(dirname "$BINARY")
-    say "+ download $RELEASE_URL/$name and SHA256SUMS, check, and put it at $BINARY"
-    [ "$DRY" = 0 ] || return 0
     (umask 027 && mkdir -p "$dir") || fail "could not create $dir"
     TMP=$(mktemp -d "$dir/.download.XXXXXX") || fail "could not create a temporary directory in $dir"
-    trap 'rm -rf "$TMP"' EXIT
-    trap 'exit 1' HUP INT TERM
     for file in "$name" SHA256SUMS; do
         curl -fsSL --retry 2 -o "$TMP/$file" "$RELEASE_URL/$file" </dev/null || fail "could not download $RELEASE_URL/$file"
     done
@@ -209,25 +223,20 @@ fetch_engine() {
 }
 
 place_engine() {
-    [ "$DRY" = 0 ] || return 0
     OLD_SHA=
     [ ! -f "$BINARY" ] || OLD_SHA=$(sha_of "$BINARY")
     downloaded=$TMP/astrolab-$VERSION-linux-$ARCH
     chmod 0755 "$downloaded" || fail "could not make the engine executable"
     mv -f "$downloaded" "$BINARY" || fail "could not put the engine at $BINARY"
-    say "engine $VERSION is at $BINARY (SHA-256 checked)"
+    tick "engine $VERSION at $BINARY, SHA-256 checked"
 }
 
 # Records the checksum in .env. A value this installer did not put there is left alone.
 record_checksum() {
-    if [ "$DRY" = 1 ]; then
-        say "+ set ASTROLAB_BINARY_SHA256 in .env"
-        return 0
-    fi
     line=ASTROLAB_BINARY_SHA256=$SHA
     if [ ! -f .env ]; then
         TODO="$TODO
-Set this in the application's environment:  $line"
+    Set this in the application's environment:  $line"
         return 0
     fi
     have=$(env_value ASTROLAB_BINARY_SHA256)
@@ -238,77 +247,294 @@ Set this in the application's environment:  $line"
         sed "s/^ASTROLAB_BINARY_SHA256=.*/$line/" .env >"$TMP/env" && cat "$TMP/env" >.env
     elif [ "$have" != "$SHA" ]; then
         TODO="$TODO
-.env has another ASTROLAB_BINARY_SHA256, which was kept. For this engine it is:  $line"
+    .env has another ASTROLAB_BINARY_SHA256, which was kept. For this engine it is:  $line"
     fi
+}
+
+count() { grep -c -- "$1" "$2"; }
+
+# The registration in the standard Laravel Go skeleton's bootstrap/app.go, printed to stdout.
+go_edited() {
+    awk -v module="$GO_MODULE" -v new="$GO_PACKAGE" -v has="$(count 'Packages:' bootstrap/app.go)" '
+        $0 == "\tlaravel \"go.laravel.com\"" { print "\tastrolab \"" module "\"" }
+        /^\t\tPackages: +\[\]laravel\.Package[{]/ {
+            if (/[{]$/) { print; print "\t\t\t" new ","; next }
+            if (/[{][}]/) sub(/[{][}]/, "{" new "}"); else sub(/laravel\.Package[{]/, "&" new ", ")
+            print; next
+        }
+        { print }
+        $0 == "\treturn laravel.Options{" && has == 0 { print "\t\tPackages: []laravel.Package{" new "}," }
+    ' bootstrap/app.go
+}
+
+# already: registered. edit: the standard place is there. manual: it is not.
+plan_go() {
+    GO_EDIT=manual
+    if grep -rqF --include='*.go' --exclude-dir=vendor "\"$GO_MODULE\"" . 2>/dev/null; then
+        GO_EDIT=already
+        return 0
+    fi
+    f=bootstrap/app.go
+    [ -f "$f" ] || return 0
+    tab=$(printf '\t')
+    [ "$(count "^${tab}return laravel\\.Options{\$" "$f")" = 1 ] || return 0
+    [ "$(count "^${tab}laravel \"go\\.laravel\\.com\"\$" "$f")" = 1 ] || return 0
+    case $(count 'Packages:' "$f") in
+        0) ;;
+        1) grep -q "^${tab}${tab}Packages: *\\[\\]laravel\\.Package{" "$f" || return 0 ;;
+        *) return 0 ;;
+    esac
+    GO_EDIT=edit
+}
+
+# The registration in the standard Laravel Rust skeleton's src/app.rs, printed to stdout.
+rust_edited() {
+    awk -v add="$RUST_PROVIDER" -v has="$(count with_providers "$RUST_APP")" '
+        { print }
+        has > 0 && $0 == "        .with_providers(|providers| {" { print "            " add }
+        has == 0 && $0 == "    Application::configure()" {
+            print "        .with_providers(|providers| {"
+            print "            " add
+            print "        })"
+        }
+    ' "$RUST_APP"
+}
+
+plan_rust() {
+    RUST_EDIT=manual
+    RUST_DIR=$(dirname "$RUST_MANIFEST")
+    if grep -rq --include='*.rs' --exclude-dir=target --exclude-dir=vendor 'AstrolabServiceProvider' "$RUST_DIR" 2>/dev/null; then
+        RUST_EDIT=already
+        return 0
+    fi
+    RUST_APP=${RUST_DIR#./}/src/app.rs
+    [ "$RUST_DIR" != . ] || RUST_APP=src/app.rs
+    [ -f "$RUST_APP" ] || return 0
+    case $(count with_providers "$RUST_APP") in
+        0)
+            [ "$(count 'Application::configure' "$RUST_APP")" = 1 ] || return 0
+            [ "$(count '^    Application::configure()$' "$RUST_APP")" = 1 ] || return 0
+            ;;
+        1) [ "$(count '^        \.with_providers(|providers| {$' "$RUST_APP")" = 1 ] || return 0 ;;
+        *) return 0 ;;
+    esac
+    RUST_EDIT=edit
+}
+
+# show_diff <file> <command that prints its new content>
+show_diff() {
+    if command -v diff >/dev/null 2>&1; then
+        "$2" | diff -U1 "$1" - | sed -e 1,2d -e "s/^+.*/$GREEN&$PLAIN/" -e 's/^/      /'
+    else
+        "$2" | sed 's/^/      /'
+    fi
+}
+
+go_manual() {
+    say "      import:              astrolab \"$GO_MODULE\""
+    say "      in laravel.Options:  Packages: []laravel.Package{$GO_PACKAGE},"
+    say "      then:                go mod tidy && go run . astrolab:install && go run . astrolab:doctor"
+}
+rust_manual() {
+    say "      inside Application::configure().with_providers(|providers| { ... }):"
+    say "          $RUST_PROVIDER"
+    say "      then:  cargo run -- astrolab:install && cargo run -- astrolab:doctor"
+}
+
+# What will happen. Nothing has been changed yet.
+summary() {
+    say ""
+    say "  ${BOLD}Astrolab $VERSION$PLAIN"
+    say ""
+    if [ -n "$PHP" ]; then
+        say "  Found Laravel (PHP). This will:"
+        say "    add $PHP_PACKAGE $VERSION   (composer.json, composer.lock)"
+        say "    create config/astrolab.php if there is none, and storage/astrolab/"
+    fi
+    if [ -n "$GO" ]; then
+        say "  Found Laravel Go. This will:"
+        say "    add $GO_MODULE v$VERSION   (go.mod, go.sum)"
+        case $GO_EDIT in
+            edit)
+                say "    register the package in bootstrap/app.go:"
+                show_diff bootstrap/app.go go_edited
+                ;;
+            already) say "    leave your code as it is: the package is already registered" ;;
+            manual)
+                say "    not edit your code: the standard registration place was not found. You will add:"
+                go_manual
+                ;;
+        esac
+    fi
+    if [ -n "$RUST" ]; then
+        say "  Found Laravel Rust. This will:"
+        say "    add $RUST_CRATE $VERSION   ($RUST_MANIFEST, Cargo.lock)"
+        case $RUST_EDIT in
+            edit)
+                say "    register the provider in $RUST_APP:"
+                show_diff "$RUST_APP" rust_edited
+                ;;
+            already) say "    leave your code as it is: the provider is already registered" ;;
+            manual)
+                say "    not edit your code: the standard registration place was not found. You will add:"
+                rust_manual
+                ;;
+        esac
+    fi
+    if [ -n "$PHP$GO" ]; then
+        say "  and put the engine at $BINARY, with its checksum in .env."
+    fi
+    say ""
+}
+
+# Asks once. The script itself arrives on standard input, so the answer comes from the terminal.
+approve() {
+    [ "$YES" = 0 ] || return 0
+    (: </dev/tty >/dev/tty) 2>/dev/null ||
+        fail "there is no terminal to ask on. Run it again with --yes (curl ... | sh -s -- --yes). Nothing was changed."
+    printf '  Install Astrolab? [Y/n] ' >/dev/tty
+    IFS= read -r answer </dev/tty || answer=n
+    case $answer in
+        "" | y | Y | yes | Yes | YES) ;;
+        *)
+            say "  Nothing was changed."
+            exit 1
+            ;;
+    esac
+}
+
+# keep <file...>: copies of what a code edit and its check touch, to put back exactly.
+keep() {
+    KEPT="$*"
+    i=0
+    for file in $KEPT; do
+        i=$((i + 1))
+        rm -f "$WORK/kept$i"
+        [ ! -f "$file" ] || cp -p "$file" "$WORK/kept$i" || fail "could not copy $file; nothing was edited."
+    done
+}
+put_back() {
+    i=0
+    for file in $KEPT; do
+        i=$((i + 1))
+        if [ -f "$WORK/kept$i" ]; then cat "$WORK/kept$i" >"$file"; else rm -f "$file"; fi
+    done
+    say "    put back as they were: $KEPT"
+    KEPT=
+}
+cleanup() {
+    # Stopped between an edit and its check: the files go back.
+    [ -z "$KEPT" ] || put_back
+    [ -z "$TMP" ] || rm -rf "$TMP"
+    [ -z "$WORK" ] || rm -rf "$WORK"
+}
+
+# edit <file> <command that prints its new content>
+edit() {
+    "$2" >"$WORK/new" && cat "$WORK/new" >"$1" && tick "edited $1"
 }
 
 install_php() {
-    say "== Laravel (PHP)"
     # shellcheck disable=SC2016 # PHP, not shell
     have=$(php -r '$c = json_decode((string) file_get_contents("composer.json"), true); echo $c["require"][$argv[1]] ?? "";' "$PHP_PACKAGE" </dev/null)
     if [ "$have" = "$VERSION" ]; then
-        say "$PHP_PACKAGE $VERSION is already required"
+        tick "$PHP_PACKAGE $VERSION is already required"
     else
-        run composer require "$PHP_PACKAGE:$VERSION" --no-interaction || fail "composer require failed."
+        step "composer require $PHP_PACKAGE $VERSION" composer require "$PHP_PACKAGE:$VERSION" --no-interaction || exit 1
     fi
     # Publishes config/astrolab.php only if there is none, and keeps an existing astrolab.toml.
-    run php artisan astrolab:install --no-interaction || fail "php artisan astrolab:install failed; see above."
-    run php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS PHP"
-    DONE="$DONE
-Laravel (PHP): $PHP_PACKAGE $VERSION, config/astrolab.php, the engine. Next: php artisan astrolab:make-report DailyRevenue"
+    step "php artisan astrolab:install" php artisan astrolab:install --no-interaction || exit 1
+    step "php artisan astrolab:doctor" php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS php artisan astrolab:doctor;"
+    NEXT="$NEXT
+    php artisan astrolab:make-report DailyRevenue"
 }
 
 install_go() {
-    say "== Laravel Go"
-    run go get "$GO_MODULE@v$VERSION" || fail "go get failed."
-    if grep -rq --include='*.go' --exclude-dir=vendor 'astrolab\.NewPackage(' . 2>/dev/null; then
-        if [ -f main.go ]; then
-            run go run . astrolab:install || fail "astrolab:install failed; see above."
-            run go run . astrolab:doctor || PROBLEMS="$PROBLEMS Go"
+    step "go get the Astrolab module v$VERSION" go get "$GO_MODULE@v$VERSION" || exit 1
+    if [ "$GO_EDIT" = edit ]; then
+        keep bootstrap/app.go go.mod go.sum
+        # A file that was gofmt-formatted stays so; another is not reformatted.
+        formatted=0
+        if command -v gofmt >/dev/null 2>&1 && [ -z "$(gofmt -l bootstrap/app.go </dev/null 2>&1)" ]; then formatted=1; fi
+        if edit bootstrap/app.go go_edited &&
+            { [ "$formatted" = 0 ] || gofmt -w bootstrap/app.go </dev/null; } &&
+            step "go mod tidy" go mod tidy && step "the project still builds (go build ./...)" go build ./...; then
+            KEPT=
+            GO_EDIT=already
         else
-            TODO="$TODO
-Run your application's astrolab:install and astrolab:doctor commands."
+            put_back
+            GO_EDIT=failed
         fi
-    else
-        TODO="$TODO
-Laravel Go lists packages in your code, so add it to bootstrap/app.go yourself:
-    import:             astrolab \"$GO_MODULE\"
-    in laravel.Options: Packages: []laravel.Package{astrolab.NewPackage()},
-then run:  go mod tidy && go run . astrolab:install && go run . astrolab:doctor"
     fi
-    DONE="$DONE
-Laravel Go: $GO_MODULE v$VERSION and the engine."
+    if [ "$GO_EDIT" != already ]; then
+        TODO="$TODO
+    Register the Go package yourself:
+$(go_manual)"
+        [ "$GO_EDIT" != failed ] || PROBLEMS="$PROBLEMS the edit of bootstrap/app.go (undone);"
+        return 0
+    fi
+    if ! step "astrolab:install" go run . astrolab:install; then
+        PROBLEMS="$PROBLEMS go run . astrolab:install;"
+        return 0
+    fi
+    step "astrolab:doctor" go run . astrolab:doctor || PROBLEMS="$PROBLEMS go run . astrolab:doctor;"
+    NEXT="$NEXT
+    go run . astrolab:make-report DailyRevenue"
 }
 
 install_rust() {
-    say "== Laravel Rust"
-    run cargo add --manifest-path "$RUST_MANIFEST" "$RUST_CRATE@=$VERSION" || fail "cargo add failed."
-    if grep -rq --include='*.rs' --exclude-dir=target --exclude-dir=vendor 'AstrolabServiceProvider' . 2>/dev/null; then
-        run cargo run --manifest-path "$RUST_MANIFEST" -- astrolab:install || fail "astrolab:install failed; see above."
-        run cargo run --manifest-path "$RUST_MANIFEST" -- astrolab:doctor || PROBLEMS="$PROBLEMS Rust"
-    else
-        TODO="$TODO
-Laravel Rust has no package discovery, so add this line yourself, inside
-Application::configure().with_providers(|providers| { ... }):
-    providers.add(astrolab_laravel::AstrolabServiceProvider::default());
-then run:  cargo run -- astrolab:install && cargo run -- astrolab:doctor"
+    step "cargo add $RUST_CRATE $VERSION" cargo add --manifest-path "$RUST_MANIFEST" "$RUST_CRATE@=$VERSION" || exit 1
+    if [ "$RUST_EDIT" = edit ]; then
+        keep "$RUST_APP" Cargo.lock
+        say "  checking that the project still builds; the first build takes a while"
+        if edit "$RUST_APP" rust_edited &&
+            step "the project still builds (cargo check)" cargo check --manifest-path "$RUST_MANIFEST"; then
+            KEPT=
+            RUST_EDIT=already
+        else
+            put_back
+            RUST_EDIT=failed
+        fi
     fi
-    DONE="$DONE
-Laravel Rust: $RUST_CRATE $VERSION. The engine runs inside your application; there is no binary."
+    if [ "$RUST_EDIT" != already ]; then
+        TODO="$TODO
+    Register the provider yourself:
+$(rust_manual)"
+        [ "$RUST_EDIT" != failed ] || PROBLEMS="$PROBLEMS the edit of $RUST_APP (undone);"
+        return 0
+    fi
+    if ! step "astrolab:install" cargo run --manifest-path "$RUST_MANIFEST" -- astrolab:install; then
+        PROBLEMS="$PROBLEMS cargo run -- astrolab:install;"
+        return 0
+    fi
+    step "astrolab:doctor" cargo run --manifest-path "$RUST_MANIFEST" -- astrolab:doctor || PROBLEMS="$PROBLEMS cargo run -- astrolab:doctor;"
+    NEXT="$NEXT
+    cargo run -- astrolab:make-report DailyRevenue"
 }
 
 main() {
     set -u
     DRY=0
+    YES=0
+    RED='' GREEN='' BOLD='' PLAIN=''
+    if [ -t 1 ] && [ -z "${NO_COLOR-}" ]; then
+        RED=$(printf '\033[31m') GREEN=$(printf '\033[32m') BOLD=$(printf '\033[1m') PLAIN=$(printf '\033[0m')
+    fi
+    TICK=$(printf '\342\234\223') CROSS=$(printf '\342\234\227')
     for arg in "$@"; do
         case $arg in
             --dry-run) DRY=1 ;;
-            *) fail "usage: install.sh [--dry-run]" ;;
+            --yes | -y) YES=1 ;;
+            *) fail "usage: install.sh [--yes] [--dry-run]" ;;
         esac
     done
-    TODO=
-    DONE=
-    PROBLEMS=
+    TODO=''
+    NEXT=''
+    PROBLEMS=''
+    KEPT=''
+    TMP=''
+    WORK=''
+    BINARY=''
 
     detect_php
     detect_go
@@ -317,8 +543,14 @@ main() {
 
     # Everything that can refuse does so before anything changes.
     if [ -n "$PHP" ]; then need composer; fi
-    if [ -n "$GO" ]; then need go; fi
-    if [ -n "$RUST" ]; then need cargo; fi
+    if [ -n "$GO" ]; then
+        need go
+        plan_go
+    fi
+    if [ -n "$RUST" ]; then
+        need cargo
+        plan_rust
+    fi
     if [ -n "$PHP$GO" ]; then
         [ "$(uname -s)" = Linux ] || fail "the engine runs on Linux only (x86_64 or aarch64), not $(uname -s). Nothing was changed."
         case $(uname -m) in
@@ -330,6 +562,19 @@ main() {
         need sha256sum
         need mktemp
         binary_path
+    fi
+
+    summary
+    if [ "$DRY" = 1 ]; then
+        say "  Dry run: nothing was changed."
+        exit 0
+    fi
+    approve
+
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    WORK=$(mktemp -d "$PWD/.astrolab-install.XXXXXX") || fail "could not create a temporary directory in the project"
+    if [ -n "$PHP$GO" ]; then
         fetch_engine
         place_engine
         record_checksum
@@ -339,14 +584,11 @@ main() {
     if [ -n "$RUST" ]; then install_rust; fi
 
     say ""
-    if [ "$DRY" = 1 ]; then
-        say "Dry run: nothing was changed."
-    else
-        say "Installed:$DONE"
-    fi
-    [ -z "$TODO" ] || say "
-Left for you:$TODO"
-    [ -z "$PROBLEMS" ] || fail "installed, but astrolab:doctor reported problems (see above):$PROBLEMS"
+    [ -z "$TODO" ] || say "  Left for you:$TODO
+"
+    [ -z "$PROBLEMS" ] || fail "installed, but not everything works yet. Look at and run again:$PROBLEMS"
+    say "  ${BOLD}Astrolab is installed.$PLAIN"
+    [ -z "$NEXT" ] || say "  Next, make your first report:$NEXT"
 }
 
 main "$@"

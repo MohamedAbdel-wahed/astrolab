@@ -17,7 +17,7 @@ SUM=$(cut -d' ' -f1 <"$REL/SHA256SUMS")
 # Stand-ins log what they were asked to do.
 for tool in composer go cargo; do
   # shellcheck disable=SC2016 # expanded by the stub
-  printf '#!/bin/sh\necho "%s $*" >>"$LOG"\n' "$tool" >"$BIN/$tool"
+  printf '#!/bin/sh\necho "%s $*" >>"$LOG"\ncase "$1" in "${FAIL_ON:-none}") echo "boom: it does not build"; exit 1 ;; esac\n' "$tool" >"$BIN/$tool"
 done
 REAL_PHP=$(command -v php || true)
 cat >"$BIN/php" <<STUB
@@ -42,7 +42,7 @@ rust_project() { printf '[package]\nname = "app"\n\n[dependencies]\nlaravel = { 
 # install <args...>: runs the script in the project, sets OUT and RC.
 install() {
   : >"$TMP/log"
-  OUT=$(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL "$SH" "$ROOT/install.sh" "$@" </dev/null 2>&1)
+  OUT=$(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL setsid -w "$SH" "$ROOT/install.sh" --yes "$@" </dev/null 2>&1)
   RC=$?
 }
 check() { # description, command...
@@ -90,7 +90,7 @@ if [ -n "$REAL_PHP" ]; then
   project && php_project
   BEFORE=$(snapshot)
   install --dry-run
-  check "--dry-run succeeds and names the steps" said "composer require"
+  check "--dry-run succeeds and names the steps" said "add mohamedabdel-wahed/laravel-astrolab"
   check "--dry-run downloads and runs nothing" ran_nothing
   check "--dry-run changes nothing" unchanged
 
@@ -130,27 +130,145 @@ else
   echo "ok   skipped PHP cases: no php here"
 fi
 
-project && go_project
-install
-check "Go: gets the module at this version" ran "go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v$V"
-check "Go: unregistered, prints the line to add" said "Packages: []laravel.Package{astrolab.NewPackage()},"
-check "Go: and succeeds" status 0
-mkdir "$TMP/p/bootstrap" && echo 'x := astrolab.NewPackage()' >"$TMP/p/bootstrap/app.go" && echo 'package main' >"$TMP/p/main.go"
-install
-check "Go: registered, runs its doctor" ran "go run . astrolab:doctor"
+# The standard skeletons' registration places.
+go_skeleton() {
+  go_project
+  mkdir -p "$TMP/p/bootstrap"
+  printf 'package main\n' >"$TMP/p/main.go"
+  printf 'module-sum\n' >"$TMP/p/go.sum"
+  printf 'package bootstrap\n\nimport (\n\tlaravel "go.laravel.com"\n\n\t"app/routes"\n)\n\nfunc Options() laravel.Options {\n\treturn laravel.Options{\n%b\t\tRoutes: laravel.Routes{Web: routes.Web},\n\t}\n}\n' "${1-}" >"$TMP/p/bootstrap/app.go"
+}
+rust_skeleton() {
+  rust_project
+  mkdir -p "$TMP/p/src"
+  printf 'pub fn configure() -> ApplicationBuilder {\n    Application::configure()\n%b        .with_auth(|_, _| {})\n}\n' "${1-}" >"$TMP/p/src/app.rs"
+}
+formatted() { ! command -v gofmt >/dev/null || [ -z "$(gofmt -l "$TMP/p/bootstrap/app.go")" ]; }
+line() { grep -cF -- "$1" "$TMP/p/$2"; }
+go_sums() { cat "$TMP/p/bootstrap/app.go" "$TMP/p/go.mod" "$TMP/p/go.sum" | sha256sum; }
 
-project && rust_project
+project && go_skeleton
+install
+check "Go: succeeds" status 0
+check "Go: gets the module at this version" ran "go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v$V"
+check "Go: registers the package" test "$(line 'Packages: []laravel.Package{astrolab.NewPackage()},' bootstrap/app.go)" = 1
+check "Go: imports it" test "$(line 'astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"' bootstrap/app.go)" = 1
+check "Go: the file stays gofmt-formatted" formatted
+check "Go: checks the build, then installs and doctors" test "$(grep -E '^go (build|run)' "$TMP/log" | tr '\n' ' ')" = "go build ./... go run . astrolab:install go run . astrolab:doctor "
+BEFORE=$(snapshot)
+install
+check "Go: a second run changes nothing" unchanged
+
+project && go_skeleton '\t\tPackages: []laravel.Package{other.New()},\n'
+install
+check "Go: joins a list that is there" test "$(line 'laravel.Package{astrolab.NewPackage(), other.New()},' bootstrap/app.go)" = 1
+project && go_skeleton '\t\tPackages: []laravel.Package{\n\t\t\tother.New(),\n\t\t},\n'
+install
+check "Go: joins a list of several lines" test "$(grep -cx "$(printf '\t\t\t')astrolab.NewPackage()," "$TMP/p/bootstrap/app.go")" = 1
+check "Go: still formatted" formatted
+
+project && go_skeleton
+SUMS=$(go_sums)
+export FAIL_ON=build
+install
+unset FAIL_ON
+check "Go: a build that fails after the edit fails the run" status 1
+check "Go: says why" said "boom: it does not build"
+check "Go: the files are back byte for byte" test "$(go_sums)" = "$SUMS"
+check "Go: and prints the line to add" said "Packages: []laravel.Package{astrolab.NewPackage()},"
+check "Go: no temporary files stay" test -z "$(find "$TMP/p" -name '.astrolab-install.*' -o -name '.download.*')"
+
+project && go_project && printf 'package main\n' >"$TMP/p/main.go"
+install
+check "Go: unrecognised, installs the rest" ran "go get"
+check "Go: unrecognised, prints the line" said "Packages: []laravel.Package{astrolab.NewPackage()},"
+check "Go: unrecognised, succeeds" status 0
+check "Go: unrecognised, edits no code" test "$(cat "$TMP/p/main.go")" = "package main"
+
+project && rust_skeleton
 FAKE_OS=Darwin install
 check "Rust: needs no engine, on any system" status 0
 check "Rust: adds the crate" ran "cargo add --manifest-path Cargo.toml laravel-astrolab@=$V"
-check "Rust: unregistered, prints the line to add" said "providers.add(astrolab_laravel::AstrolabServiceProvider::default());"
+check "Rust: registers the provider" test "$(line 'providers.add(astrolab_laravel::AstrolabServiceProvider::default());' src/app.rs)" = 1
+check "Rust: runs the doctor" ran "cargo run --manifest-path Cargo.toml -- astrolab:doctor"
 check "Rust: downloads nothing" test "$(grep -c '^curl ' "$TMP/log")" = 0
-mkdir "$TMP/p/src" && echo 'use AstrolabServiceProvider;' >"$TMP/p/src/main.rs"
+BEFORE=$(snapshot)
 install
-check "Rust: registered, runs its doctor" ran "cargo run --manifest-path Cargo.toml -- astrolab:doctor"
+check "Rust: a second run changes nothing" unchanged
+
+project && rust_skeleton '        .with_providers(|providers| {\n        })\n'
+install
+check "Rust: joins providers that are there" test "$(line 'AstrolabServiceProvider' src/app.rs)" = 1
+check "Rust: with no second with_providers" test "$(line 'with_providers' src/app.rs)" = 1
+
+project && rust_skeleton
+SUMS=$(sha256sum <"$TMP/p/src/app.rs")
+export FAIL_ON=check
+install
+unset FAIL_ON
+check "Rust: a failing cargo check fails the run" status 1
+check "Rust: and the file is back byte for byte" test "$(sha256sum <"$TMP/p/src/app.rs")" = "$SUMS"
+check "Rust: and no lock file is left" test ! -e "$TMP/p/Cargo.lock"
+
+project && rust_project
+mkdir "$TMP/p/src" && echo 'fn main() {}' >"$TMP/p/src/main.rs"
+install
+check "Rust: unrecognised, prints the line" said "providers.add(astrolab_laravel::AstrolabServiceProvider::default());"
+check "Rust: unrecognised, succeeds without editing" test "$RC:$(cat "$TMP/p/src/main.rs")" = "0:fn main() {}"
+
+# The one question, on a real terminal (a pseudo-terminal), with the script on standard input.
+cat >"$TMP/ask.py" <<'PY'
+import os, pty, sys
+shell, script, answer = sys.argv[1:]
+pid, terminal = pty.fork()
+if pid == 0:
+    os.dup2(os.open(script, os.O_RDONLY), 0)
+    os.execv(shell, [shell])
+seen, asked = b"", False
+while True:
+    try:
+        got = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not got:
+        break
+    seen += got
+    if not asked and b"[Y/n]" in seen:
+        os.write(terminal, answer.encode() + b"\n")
+        asked = True
+sys.stdout.write(seen.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PY
+ask() {
+  : >"$TMP/log"
+  OUT=$(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL timeout 60 python3 -I "$TMP/ask.py" "$SH" "$ROOT/install.sh" "$1" </dev/null)
+  RC=$?
+}
+project && go_skeleton
+BEFORE=$(snapshot)
+ask n
+check "asked: no changes nothing" unchanged
+check "asked: no runs nothing" ran_nothing
+check "asked: no exits 1" status 1
+check "the summary shows the lines before asking" said "Packages: []laravel.Package{astrolab.NewPackage()},"
+ask ""
+check "asked: enter means yes" ran "go run . astrolab:doctor"
+check "asked: once" test "$(grep -o 'Install Astrolab' <<<"$OUT" | wc -l)" = 1
+check "a terminal gets colour" said "$(printf '\033[32m')"
+project && go_skeleton
+NO_COLOR=1 ask ""
+check "NO_COLOR: no colour" test "$(grep -c "$(printf '\033\\[')" <<<"$OUT")" = 0
+project && go_skeleton
+BEFORE=$(snapshot)
+: >"$TMP/log"
+OUT=$(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL setsid -w "$SH" <"$ROOT/install.sh" 2>&1)
+RC=$?
+check "no terminal, no --yes: refused" said "--yes"
+check "no terminal, no --yes: nothing changed" unchanged
+check "no terminal, no --yes: nothing run" ran_nothing
 
 # Rust manifests that do or do not depend on laravel-rust.
-yes() { project && printf '%b' "$2" >"$TMP/p/Cargo.toml" && install --dry-run && check "Rust: $1" said "cargo add"; }
+yes() { project && printf '%b' "$2" >"$TMP/p/Cargo.toml" && install --dry-run && check "Rust: $1" said "Found Laravel Rust"; }
 no() { project && printf '%b' "$2" >"$TMP/p/Cargo.toml" && install --dry-run && check "not Rust: $1" said "no Laravel application"; }
 P='[package]\nname = "a"\n'
 yes "a plain name" "${P}[dependencies]\nlaravel-rust = \"0.5\"\n"
@@ -200,12 +318,12 @@ size=$(wc -c <"$ROOT/install.sh")
 cut_ok=1
 for n in 200 2000 5000 $((size / 2)) $((size - 200)) $((size - 10)); do
   : >"$TMP/log"
-  (cd "$TMP/p" && head -c "$n" "$ROOT/install.sh" | PATH=$BIN:$PATH LOG=$TMP/log REL=$REL "$SH" >/dev/null 2>&1)
+  (cd "$TMP/p" && head -c "$n" "$ROOT/install.sh" | PATH=$BIN:$PATH LOG=$TMP/log REL=$REL setsid -w "$SH" -s -- --yes >/dev/null 2>&1)
   [ ! -s "$TMP/log" ] && [ ! -e "$TMP/p/storage" ] || cut_ok=0
 done
 check "a cut script runs nothing" test "$cut_ok" = 1
 : >"$TMP/log"
-(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL "$SH" <"$ROOT/install.sh" >/dev/null 2>&1)
+(cd "$TMP/p" && PATH=$BIN:$PATH LOG=$TMP/log REL=$REL setsid -w "$SH" -s -- --yes <"$ROOT/install.sh" >/dev/null 2>&1)
 check "piped whole, it runs" ran "go get"
 
 [ "$FAILS" -eq 0 ]
