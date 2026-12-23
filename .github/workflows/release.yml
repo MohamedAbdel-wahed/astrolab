@@ -119,14 +119,16 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
       - env:
           VERSION: ${{ needs.guard.outputs.version }}
-        run: bash scripts/release/package.sh dist "$VERSION"
+        run: |
+          cp LICENSE dist/
+          bash scripts/release/package.sh dist "$VERSION"
       - name: Sign with cosign (keyless), then verify as a user would
         env:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
           identity="https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/$TAG"
-          for file in astrolab-* THIRD-PARTY-NOTICES.txt SHA256SUMS; do
+          for file in astrolab-* LICENSE THIRD-PARTY-NOTICES.txt SHA256SUMS; do
             cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
             cosign verify-blob --bundle "$file.sigstore.json" \
               --certificate-identity "$identity" \
@@ -161,4 +163,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* --draft --verify-tag --title "Astrolab $TAG" \
-            --notes "Static Linux binaries (x86_64, aarch64). Third-party licences are in THIRD-PARTY-NOTICES.txt. Verify a download as described in docs/RELEASING.md."
+            --notes "Static Linux binaries (x86_64, aarch64). MIT licence in LICENSE; third-party licences in THIRD-PARTY-NOTICES.txt. Verify a download as described in docs/RELEASING.md."

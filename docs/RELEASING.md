@@ -1,7 +1,7 @@
 # Releasing the engine
 
-A release is the engine binary for Linux x86_64 and aarch64, with the notices of the third-party code
-inside it. Pushing a tag `vX.Y.Z` runs
+A release is the engine binary for Linux x86_64 and aarch64, with the project's MIT `LICENSE` and the
+notices of the third-party code inside the binary. Pushing a tag `vX.Y.Z` runs
 `.github/workflows/release.yml`, which ends in a **draft** GitHub release. Nothing is public until
 a person publishes the draft.
 
@@ -10,7 +10,7 @@ run on a Linux server; signing, provenance and the draft release have not run an
 
 ## Before the first release
 
-- Choose a licence (see below).
+- Read `scripts/release/licenses/polars-parquet-format-0.1.0.txt` (see "Third-party notices").
 - Keep the repository public, as it is now. GitHub offers artifact attestations for private
   repositories only on Enterprise Cloud, so the `sign` job would fail there. Keyless signing also
   writes the repository and workflow name to the public Rekor log.
@@ -36,12 +36,13 @@ run on a Linux server; signing, provenance and the draft release have not run an
 4. The workflow stops unless the tag equals the version in `engine/Cargo.toml` and the commit is on
    `main`. It then runs the CI gates, builds, smoke-tests both binaries on their own architecture,
    writes `SHA256SUMS`, signs, attests and creates the draft.
-5. Open the draft release, check that it has these eight files, verify one download as below, and
+5. Open the draft release, check that it has these ten files, verify one download as below, and
    publish it:
 
    ```
    astrolab-X.Y.Z-linux-x86_64     astrolab-X.Y.Z-linux-x86_64.sigstore.json
    astrolab-X.Y.Z-linux-aarch64    astrolab-X.Y.Z-linux-aarch64.sigstore.json
+   LICENSE                         LICENSE.sigstore.json
    THIRD-PARTY-NOTICES.txt         THIRD-PARTY-NOTICES.txt.sigstore.json
    SHA256SUMS                      SHA256SUMS.sigstore.json
    ```
@@ -101,7 +102,6 @@ library. Install it where `engine.binary` points and set `engine.sha256` to its 
 
 | Choice | State today | What it involves |
 | --- | --- | --- |
-| Licence | The README says TBD. The PHP adapter's `composer.json` says MIT, which should be checked against whatever is chosen. | A `LICENSE` file and the `license` fields. |
 | Packagist | Not published. | Packagist reads `composer.json` from a repository's root, so `adapters/laravel-php` needs a repository of its own, filled by a subtree split. |
 | crates.io | Not published; every crate has `publish = false`. | Publishing `core` before the Laravel Rust adapter, versions on the path dependencies, and checking that the names are free. Publication cannot be undone. |
 | Go proxy | Not published. | The module lives in a subdirectory, so its tags are `adapters/go/vX.Y.Z`. The repository is public, so the proxy serves a pushed tag and keeps it for good. |
