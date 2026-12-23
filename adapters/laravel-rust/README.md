@@ -1,6 +1,6 @@
 # astrolab-laravel
 
-The Astrolab adapter for [Laravel for Rust](https://go.laravel.com) (`laravel-rust` 0.5.0). The
+The Astrolab adapter for [Laravel for Rust](https://laravel.com/rust) (`laravel-rust` 0.5.0). The
 analytics core runs inside your application; there is no separate service.
 
 ## Install
