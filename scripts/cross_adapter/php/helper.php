@@ -108,6 +108,13 @@ function build($client, string $case): Query
         'threshold-sliding-evasion' => $logins()->sliding(),
         'threshold-tumbling-misses-evasion' => $logins()->tumbling(),
 
+        'retention-first-ever' => $client->retention('signup')->returnEvent('login')->identity('user_id')->daily()
+            ->days([1, 3])->where('plan', 'pro')->between('2026-11-02T00:00:00Z', '2026-11-05T00:00:00Z'),
+        'retention-censored' => $client->retention('session_start')->identity('user_id')->weekly()->days([0, 1, 7])
+            ->between('2026-11-02T00:00:00Z', '2026-11-10T00:00:00Z'),
+        'retention-dst-cairo' => $client->retention('signup')->returnEvent('login')->identity('user_id')->daily()
+            ->days([1])->timezone('Africa/Cairo')->between('2026-10-27T21:00:00Z', '2026-10-29T22:00:00Z'),
+
         // exact money beyond 2^53, from the script's own input
         'money-beyond-2-53' => $all()->events('order_paid')->sum('amount')->min('amount')->max('amount')
             ->groupBy('city')->orderBy('city'),

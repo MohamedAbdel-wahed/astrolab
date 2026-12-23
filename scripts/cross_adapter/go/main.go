@@ -113,6 +113,16 @@ func build(client *astrolab.Client, name string) (astrolab.Query, error) {
 	case "threshold-tumbling-misses-evasion":
 		q = logins().Tumbling()
 
+	case "retention-first-ever":
+		q = astrolab.Retention("signup").ReturnEvent("login").Identity("user_id").Daily().Days(1, 3).
+			WhereEq("plan", "pro").Between("2026-11-02T00:00:00Z", "2026-11-05T00:00:00Z")
+	case "retention-censored":
+		q = astrolab.Retention("session_start").Identity("user_id").Weekly().Days(0, 1, 7).
+			Between("2026-11-02T00:00:00Z", "2026-11-10T00:00:00Z")
+	case "retention-dst-cairo":
+		q = astrolab.Retention("signup").ReturnEvent("login").Identity("user_id").Daily().Days(1).
+			Timezone("Africa/Cairo").Between("2026-10-27T21:00:00Z", "2026-10-29T22:00:00Z")
+
 	// exact money beyond 2^53, from the script's own input
 	case "money-beyond-2-53":
 		q = all().Events("order_paid").Sum("amount", "").Min("amount", "").Max("amount", "").
