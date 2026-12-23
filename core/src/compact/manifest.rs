@@ -13,7 +13,8 @@
 //!            "skipped_lines":0,"oversize_lines":0}],
 //!  "raw":[{"writer_id":"web-1","dt":"2026-12-04","offset":812,"sha256":"<64 hex>",
 //!          "edges_sha256":"<64 hex>"}],
-//!  "first_seen":{"name":"first_seen-<hex>.parquet","rows":10}}
+//!  "first_seen":{"name":"first_seen-<hex>.parquet","rows":10},
+//!  "deletions":2,"deleted":[{"writer_id":"web-1","dt":"2025-01-01"}],"pruned_before":"2025-01-01"}
 //! ```
 //!
 //! A part's `name` is a single file name inside `events/parquet/dt=<dt>/`; `(dt, name)` is unique.
@@ -26,6 +27,12 @@
 //! were written in. A compactor appends and never reorders.
 //! `first_seen` is `null` or names the index in `indexes/` that covers exactly what the parts
 //! consumed (see [`crate::compact::first_seen`]); it is committed in the same rename as they are.
+//!
+//! The last three are written by [prune](super::prune) and absent until it has deleted something.
+//! `deletions` goes up in every commit that precedes a deletion, so a query can tell that what it
+//! planned may be gone. `deleted` names the raw files the latest prune was removing: each was
+//! consumed to its end, so finding one gone is finding nothing left to read. `pruned_before` is
+//! the newest day whose parts have been removed.
 //!
 //! A raw entry stands for `events/raw/dt=<dt>/events-<writer_id>.ndjson`; `(writer_id, dt)` is
 //! unique, `offset` is just after a newline, and `sha256` covers the bytes `[0, offset)`.
@@ -432,6 +439,20 @@ impl<R: Read + Seek> RawScan<R> {
     }
 }
 
+/// A raw file, by the pair its name and directory are made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawId {
+    /// The writer whose file this is.
+    pub writer_id: String,
+    /// The partition date, `YYYY-MM-DD`.
+    pub dt: String,
+}
+
+fn zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// The committed state. [`Manifest::default`] is the empty one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -444,6 +465,15 @@ pub struct Manifest {
     /// The first-seen index, if anything has been indexed.
     #[serde(deserialize_with = "present")]
     pub first_seen: Option<FirstSeen>,
+    /// How many commits have preceded a deletion.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub deletions: u64,
+    /// The raw files the latest prune was removing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted: Vec<RawId>,
+    /// The newest day whose parts have been pruned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pruned_before: Option<String>,
 }
 impl Default for Manifest {
     fn default() -> Self {
@@ -452,6 +482,9 @@ impl Default for Manifest {
             parts: Vec::new(),
             raw: Vec::new(),
             first_seen: None,
+            deletions: 0,
+            deleted: Vec::new(),
+            pruned_before: None,
         }
     }
 }
@@ -462,8 +495,17 @@ impl Manifest {
             .iter()
             .find(|c| c.writer_id == writer_id && c.dt == dt)
     }
+    /// Whether the latest prune was removing this raw file.
+    pub fn was_deleted(&self, writer_id: &str, dt: &str) -> bool {
+        self.deleted
+            .iter()
+            .any(|d| d.writer_id == writer_id && d.dt == dt)
+    }
     /// Adds a checkpoint, replacing any for the same raw file.
     pub fn set_raw(&mut self, checkpoint: RawCheckpoint) {
+        // The file exists again.
+        self.deleted
+            .retain(|d| d.writer_id != checkpoint.writer_id || d.dt != checkpoint.dt);
         self.raw
             .retain(|c| c.writer_id != checkpoint.writer_id || c.dt != checkpoint.dt);
         self.raw.push(checkpoint);
@@ -538,6 +580,11 @@ impl Manifest {
                 .raw
                 .iter()
                 .all(|c| c.is_valid() && raw.insert((&c.writer_id, &c.dt)))
+            && self
+                .deleted
+                .iter()
+                .all(|d| valid_dt(&d.dt) && WriterId::new(&d.writer_id).is_ok())
+            && self.pruned_before.as_deref().is_none_or(valid_dt)
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
@@ -612,6 +659,22 @@ impl Compaction {
                 held: imp::Held::lock(root)?,
                 root: root.to_owned(),
             })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = root;
+            Err(ManifestError::Refused(PathRefusal::PlatformUnsupported))
+        }
+    }
+    /// As [`Compaction::begin`], but creates nothing: `None` where no compaction has ever run,
+    /// and so there is no lock to take.
+    pub(crate) fn peek(root: &Path) -> Result<Option<Self>, ManifestError> {
+        #[cfg(unix)]
+        {
+            Ok(imp::Held::peek(root)?.map(|held| Self {
+                held,
+                root: root.to_owned(),
+            }))
         }
         #[cfg(not(unix))]
         {
@@ -714,6 +777,33 @@ mod imp {
             checked.child(DIR, "*")?;
             let dir = openat(&base, DIR, flags, Mode::empty()).map_err(os)?;
             let lock = open_lock(&dir)?;
+            Self::take(dir, lock)
+        }
+
+        pub fn peek(root: &Path) -> Result<Option<Self>, ManifestError> {
+            let checked = contained(root)?;
+            match checked.child(DIR, "*") {
+                Ok(_) => {}
+                Err(crate::Error::IoError {
+                    kind: crate::error::IoKind::NotFound,
+                    ..
+                }) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            }
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let base = std::fs::canonicalize(root)?;
+            let base = rustix::fs::open(&base, flags, Mode::empty()).map_err(os)?;
+            let dir = openat(&base, DIR, flags, Mode::empty()).map_err(os)?;
+            // NONBLOCK: a FIFO planted here cannot hang the open.
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            match openat(&dir, LOCK, flags, Mode::empty()) {
+                Ok(fd) => Self::take(dir, File::from(fd)).map(Some),
+                Err(Errno::NOENT) => Ok(None),
+                Err(e) => Err(os(e)),
+            }
+        }
+
+        fn take(dir: OwnedFd, lock: File) -> Result<Self, ManifestError> {
             match lock.try_lock() {
                 Ok(()) => Ok(Self { dir, _lock: lock }),
                 Err(std::fs::TryLockError::WouldBlock) => Err(ManifestError::Locked),

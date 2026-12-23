@@ -57,6 +57,8 @@ pub(super) struct Store {
     pub manifest: Manifest,
     /// The manifest's first-seen index, opened if the query can use it.
     pub index: Option<Mutex<Index>>,
+    /// Whether the query can use an index at all.
+    pub indexed: bool,
 }
 
 impl Store {
@@ -86,6 +88,7 @@ impl Store {
             root: root.to_owned(),
             manifest,
             index,
+            indexed,
         })
     }
 

@@ -506,6 +506,9 @@ occurrence predates `time.from` is therefore **not** a new cohort member inside 
   every stored day up to the window's end is read.
 - Reading history does not add to `meta.rows_scanned`, `skipped_lines`, `partitions_scanned` or
   `warnings`. It is bound by the query's timeout, cancellation and memory limits.
+- `prune` removes old data but never an index entry, so a pruned occurrence still decides who is
+  new. For any other identity field there is no index: once a day's compacted data has been
+  pruned, such a retention fails with `first_seen_unavailable`.
 - If the manifest names an index that is missing or damaged, the query fails (`io_error`). A plan
   with no store to search answers `first_seen_unavailable`.
 
@@ -569,6 +572,12 @@ would be indistinguishable from the real field and would silently corrupt event 
 The sequence is persisted per writer and **fails closed**: the high-water mark is advanced before
 the data is appended, so a crash leaves a gap but never a duplicate, and a corrupt mark errors
 rather than restarting at 1. A gap does not affect ordering; a duplicate would.
+
+## Pruned days
+
+A day past `storage.retention_days_parquet` is deleted by `prune`. A query whose window reaches
+into such days answers from what is left, exactly as if those events had never been stored:
+`meta.effective_window` is unchanged and no warning marks it.
 
 ## 16. Relative windows (decision A3)
 

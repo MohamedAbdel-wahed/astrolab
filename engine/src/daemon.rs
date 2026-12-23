@@ -13,10 +13,10 @@
 //! * Each request runs on its own worker thread under `catch_unwind`; a watchdog on the connection
 //!   thread cancels it at `timeout_ms` and gives up on it after a short grace. A panic becomes
 //!   `internal_error` with no payload; its message goes to the operator log only.
-//! * `compact` is maintenance, not a query: it takes no query slot and `timeout_ms` does not
-//!   apply, because a first compaction may rightly take minutes. Only shutdown cancels it, and it
-//!   stops at its next safe point. One runs at a time (`compaction_locked`). A caller that gives
-//!   up waiting does not stop it.
+//! * `compact` and `prune` are maintenance, not queries: they take no query slot and `timeout_ms`
+//!   does not apply, because a first compaction may rightly take minutes. Only shutdown cancels
+//!   them, and they stop at their next safe point. One of them runs at a time
+//!   (`compaction_locked`). A caller that gives up waiting does not stop it.
 use crate::{
     error::{EngineError, StartupIssue},
     log::{Sink, sanitize},
@@ -351,8 +351,8 @@ fn run(shared: &Arc<Shared>, op: Op, payload: &[u8]) -> Result<Value, EngineErro
     if spawned.is_err() {
         return Err(EngineError::Internal);
     }
-    if op == Op::Compact {
-        return await_compaction(shared, &receiver, &token);
+    if matches!(op, Op::Compact | Op::Prune) {
+        return await_maintenance(shared, &receiver, &token);
     }
     match receiver.recv_timeout(shared.opts.request_timeout) {
         Ok(result) => result,
@@ -367,8 +367,8 @@ fn run(shared: &Arc<Shared>, op: Op, payload: &[u8]) -> Result<Value, EngineErro
     }
 }
 
-/// Waits for a compaction without a deadline, cancelling it if the daemon is stopping.
-fn await_compaction(
+/// Waits for maintenance without a deadline, cancelling it if the daemon is stopping.
+fn await_maintenance(
     shared: &Shared,
     receiver: &mpsc::Receiver<Result<Value, EngineError>>,
     token: &CancellationToken,

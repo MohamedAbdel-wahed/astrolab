@@ -222,6 +222,14 @@ compaction commits in batches (256 MiB of raw input, and at the end): an interru
 one batch of work. A retention reads the index for the identities it found, then the raw lines not
 yet compacted; an identity field outside the three is looked up in the parts and raw files instead.
 
+**Prune.** `prune` is the only operation that deletes data, and when in doubt it keeps the file.
+A day expires by its `dt=` date against the UTC date of the clock, never by file times. A raw file
+goes only when it is wholly compacted and every part made from it is whole; the writer's ingest
+lock is held between that check and the unlink. A day's parts go only past the parquet retention,
+after its raw files, and only if the first-seen index covers them; the index is never pruned. It
+holds the compaction lock. A query that a prune overtakes is planned again inside the engine.
+Details: `core/src/compact/prune.rs`.
+
 **Compaction commit (designed and in progress, not finished).** The manifest
 `checkpoints/compact.json` is the single commit point. It lists every committed Parquet part
 (`dt`, file name, row count) and, per raw file (`writer_id`, `dt`), the consumed byte offset,

@@ -143,17 +143,17 @@ pub fn run_with_bounds(
 }
 
 /// Errors of the compaction itself belong to the events store.
-fn events() -> Result<Ident, Error> {
+pub(super) fn events() -> Result<Ident, Error> {
     Ident::new("events")
 }
-fn refused(reason: PathRefusal) -> Error {
+pub(super) fn refused(reason: PathRefusal) -> Error {
     events().map_or_else(|e| e, |source| Error::PathRefused { source, reason })
 }
-fn io_error(error: io::Error) -> Error {
+pub(super) fn io_error(error: io::Error) -> Error {
     let kind = IoKind::from(error.kind());
     events().map_or_else(|e| e, |source| Error::IoError { source, kind })
 }
-fn check(token: &CancellationToken) -> Result<(), Error> {
+pub(super) fn check(token: &CancellationToken) -> Result<(), Error> {
     if token.is_cancelled() {
         Err(Error::Timeout)
     } else {
@@ -162,7 +162,7 @@ fn check(token: &CancellationToken) -> Result<(), Error> {
 }
 
 /// A `YYYY-MM-DD` date written exactly as ingest and the query planner write it.
-fn date(text: &str) -> Option<NaiveDate> {
+pub(super) fn date(text: &str) -> Option<NaiveDate> {
     let date = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()?;
     (date.to_string() == text).then_some(date)
 }
@@ -524,7 +524,7 @@ impl Run<'_> {
 }
 
 /// Whether `name` is a part, or the temp file of one, that a compactor writes for `dt`.
-fn is_ours(name: &str, dt: &str) -> bool {
+pub(super) fn is_ours(name: &str, dt: &str) -> bool {
     let digits = |s: &str| s.len() == 20 && s.bytes().all(|b| b.is_ascii_digit());
     let fields = name
         .strip_suffix(".tmp")
@@ -550,7 +550,7 @@ fn is_ours(name: &str, dt: &str) -> bool {
 }
 
 #[cfg(unix)]
-mod store {
+pub(super) mod store {
     //! `events/parquet/`, reached from a descriptor of the storage root one component at a time,
     //! never through a symlink.
     use super::{CancellationToken, Hook, Step, check, date, io_error, is_ours, refused};
@@ -570,7 +570,7 @@ mod store {
     fn dir_mode() -> Mode {
         Mode::from_raw_mode(0o750)
     }
-    fn os(e: Errno) -> Error {
+    pub fn os(e: Errno) -> Error {
         match e {
             Errno::LOOP => refused(PathRefusal::Symlink),
             e => io_error(e.into()),
@@ -582,7 +582,7 @@ mod store {
         .union(OFlags::CLOEXEC);
 
     /// The type of the entry itself, `None` if there is none.
-    fn kind(dir: &OwnedFd, name: &str) -> Result<Option<FileType>, Error> {
+    pub fn kind(dir: &OwnedFd, name: &str) -> Result<Option<FileType>, Error> {
         match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => Ok(Some(FileType::from_raw_mode(stat.st_mode))),
             Err(Errno::NOENT) => Ok(None),
@@ -598,7 +598,7 @@ mod store {
         }
     }
     /// The child directory, or `None` if it is absent.
-    fn child(parent: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, Error> {
+    pub fn child(parent: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, Error> {
         match kind(parent, name)? {
             None => Ok(None),
             Some(FileType::Directory) => openat(parent, name, DIRECTORY, Mode::empty())
@@ -624,7 +624,7 @@ mod store {
         child(parent, name)?.ok_or_else(|| refused(PathRefusal::IdentityChanged))
     }
     /// The UTF-8 names in a directory; nothing this compactor writes is named otherwise.
-    fn names(dir: &OwnedFd) -> Result<Vec<String>, Error> {
+    pub fn names(dir: &OwnedFd) -> Result<Vec<String>, Error> {
         let mut names = Vec::new();
         for entry in Dir::read_from(dir).map_err(os)? {
             let entry = entry.map_err(os)?;
@@ -637,7 +637,7 @@ mod store {
     }
 
     pub struct Store {
-        root: OwnedFd,
+        pub root: OwnedFd,
     }
     impl Store {
         pub fn open(root: &Path) -> Result<Self, Error> {

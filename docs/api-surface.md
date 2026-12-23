@@ -334,8 +334,15 @@ analytics.AssertNotTracked("refund")
 
 `astrolab:compact` compacts raw event files into Parquet and prints what it did; with nothing to
 do it says so and succeeds. If another compaction holds the engine's lock it fails with
-`compaction_locked`. Queries give the same answers before and after. `astrolab:aggregate` and
-`astrolab:prune` still fail: the engine answers them with `not_implemented`.
+`compaction_locked`. Queries give the same answers before and after. `astrolab:aggregate` still
+fails: the engine answers it with `not_implemented`.
+
+The engine's `prune` deletes what is past `storage.retention_days_raw` and
+`storage.retention_days_parquet`. CLI: `astrolab prune [--dry-run]`. Daemon: op `prune` with
+payload `{}` or `{"dry_run": true}`. Both answer
+`{"raw_deleted": n, "raw_kept": n, "parts_deleted": n, "bytes_freed": n, "days_expired": n}`;
+a dry run reports the same and changes nothing. It holds the compaction lock
+(`compaction_locked`), takes no query slot, has no deadline and stops safely, like `compact`.
 
 Maintenance has its own timeout, `Settings.MaintenanceTimeout` (`ASTROLAB_MAINTENANCE_TIMEOUT`, a
 Go duration, default `1h`), over the daemon and the binary alike. It is the adapter's setting and

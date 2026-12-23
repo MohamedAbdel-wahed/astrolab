@@ -45,7 +45,43 @@ pub fn execute(
     first_seen: Option<&dyn FirstSeenIndex>,
 ) -> Result<QueryResult, Error> {
     let _permit = Permit::acquire(plan.limits.max_concurrent_queries)?;
+    let started = crate::clock::monotonic_start();
+    let mut outcome = run(plan, token.clone(), first_seen, started);
+    // A prune that ran meanwhile may have removed what the plan names: plan again. A prune
+    // commits twice before deleting, so a plan made in between can be overtaken once more.
+    let mut newer: Option<Plan> = None;
+    for _ in 0..REPLANS {
+        let current = newer.as_ref().unwrap_or(plan);
+        if matches!(outcome, Err(Error::Timeout)) || !current.outdated()? {
+            return outcome;
+        }
+        let Some(next) = current.again()? else {
+            return outcome;
+        };
+        outcome = run(&next, token.clone(), first_seen, started);
+        newer = Some(next);
+    }
+    if newer.as_ref().unwrap_or(plan).outdated()? {
+        // Never an answer with rows missing.
+        return Err(Error::IoError {
+            source: plan.source.clone(),
+            kind: crate::error::IoKind::Interrupted,
+        });
+    }
+    outcome
+}
+
+/// How often one query is planned again.
+const REPLANS: u32 = 3;
+
+fn run(
+    plan: &Plan,
+    token: CancellationToken,
+    first_seen: Option<&dyn FirstSeenIndex>,
+    started: std::time::Instant,
+) -> Result<QueryResult, Error> {
     let mut b = Budget::new(plan.limits.clone(), token);
+    b.since(started);
     b.check()?;
     let mut d = Diagnostics::default();
     let (mut rows, stats, skipped) = match &plan.spec.query {

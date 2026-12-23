@@ -771,9 +771,8 @@ leak_cases! {
 // ============================================================================ 9. maintenance stubs
 leak_cases! {
     stub_subcommands_report_not_implemented, false => |l| {
-        for sub in ["aggregate", "prune"] {
-            Leak::expect(&l.run(&[sub], b""), "not_implemented");
-        }
+        let sub = "aggregate";
+        Leak::expect(&l.run(&[sub], b""), "not_implemented");
     }
     version_and_a_missing_config_reveal_nothing, false => |l| {
         let out = l.run(&["version", "--format", "json"], b"");
@@ -838,9 +837,8 @@ leak_cases! {
         let r = call(&d.socket, "ingest", &json!({"events": [{"event": "hit", "properties": {"event": "SENTINEL_SECRET_9f3a"}}]}));
         l.record(r.to_string());
         assert_eq!(r["result"]["accepted"], 0);
-        for op in ["aggregate", "prune"] {
-            l.expect_reply(&call(&d.socket, op, &json!({})), "not_implemented");
-        }
+        let op = "aggregate";
+        l.expect_reply(&call(&d.socket, op, &json!({})), "not_implemented");
         let ok = call(&d.socket, "ping", &json!({}));
         l.record(ok.to_string());
         l.record(call(&d.socket, "version", &json!({})).to_string());
@@ -1046,16 +1044,12 @@ fn every_closed_reason_enum_renders_safely() {
     }
     let features = [
         Feature::Aggregate,
-        Feature::Prune,
         Feature::ExportParquet,
         Feature::ExportCompression,
     ];
     for f in features {
         match f {
-            Feature::Aggregate
-            | Feature::Prune
-            | Feature::ExportParquet
-            | Feature::ExportCompression => {}
+            Feature::Aggregate | Feature::ExportParquet | Feature::ExportCompression => {}
         }
         assert_text_is_safe(&EngineError::NotImplemented(f).to_value().to_string());
     }

@@ -190,6 +190,7 @@ struct Flags {
     format: Option<String>,
     now: Option<String>,
     acquire_timeout_ms: Option<u64>,
+    dry_run: bool,
 }
 
 fn parse_args(args: &[OsString]) -> Result<(Sub, Flags), EngineError> {
@@ -213,6 +214,11 @@ fn parse_args(args: &[OsString]) -> Result<(Sub, Flags), EngineError> {
             Some((k, v)) => (k, Some(OsString::from(v))),
             None => (flag, None),
         };
+        // The only flag without a value.
+        if key == "dry-run" && sub == Sub::Prune && inline.is_none() {
+            flags.dry_run = true;
+            continue;
+        }
         let allowed = match key {
             "config" | "format" => true,
             "now" => sub.takes_now(),
@@ -383,8 +389,13 @@ fn dispatch(
                 _ => Op::Prune,
             };
             let service = Service::new(loaded.config, clock);
+            let payload: &[u8] = if flags.dry_run {
+                br#"{"dry_run":true}"#
+            } else {
+                b"{}"
+            };
             service
-                .execute(op, b"{}", &CancellationToken::default())
+                .execute(op, payload, &CancellationToken::default())
                 .map(Output::Json)
         }
         Sub::Version => Err(EngineError::Internal),

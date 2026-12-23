@@ -57,8 +57,6 @@ impl RequestIssue {
 pub enum Feature {
     /// `aggregate` rollups (phase 2e).
     Aggregate,
-    /// `prune` retention (phase 2e).
-    Prune,
     /// Parquet export.
     ExportParquet,
     /// gzip / zstd export compression.
@@ -68,7 +66,6 @@ impl Feature {
     fn describe(self) -> &'static str {
         match self {
             Self::Aggregate => "aggregate is implemented in phase 2e",
-            Self::Prune => "prune is implemented in phase 2e",
             Self::ExportParquet => "parquet export is not available in this build",
             Self::ExportCompression => "export compression is not available in this build",
         }

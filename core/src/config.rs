@@ -142,6 +142,15 @@ pub struct Storage {
     /// Operator `retention_days_rollup` setting.
     pub retention_days_rollup: u64,
 }
+impl Storage {
+    /// No retention is 0 days, and parts are kept at least as long as raw files: otherwise data
+    /// would be deleted while a raw copy still answers queries.
+    pub(crate) fn retention_is_valid(&self) -> bool {
+        self.retention_days_raw > 0
+            && self.retention_days_parquet >= self.retention_days_raw
+            && self.retention_days_rollup > 0
+    }
+}
 impl Default for Storage {
     fn default() -> Self {
         Self {
@@ -500,9 +509,14 @@ impl Config {
     /// Loads typed TOML, compiling endpoint templates and discarding parser diagnostics.
     /// Missing credentials/signatures remain absent and must be verified by the later engine.
     pub fn from_toml(input: &str) -> Result<Self, Error> {
-        toml::from_str(input).map_err(|_| Error::SpecInvalid {
+        let invalid = || Error::SpecInvalid {
             issue: SpecIssue::Configuration,
-        })
+        };
+        let config: Self = toml::from_str(input).map_err(|_| invalid())?;
+        if !config.storage.retention_is_valid() {
+            return Err(invalid());
+        }
+        Ok(config)
     }
     /// Resolves a spec's `time` window against `clock`, flooring a relative window's `to` to
     /// `cache.resolution` (decision A8). This is what consumes that setting.

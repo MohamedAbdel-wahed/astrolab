@@ -22,7 +22,7 @@ pub(crate) fn retention(
     b: &mut Budget,
     d: &mut Diagnostics,
 ) -> Result<(Vec<Row>, crate::parsers::ParseStats, u64), Error> {
-    if index.is_none() && !p.has_history() {
+    if index.is_none() && (!p.has_history() || p.history_pruned()) {
         return Err(Error::FirstSeenUnavailable);
     }
     let tz = p

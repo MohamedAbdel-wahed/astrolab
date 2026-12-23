@@ -30,11 +30,12 @@ root        = "storage/astrolab"   # doctor FAILS if this resolves under a web-s
 dir_mode    = "0750"
 file_mode   = "0640"
 export_dir  = "storage/astrolab/exports"
-retention_days_raw      = 14       # raw NDJSON kept this long after compaction. The retention
-                                   # keys have no effect yet: prune is not implemented, so compaction
-                                   # keeps the raw files and nothing is deleted
-retention_days_parquet  = 400
-retention_days_rollup   = 1100
+retention_days_raw      = 14       # `prune` deletes a raw file once its day is older than this AND
+                                   # it is wholly compacted; data never compacted is never deleted.
+                                   # Nothing is deleted unless `prune` is run
+retention_days_parquet  = 400      # compacted data of older days is deleted; must be >= raw, and
+                                   # neither may be 0 (a configuration error)
+retention_days_rollup   = 1100     # no rollups exist yet; must not be 0
 
 # ─── Resource limits (the authority; a caller may only lower these) ─────────────
 [limits]
