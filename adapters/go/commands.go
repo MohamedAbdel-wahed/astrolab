@@ -35,11 +35,23 @@ func (c *pruneCommand) Run(ctx context.Context, out *console.Console) error {
 		payload[key] = n
 	}
 	err = c.send(ctx, out, payload)
-	if errors.Is(err, &EngineError{Code: CodeInvalidRequest}) {
+	return explainPruneRefusal(err)
+}
+
+// explainPruneRefusal says what to do when the engine would not prune. Only the reason
+// retention_mismatch means that the retention differs: any other invalid_request, and the
+// binary's usage_error, come from an engine that does not know what this package sends.
+func explainPruneRefusal(err error) error {
+	var refused *EngineError
+	if !errors.As(err, &refused) || (refused.Code != CodeInvalidRequest && refused.Code != CodeUsageError) {
+		return err
+	}
+	if refused.Code == CodeInvalidRequest && refused.Details["reason"] == "retention_mismatch" {
 		return fmt.Errorf("Nothing was deleted: the engine's retention differs from the application's settings. "+
 			"Run astrolab:install --force, and restart the daemon if one runs: %w", err)
 	}
-	return err
+	return fmt.Errorf("Nothing was deleted: the engine binary does not fit this package. Update the engine "+
+		"(astrolab:doctor shows what is installed), and restart the daemon if one runs: %w", err)
 }
 
 // maintenanceCommand is astrolab:compact, aggregate or prune: it asks the engine to do the work

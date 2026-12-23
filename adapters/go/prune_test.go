@@ -254,26 +254,44 @@ func TestTheExpectedRetentionIsTheOneWrittenToTheEngineConfiguration(t *testing.
 	}
 }
 
-func TestPruneExplainsARetentionTheEngineDoesNotShare(t *testing.T) {
-	refusal := `{"protocol_version":1,"ok":false,"error":{"code":"invalid_request","message":"refused","details":{}}}`
-	base := t.TempDir()
-	engineScript(t, base, "echo '"+refusal+"' >&2; exit 1")
-	daemon := startDaemon(t, func(request map[string]any) []byte {
-		body, _ := json.Marshal(map[string]any{"ok": false, "id": request["id"],
-			"error": map[string]any{"code": "invalid_request", "message": "refused"}})
-		return astrolab.Frame(body)
-	})
+func TestPruneExplainsWhyTheEngineRefused(t *testing.T) {
+	const (
+		retention = "the engine's retention differs from the application's settings"
+		unfit     = "the engine binary does not fit this package"
+	)
+	for name, tc := range map[string]struct {
+		code, details string
+		want          []string
+		unwanted      string
+	}{
+		"another retention": {"invalid_request", `{"reason":"retention_mismatch"}`,
+			[]string{retention, "astrolab:install --force", "restart the daemon"}, unfit},
+		"an engine without the fields": {"invalid_request", `{"reason":"payload_shape"}`,
+			[]string{unfit, "astrolab:doctor", "restart the daemon"}, retention},
+		"no reason": {"invalid_request", `{}`,
+			[]string{unfit, "astrolab:doctor", "restart the daemon"}, retention},
+		"an engine without the flags": {"usage_error", `{"reason":"unknown_flag"}`,
+			[]string{unfit, "astrolab:doctor", "restart the daemon"}, retention},
+	} {
+		body := `"ok":false,"error":{"code":"` + tc.code + `","message":"refused","details":` + tc.details + `}`
+		base := t.TempDir()
+		engineScript(t, base, `echo '{"protocol_version":1,`+body+`}' >&2; exit 1`)
+		daemon := startDaemon(t, func(request map[string]any) []byte {
+			id, _ := json.Marshal(request["id"])
+			return astrolab.Frame([]byte(`{"id":` + string(id) + `,` + body + `}`))
+		})
 
-	for _, mode := range []string{astrolab.ModeCLI, astrolab.ModeSocket} {
-		client := appIn(t, base, nil, nil, func(s *astrolab.Settings) { s.Mode, s.Socket = mode, daemon.path })
-		for _, line := range []string{"astrolab:prune", "astrolab:prune --dry-run"} {
-			result := client.Command(line).AssertFailed().
-				AssertErrorOutputContains("Nothing was deleted").
-				AssertErrorOutputContains("the engine's retention differs from the application's settings").
-				AssertErrorOutputContains("astrolab:install --force").
-				AssertErrorOutputContains("restart the daemon")
-			if !errors.Is(result.Err, &astrolab.EngineError{Code: astrolab.CodeInvalidRequest}) {
-				t.Errorf("%s %s: %v", mode, line, result.Err)
+		for _, mode := range []string{astrolab.ModeCLI, astrolab.ModeSocket} {
+			client := appIn(t, base, nil, nil, func(s *astrolab.Settings) { s.Mode, s.Socket = mode, daemon.path })
+			for _, line := range []string{"astrolab:prune", "astrolab:prune --dry-run"} {
+				result := client.Command(line).AssertFailed().AssertErrorOutputContains("Nothing was deleted")
+				for _, want := range tc.want {
+					result.AssertErrorOutputContains(want)
+				}
+				result.AssertErrorOutputMissing(tc.unwanted)
+				if !errors.Is(result.Err, &astrolab.EngineError{Code: tc.code}) {
+					t.Errorf("%s %s %s: %v", name, mode, line, result.Err)
+				}
 			}
 		}
 	}

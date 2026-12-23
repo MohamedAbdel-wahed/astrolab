@@ -933,7 +933,8 @@ func TestEnginePruneRefusesAnotherRetention(t *testing.T) {
 			s.Storage = map[string]any{"retention_days_raw": 200}
 		})
 		for _, line := range []string{"astrolab:prune", "astrolab:prune --dry-run"} {
-			result := client.Command(line).AssertFailed().AssertErrorOutputContains("Nothing was deleted")
+			result := client.Command(line).AssertFailed().AssertErrorOutputContains("Nothing was deleted").
+				AssertErrorOutputContains("retention differs from the application's settings")
 			if !errors.Is(result.Err, &astrolab.EngineError{Code: astrolab.CodeInvalidRequest}) {
 				t.Errorf("%s %s: %v", mode, line, result.Err)
 			}

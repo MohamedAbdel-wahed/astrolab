@@ -27,6 +27,7 @@ const (
 	CodeIOError                    = "io_error"
 	CodeCompactionLocked           = "compaction_locked"
 	CodeInvalidRequest             = "invalid_request"
+	CodeUsageError                 = "usage_error"
 	CodeManifestCorrupt            = "manifest_corrupt"
 	CodeInternalError              = "internal_error"
 )
