@@ -3,7 +3,6 @@
 use crate::{
     ENGINE_VERSION,
     error::{EngineError, Feature, RequestIssue},
-    export,
     protocol::{Op, PROTOCOL_VERSION},
 };
 use astrolab_core::{
@@ -12,13 +11,13 @@ use astrolab_core::{
     compact,
     config::{Config, SourceConfig},
     error::LimitName,
-    exec,
+    exec, export,
     ingest::{IngestReport, Ingestor, WriterId},
     limits::CancellationToken,
     plan,
     redact::{IncomingEvent, Redactor},
     result::QueryResult,
-    spec::{self, Compression, Ident, Output, Spec},
+    spec::{self, Ident, Spec},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,7 +79,7 @@ impl Service {
         token: &CancellationToken,
     ) -> Result<Value, EngineError> {
         let spec = self.parse_spec(bytes)?;
-        if file_output(&spec).is_some() {
+        if export::file_output(&spec).is_some() {
             self.run_export(&spec, token)
         } else {
             self.run_query(&spec, token)
@@ -102,7 +101,7 @@ impl Service {
 
     fn query(&self, bytes: &[u8], token: &CancellationToken) -> Result<Value, EngineError> {
         let spec = self.parse_spec(bytes)?;
-        if file_output(&spec).is_some() {
+        if export::file_output(&spec).is_some() {
             return Err(EngineError::InvalidRequest(
                 RequestIssue::QueryRejectsFileOutput,
             ));
@@ -112,7 +111,7 @@ impl Service {
 
     fn export(&self, bytes: &[u8], token: &CancellationToken) -> Result<Value, EngineError> {
         let spec = self.parse_spec(bytes)?;
-        if file_output(&spec).is_none() {
+        if export::file_output(&spec).is_none() {
             return Err(EngineError::InvalidRequest(
                 RequestIssue::ExportRequiresFileOutput,
             ));
@@ -137,41 +136,22 @@ impl Service {
     }
 
     fn run_export(&self, spec: &Spec, token: &CancellationToken) -> Result<Value, EngineError> {
-        let Some((format, filename, compression, overwrite)) = file_output(spec) else {
+        let Some(output) = export::file_output(spec) else {
             return Err(EngineError::InvalidRequest(
                 RequestIssue::ExportRequiresFileOutput,
             ));
         };
         // Refuse what this build cannot write before spending a scan on it.
-        if format == Format::Parquet {
-            return Err(EngineError::NotImplemented(Feature::ExportParquet));
-        }
-        if compression != Compression::None {
-            return Err(EngineError::NotImplemented(Feature::ExportCompression));
-        }
+        output.supported()?;
         let result = self.run(spec, token)?;
-        let bytes = match format {
-            Format::Csv => export::render_csv(&result),
-            _ => export::render_ndjson(&result),
-        };
-        export::publish(
-            Path::new(&self.config.storage.export_dir),
-            filename,
-            overwrite,
-            &bytes,
-        )?;
+        let written = output.write(&result, Path::new(&self.config.storage.export_dir))?;
         let value = serde_json::to_value(&result).map_err(|_| EngineError::Internal)?;
         let Value::Object(mut object) = value else {
             return Err(EngineError::Internal);
         };
         object.insert(
             "export".to_owned(),
-            json!({
-                "format": format.name(),
-                "filename": filename,
-                "rows_written": result.rows.len(),
-                "bytes_written": bytes.len(),
-            }),
+            serde_json::to_value(written).map_err(|_| EngineError::Internal)?,
         );
         Ok(Value::Object(object))
     }
@@ -221,45 +201,6 @@ impl Service {
         }
         let writer = WriterId::new(&self.config.ingest.writer_id)?;
         Ok(Ingestor::open(&self.config, name, writer, redactor)?.durable())
-    }
-}
-
-/// The export format named by a spec's `output`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
-    Csv,
-    Ndjson,
-    Parquet,
-}
-impl Format {
-    fn name(self) -> &'static str {
-        match self {
-            Format::Csv => "csv",
-            Format::Ndjson => "ndjson",
-            Format::Parquet => "parquet",
-        }
-    }
-}
-
-/// `(format, filename, compression, overwrite)` for a file output, or `None` for `rows`/absent.
-fn file_output(spec: &Spec) -> Option<(Format, &str, Compression, bool)> {
-    match spec.output.as_ref()? {
-        Output::Rows {} => None,
-        Output::Csv {
-            filename,
-            compression,
-            overwrite,
-        } => Some((Format::Csv, filename, *compression, *overwrite)),
-        Output::Parquet {
-            filename,
-            compression,
-            overwrite,
-        } => Some((Format::Parquet, filename, *compression, *overwrite)),
-        Output::Ndjson {
-            filename,
-            compression,
-            overwrite,
-        } => Some((Format::Ndjson, filename, *compression, *overwrite)),
     }
 }
 

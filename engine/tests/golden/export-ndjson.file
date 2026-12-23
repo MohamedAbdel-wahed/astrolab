@@ -1,0 +1,4 @@
+{"bucket":"2026-12-01T11:00:00Z","city":" padded ","mean":7.0,"n":1,"revenue":"7"}
+{"bucket":"2026-12-01T10:00:00Z","city":"=1+1, \"x\"","mean":-5.0,"n":1,"revenue":"-5"}
+{"bucket":"2026-12-01T09:00:00Z","city":"Cairo","mean":1750.5,"n":2,"revenue":"3501"}
+{"bucket":"2026-12-01T12:00:00Z","city":null,"mean":null,"n":1,"revenue":null}

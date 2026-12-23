@@ -1,0 +1,12 @@
+exit 1
+{"error":{"code":"export_target_exists","details":{},"message":"an export with that file name already exists; set output.overwrite to replace it"},"ok":false,"protocol_version":1}
+exit 1
+{"error":{"code":"not_implemented","details":{"feature":"export_parquet"},"message":"parquet export is not available in this build"},"ok":false,"protocol_version":1}
+exit 1
+{"error":{"code":"not_implemented","details":{"feature":"export_parquet"},"message":"parquet export is not available in this build"},"ok":false,"protocol_version":1}
+exit 1
+{"error":{"code":"not_implemented","details":{"feature":"export_compression"},"message":"export compression is not available in this build"},"ok":false,"protocol_version":1}
+exit 1
+{"error":{"code":"not_implemented","details":{"feature":"export_compression"},"message":"export compression is not available in this build"},"ok":false,"protocol_version":1}
+exit 1
+{"error":{"code":"io_error","details":{"kind":"other","source":"exports"},"message":"IO failure for source exports"},"ok":false,"protocol_version":1}
