@@ -6,7 +6,10 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
-polars = { version = "=0.55.2", default-features = false, features = ["lazy"] }
+polars = { version = "=0.55.2", default-features = false, features = ["lazy", "dtype-datetime"] }
+# Direct, not `polars/parquet`: that feature also pulls the lazy and streaming scanners and with them
+# an HTTP and TLS stack. Parts are only ever encoded from and decoded into memory here.
+polars-io = { version = "=0.55.2", default-features = false, features = ["parquet", "dtype-datetime"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 chrono = { version = "=0.4.43", default-features = false, features = ["std"] }

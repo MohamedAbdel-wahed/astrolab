@@ -93,3 +93,41 @@ pub(crate) fn timestamp(map: &Map<String, Value>, field: &str) -> Option<i64> {
         .and_then(|s| Timestamp::parse(s).ok())
         .map(|t| t.micros())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::event_map;
+    use crate::{
+        compact::parquet::{decode, encode},
+        parsers::ndjson::EventRecord,
+        spec::Ident,
+        timestamp::Timestamp,
+    };
+
+    /// Compaction must not change what a query sees: `ts` reaches queries as text.
+    #[test]
+    fn a_compacted_event_maps_to_the_same_columns() {
+        let rows: Vec<EventRecord> = [
+            "2026-11-04T09:15:00Z",
+            "2026-11-04T09:15:00+00:00",
+            "2026-11-04T11:15:00+02:00",
+            "1969-12-31T20:29:59.5-03:30",
+        ]
+        .iter()
+        .map(|ts| EventRecord {
+            ts: Timestamp::parse(ts).unwrap(),
+            event: "order_paid".into(),
+            user_id: Some("u1".into()),
+            session_id: None,
+            anon_id: None,
+            writer_id: Some("w1".into()),
+            ingest_seq: Some(7),
+            props: serde_json::from_str(r#"{"city":"Cairo","amount":10000,"note":null}"#).unwrap(),
+        })
+        .collect();
+        let source = Ident::new("app").unwrap();
+        let back = decode(&source, &encode(&source, &rows).unwrap()).unwrap();
+        let maps = |rows: Vec<EventRecord>| rows.into_iter().map(event_map).collect::<Vec<_>>();
+        assert_eq!(maps(back), maps(rows));
+    }
+}
