@@ -1,0 +1,82 @@
+//! The service provider.
+use std::{path::Path, sync::Arc};
+
+use astrolab::{config::SourceConfig, error::SpecIssue};
+
+use laravel::{
+    config::{Config, Env},
+    container::{Container, Registrar},
+    foundation::ServiceProvider,
+    time::ToSpan,
+};
+
+use crate::{Astrolab, AstrolabConfig, Error, Report, Reports, track::flush_tracked};
+
+/// Puts relative storage and log directories under the application's base path, so they do not
+/// depend on the process working directory. Joining keeps an absolute directory as it is.
+fn anchor(base: &Path, config: &mut astrolab::config::Config) -> Result<(), Error> {
+    let logs = config
+        .sources
+        .values_mut()
+        .filter_map(|source| match source {
+            SourceConfig::Logs { base_dir, .. } => Some(base_dir),
+            _ => None,
+        });
+    for directory in [&mut config.storage.root, &mut config.storage.export_dir]
+        .into_iter()
+        .chain(logs)
+    {
+        *directory = base
+            .join(&directory)
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::SpecInvalid {
+                issue: SpecIssue::Configuration,
+            })?;
+    }
+    Ok(())
+}
+
+/// Registers Astrolab: `providers.add(AstrolabServiceProvider::default())`.
+#[derive(Default)]
+pub struct AstrolabServiceProvider {
+    reports: Vec<Arc<dyn Report>>,
+}
+
+impl AstrolabServiceProvider {
+    /// Adds named reports, usually written with [`crate::reports!`].
+    #[must_use]
+    pub fn with_reports(mut self, reports: Vec<Arc<dyn Report>>) -> Self {
+        self.reports.extend(reports);
+        self
+    }
+}
+
+impl ServiceProvider for AstrolabServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.discover(env!("CARGO_CRATE_NAME"), env);
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.ticks()
+            .every(1.seconds(), flush_tracked)
+            .name("astrolab:flush")
+            .run_on_shutdown();
+        app.singleton(async |app| {
+            let mut config = app.config().section::<AstrolabConfig>().engine_config();
+            anchor(&app.config().app.base_path, &mut config)?;
+            Ok(Astrolab::new(config))
+        });
+        let reports = self.reports.clone();
+        app.singleton(move |_| {
+            let reports = reports.clone();
+            async move { Ok(Reports::new(reports)?) }
+        });
+    }
+
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        app.resolve::<Astrolab>().await?;
+        app.resolve::<Reports>().await?;
+        Ok(())
+    }
+}

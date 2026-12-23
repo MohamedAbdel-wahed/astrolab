@@ -1,0 +1,31 @@
+[package]
+name = "astrolab-laravel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+description = "Laravel for Rust adapter for the Astrolab analytics core."
+publish = false
+
+[dependencies]
+astrolab = { path = "../../core" }
+# Laravel for Rust, imported as `laravel`. Read and pinned on 2026-12-22.
+laravel-rust = { version = "=0.5.0", default-features = false }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
+tracing = "=0.1.45"
+
+[dev-dependencies]
+toml = { version = "=0.9.11", default-features = false, features = ["parse", "serde"] }
+tracing-subscriber = "=0.3.24"
+
+# Its own workspace: Laravel brings a large tree that the engine must not lock against.
+[workspace]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
