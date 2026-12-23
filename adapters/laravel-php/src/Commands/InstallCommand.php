@@ -12,12 +12,16 @@ use Illuminate\Console\Command;
 
 final class InstallCommand extends Command
 {
-    protected $signature = 'astrolab:install {--force : Overwrite an existing config/astrolab.php} {--no-publish : Skip publishing config/astrolab.php}';
+    protected $signature = 'astrolab:install {--force : Overwrite an existing config/astrolab.php} {--no-publish : Skip publishing config/astrolab.php} {--engine-config : Only regenerate astrolab.toml from config/astrolab.php; publishes and overwrites nothing else}';
 
     protected $description = 'Publish config/astrolab.php, write astrolab.toml for the engine, create storage/astrolab/, and verify the engine binary.';
 
     public function handle(Settings $settings): int
     {
+        if ($this->option('engine-config')) {
+            return $this->writeEngineConfig($settings, overwrite: true) ? self::SUCCESS : self::FAILURE;
+        }
+
         if (! $this->option('no-publish')) {
             $this->call('vendor:publish', ['--tag' => 'astrolab-config'] + ($this->option('force') ? ['--force' => true] : []));
         }
@@ -45,7 +49,7 @@ final class InstallCommand extends Command
             $this->components->info('Storage directories ready.');
         }
 
-        $failed = ! $this->writeEngineConfig($settings) || $failed;
+        $failed = ! $this->writeEngineConfig($settings, overwrite: (bool) $this->option('force')) || $failed;
         $failed = ! $this->verifyBinary($settings) || $failed;
 
         return $failed ? self::FAILURE : self::SUCCESS;
@@ -55,10 +59,10 @@ final class InstallCommand extends Command
      * Writes `astrolab.toml` from `config/astrolab.php`, so the engine and this adapter read the
      * same limits, paths and money declarations instead of each applying its own defaults.
      *
-     * An existing file is NEVER overwritten without `--force`: an operator may have hand-tuned
+     * An existing file is NEVER overwritten without `--engine-config` or `--force`: an operator may have hand-tuned
      * it, and silently replacing it would change the limits in force without saying so.
      */
-    private function writeEngineConfig(Settings $settings): bool
+    private function writeEngineConfig(Settings $settings, bool $overwrite): bool
     {
         $path = $settings->configPath();
 
@@ -68,8 +72,8 @@ final class InstallCommand extends Command
             return false;
         }
 
-        if (is_file($path) && ! $this->option('force')) {
-            $this->components->warn(sprintf('%s exists and was kept. Re-run with --force to regenerate it from config/astrolab.php.', basename($path)));
+        if (is_file($path) && ! $overwrite) {
+            $this->components->warn(sprintf('%s exists and was kept. Re-run with --engine-config to regenerate it from config/astrolab.php.', basename($path)));
 
             return true;
         }

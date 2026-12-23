@@ -143,7 +143,7 @@ final class Doctor
         }
 
         if ($found !== $expected) {
-            return [new Check(Check::WARN, 'engine config', 'astrolab.toml no longer matches config/astrolab.php: re-run astrolab:install --force (or keep the hand-edited file deliberately)')];
+            return [new Check(Check::WARN, 'engine config', 'astrolab.toml no longer matches config/astrolab.php: re-run astrolab:install --engine-config (or keep the hand-edited file deliberately)')];
         }
 
         return [new Check(Check::PASS, 'engine config', 'astrolab.toml matches config/astrolab.php')];
@@ -310,6 +310,10 @@ final class Doctor
     /** @return list<Check> */
     private function scheduler(): array
     {
+        if (! $this->settings->get('schedule.enabled', false)) {
+            return [new Check(Check::PASS, 'scheduler', 'off, the default until the engine supports compaction (astrolab.schedule.enabled)')];
+        }
+
         if ($this->schedule === null) {
             return [new Check(Check::WARN, 'scheduler', 'no scheduler available to inspect')];
         }
@@ -323,7 +327,7 @@ final class Doctor
             }
             $checks[] = $found
                 ? new Check(Check::PASS, 'schedule '.$command, 'registered')
-                : new Check(Check::WARN, 'schedule '.$command, 'not scheduled (astrolab.schedule.enabled?)');
+                : new Check(Check::WARN, 'schedule '.$command, 'enabled but not registered with the scheduler');
         }
 
         return $checks;

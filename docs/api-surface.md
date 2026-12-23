@@ -12,9 +12,9 @@ that the core validates — which is why all three adapters can be thin.
 
 | Concept | Laravel PHP | Laravel Rust | Go (Laravel Go) |
 | --- | --- | --- | --- |
-| Record an event | `Astrolab::track($name, $props)` | `astrolab::track(name, props)` | `astrolab.Track(ctx, name, props)` |
+| Record an event | `Astrolab::track($name, $props)` | `Astrolab::track(name, props)` | `astrolab.Track(ctx, name, props)` |
 | Named report | `Astrolab::report('daily-revenue')` | `Astrolab::report("daily-revenue")` | `astrolab.From(ctx).Report("daily-revenue")` |
-| Ad-hoc events | `Astrolab::events()` | `Astrolab::events()` | `astrolab.New()` |
+| Ad-hoc events | `Astrolab::events()`, or `Astrolab::events('order_paid')` for named events | `Astrolab::events()` | `astrolab.New()` |
 | Log source | `Astrolab::logs('nginx')` | `Astrolab::logs("nginx")` | `astrolab.OnLogs("nginx")` |
 | Funnel | `Astrolab::funnel([...])` | `Astrolab::funnel([...])` | `astrolab.Funnel(...)` |
 | Retention | `Astrolab::retention('e')` | `Astrolab::retention("e")` | `astrolab.Retention("e")` |
@@ -136,7 +136,7 @@ impl Report for DailyRevenue {
 ```
 
 ```rust
-astrolab::track("order_paid", props! { amount: 450, city: "Cairo" }).await?;
+Astrolab::track("order_paid", props! { amount: 45_000, city: "Cairo" }).await;
 
 let result = Astrolab::report("daily-revenue").between(from, to).get().await?;
 result.rows;              // Vec<Row>, or .typed::<RevenueRow>()? for a serde struct

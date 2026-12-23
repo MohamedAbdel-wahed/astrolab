@@ -36,7 +36,7 @@ final class CliTransport implements Transport
             throw new EngineUnavailable('The Astrolab engine binary is missing or not executable (check astrolab.engine.binary).');
         }
 
-        [$exit, $stdout] = ProcessRunner::run([$this->binary, ...$args], $stdin, $this->timeoutMs, $this->maxResponseBytes);
+        [$exit, $stdout, $stderr] = ProcessRunner::run([$this->binary, ...$args], $stdin, $this->timeoutMs, $this->maxResponseBytes);
 
         $decoded = trim($stdout) === '' ? [] : $this->decodeOutput($stdout);
 
@@ -48,6 +48,12 @@ final class CliTransport implements Transport
             throw new ProtocolError('Engine reported a failure without an error object.');
         }
         if ($exit !== 0) {
+            // The engine writes its failure envelope to stderr and leaves stdout empty.
+            $error = $this->stderrEnvelope($stderr);
+            if ($error !== null) {
+                throw ErrorMapper::fromErrorObject($error);
+            }
+
             throw new EngineUnavailable(sprintf('The Astrolab engine exited with status %d.', $exit));
         }
 
@@ -59,6 +65,34 @@ final class CliTransport implements Transport
         }
 
         return new Response($result, 'cli');
+    }
+
+    /**
+     * The error object of the last `{"ok":false,"error":{...}}` line on stderr. Anything else there
+     * is an operator log, which may name paths, and never reaches the caller.
+     *
+     * @return array<mixed>|null
+     */
+    private function stderrEnvelope(string $stderr): ?array
+    {
+        foreach (array_reverse(explode("\n", $stderr)) as $line) {
+            if (! str_starts_with($line, '{')) {
+                continue;
+            }
+
+            try {
+                $decoded = Json::decode($line);
+            } catch (ProtocolError) {
+                continue;
+            }
+
+            $error = $decoded['error'] ?? null;
+            if (($decoded['ok'] ?? null) === false && is_array($error) && is_string($error['code'] ?? null)) {
+                return $error;
+            }
+        }
+
+        return null;
     }
 
     /**

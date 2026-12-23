@@ -147,6 +147,19 @@ check1() {
     else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
   else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
 
+  # The Laravel Rust adapter is its own workspace, so nothing above compiles it.
+  if [ -f adapters/laravel-rust/Cargo.toml ]; then
+    if (cd adapters/laravel-rust && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings &&
+        cargo test --locked --no-fail-fast) >/tmp/ast-laravel-rust.log 2>&1; then
+      record "1h laravel-rust adapter" PASS "$(grep -hoE '[0-9]+ passed' /tmp/ast-laravel-rust.log | awk '{s+=$1} END{print s" tests"}')"
+    else record "1h laravel-rust adapter" FAIL "see /tmp/ast-laravel-rust.log"; fail=1; fi
+    if command -v cargo-deny >/dev/null 2>&1; then
+      if (cd adapters/laravel-rust && cargo deny check) >/tmp/ast-laravel-rust-deny.log 2>&1; then
+        record "1i laravel-rust supply chain" PASS ""
+      else record "1i laravel-rust supply chain" FAIL "see /tmp/ast-laravel-rust-deny.log"; fail=1; fi
+    else record "1i laravel-rust supply chain" SKIP "cargo install --root ./tools cargo-deny"; fi
+  else record "1h laravel-rust adapter" SKIP "no Laravel Rust adapter yet (phase 4)"; fi
+
   # Supply-chain gates (Constitution, Security Requirements item 4). Repo-local tools (A12).
   if command -v cargo-audit >/dev/null 2>&1; then
     if cargo audit >/tmp/ast-audit.log 2>&1; then record "1f cargo audit" PASS ""
