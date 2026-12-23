@@ -1,6 +1,8 @@
 //! The console commands the provider registers.
+mod doctor;
 mod install;
 
+pub(crate) use doctor::Doctor;
 pub(crate) use install::Install;
 
 use std::path::{Path, PathBuf};

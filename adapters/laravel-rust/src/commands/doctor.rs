@@ -1,0 +1,155 @@
+//! `astrolab:doctor`: what the adapter can check without the engine. Nothing is written, and no
+//! line holds an absolute path or a secret.
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+use astrolab::{
+    config::{Config, IpStrategy, SourceConfig},
+    error::SafeName,
+    paths::SourceDir,
+    redact::Redactor,
+};
+use laravel::{console::Console, console::clap, container::Inject};
+
+use super::{parse_mode, resolves_under};
+use crate::{Astrolab, Reports};
+
+enum Check {
+    Pass(String),
+    Warn(String),
+    Fail(String),
+}
+
+/// Check Astrolab's storage, sources, hash key and reports
+#[derive(clap::Parser)]
+#[command(name = "astrolab:doctor")]
+pub(crate) struct Doctor;
+
+#[laravel::console::command]
+impl Doctor {
+    async fn handle(
+        self,
+        console: &mut Console,
+        astrolab: Inject<Astrolab>,
+        reports: Inject<Reports>,
+    ) -> u8 {
+        let config = astrolab.config();
+        let mut checks = Vec::new();
+        storage(config, &laravel::config().app.public_path(""), &mut checks);
+        sources(config, &mut checks);
+        hash_key(config, &mut checks);
+        money(config, &mut checks);
+        let names = reports.names();
+        checks.push(match names.is_empty() {
+            true => Check::Warn("reports: none registered".to_owned()),
+            false => Check::Pass(format!("reports: {}", names.join(", "))),
+        });
+
+        let mut failures = 0;
+        for check in checks {
+            match check {
+                Check::Pass(line) => console.info(line),
+                Check::Warn(line) => console.warn(line),
+                Check::Fail(line) => {
+                    failures += 1;
+                    console.error(line);
+                }
+            }
+        }
+        if failures > 0 {
+            console.error(format!("doctor: {failures} failure(s)."));
+            return 1;
+        }
+        console.info("doctor: no failures.");
+        0
+    }
+}
+
+fn storage(config: &Config, public: &Path, checks: &mut Vec<Check>) {
+    let root = Path::new(&config.storage.root);
+    let Some(metadata) = fs::metadata(root).ok().filter(fs::Metadata::is_dir) else {
+        checks.push(Check::Fail(
+            "storage root: does not exist; run astrolab:install".to_owned(),
+        ));
+        return;
+    };
+    let actual = metadata.permissions().mode() & 0o777;
+    checks.push(match parse_mode(&config.storage.dir_mode) {
+        Some(expected) if expected == actual => Check::Pass(format!("storage mode: {actual:04o}")),
+        Some(expected) => Check::Fail(format!(
+            "storage mode: is {actual:04o}, expected {expected:04o}"
+        )),
+        None => Check::Fail("storage mode: storage.dir_mode is not an octal mode".to_owned()),
+    });
+    checks.push(match resolves_under(public, root) {
+        true => Check::Fail(
+            "storage placement: storage.root resolves under the web-served public directory"
+                .to_owned(),
+        ),
+        false => Check::Pass("storage placement: outside the public directory".to_owned()),
+    });
+}
+
+/// The core opens and lists each log directory, as a query would.
+fn sources(config: &Config, checks: &mut Vec<Check>) {
+    for (name, source) in &config.sources {
+        if !matches!(source, SourceConfig::Logs { .. }) {
+            continue;
+        }
+        let name = name.as_str();
+        let listed = SourceDir::open(config, name).and_then(|directory| directory.list());
+        checks.push(match listed {
+            Ok(_) => Check::Pass(format!("source {name}: base_dir readable")),
+            Err(_) => Check::Fail(format!(
+                "source {name}: base_dir does not exist or is not readable"
+            )),
+        });
+    }
+}
+
+/// Whether the key is usable is the core's decision.
+fn hash_key(config: &Config, checks: &mut Vec<Check>) {
+    let privacy = &config.ingest.privacy;
+    if privacy.ip_strategy != IpStrategy::Hash {
+        checks.push(Check::Pass(
+            "hash key: not needed (ip_strategy is not \"hash\")".to_owned(),
+        ));
+        return;
+    }
+    let variable = SafeName::from_bytes(privacy.hash_key_env.as_bytes());
+    let variable = variable.as_str();
+    if std::env::var_os(&privacy.hash_key_env).is_none_or(|value| value.is_empty()) {
+        checks.push(Check::Fail(format!(
+            "hash key: ip_strategy = \"hash\" but {variable} is not set; a bare hash of an IPv4 is trivially reversible"
+        )));
+        return;
+    }
+    let events = config
+        .sources
+        .iter()
+        .find(|(_, source)| matches!(source, SourceConfig::Events { .. }));
+    let refused = events.and_then(|(name, _)| Redactor::from_config(config, name.as_str()).err());
+    checks.push(match refused {
+        None => Check::Pass(format!("hash key: {variable} is set")),
+        Some(error) => Check::Fail(format!(
+            "hash key: {variable} is refused ({})",
+            error.code()
+        )),
+    });
+}
+
+fn money(config: &Config, checks: &mut Vec<Check>) {
+    for (name, source) in &config.sources {
+        let (SourceConfig::Events { money, .. }
+        | SourceConfig::Logs { money, .. }
+        | SourceConfig::Database { money, .. }) = source;
+        for (field, declared) in money {
+            checks.push(Check::Pass(format!(
+                "money {}.{}: {}, scale {} (integer minor units)",
+                name.as_str(),
+                field.as_str(),
+                SafeName::from_bytes(declared.currency.as_bytes()).as_str(),
+                declared.scale
+            )));
+        }
+    }
+}
