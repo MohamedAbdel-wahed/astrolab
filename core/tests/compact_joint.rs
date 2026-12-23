@@ -555,10 +555,12 @@ fn default_config(root: &str) -> Config {
     config
 }
 
-/// The default limits but for the time: these tests run a debug build on a shared machine.
+/// The default limits but for the time and the query slots: these tests run a debug build on a
+/// shared machine, beside other tests of this process.
 fn patient_config(root: &str) -> Config {
     let mut config = default_config(root);
     config.limits.timeout_ms = 600_000;
+    config.limits.max_concurrent_queries = 1000;
     config
 }
 

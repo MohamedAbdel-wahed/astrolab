@@ -7,6 +7,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
 ROOT=$PWD
 TOOLS=$ROOT/tools/bin
 export PATH=$TOOLS:$PATH
+# A query is refused, not queued, when the process already runs max_concurrent_queries = 4, so with
+# more test threads than that the conformance tests refuse each other.
+export RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
 
 
 

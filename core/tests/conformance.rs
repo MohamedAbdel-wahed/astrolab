@@ -10,7 +10,12 @@ use astrolab::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
+};
 #[derive(Deserialize)]
 struct Manifest {
     compare_meta: Vec<String>,
@@ -61,6 +66,11 @@ const SUPPORTED: &[&str] = &[
     "nginx_combined_request_time",
     "quantile",
     "quantile_linear_r7",
+    "retention",
+    "day_partitions",
+    "retention_first_ever",
+    "retention_look_ahead",
+    "retention_censoring",
 ];
 fn compare(a: &Value, b: &Value, relative: f64, absolute: f64, path: &str) -> Result<(), String> {
     match (a, b) {
@@ -118,7 +128,15 @@ fn run(root: &Path, m: &Manifest, f: &Fixture) -> Result<bool, String> {
     // Absolute fixtures without now use a fixed late instant too; no wall clock enters a fixture.
     let clock = FixedClock::parse(now.map(String::as_str).unwrap_or("2027-01-01T00:00:00Z"))
         .map_err(|e| e.to_string())?;
-    let config = Config::default();
+    let mut config = Config::default();
+    // Tests run in parallel and share the process-wide query slots.
+    config.limits.max_concurrent_queries = 1000;
+    if f.requires.iter().any(|tag| tag == "day_partitions") {
+        let store = Store::new(&dir.join("input/events.ndjson"))?;
+        config.storage.root = store.0.to_str().ok_or("store path")?.to_owned();
+        let plan = plan::build(&spec, &config, &clock).map_err(|e| e.to_string())?;
+        return check(m, f, &dir, &plan);
+    }
     let (source, file) = match &spec.source {
         Source::Events { name } => (
             name.clone().unwrap_or(Ident::new("events").unwrap()),
@@ -131,8 +149,43 @@ fn run(root: &Path, m: &Manifest, f: &Fixture) -> Result<bool, String> {
         SourceDir::open_dir(source, &dir.join("input"), &file).map_err(|e| e.to_string())?;
     let plan = plan::build_with_input(&spec, &config, &clock, Input::Flat(input))
         .map_err(|e| e.to_string())?;
+    check(m, f, &dir, &plan)
+}
+/// A configured store holding a fixture's events, partitioned by the UTC day of `ts`.
+struct Store(PathBuf);
+impl Store {
+    fn new(input: &Path) -> Result<Self, String> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "conformance-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let store = Self(root);
+        let text = fs::read_to_string(input).map_err(|e| e.to_string())?;
+        for line in text.lines() {
+            let event: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+            let day = event["ts"].as_str().and_then(|ts| ts.get(..10));
+            let dir = store.0.join(format!("events/raw/dt={}", day.ok_or("ts")?));
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("events.ndjson"))
+                .and_then(|mut file| writeln!(file, "{line}"))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(store)
+    }
+}
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn check(m: &Manifest, f: &Fixture, dir: &Path, plan: &plan::Plan) -> Result<bool, String> {
     let actual = serde_json::to_value(
-        exec::execute(&plan, CancellationToken::default(), None).map_err(|e| e.to_string())?,
+        exec::execute(plan, CancellationToken::default(), None).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     let expected: Value =
@@ -214,6 +267,9 @@ fixtures! {
     relative_dst => "relative-window-dst-spring-forward",
     sliding_evasion => "threshold-sliding-evasion",
     tumbling_evasion => "threshold-tumbling-misses-evasion",
+    retention_first_ever => "retention-first-ever",
+    retention_censored => "retention-censored",
+    retention_dst_cairo => "retention-dst-cairo",
 }
 
 #[test]

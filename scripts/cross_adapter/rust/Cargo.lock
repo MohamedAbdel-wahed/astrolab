@@ -205,10 +205,19 @@ name = "astrolab-laravel"
 version = "0.1.0"
 dependencies = [
  "astrolab",
+ "astrolab-laravel-macros",
  "laravel-rust",
  "serde",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "astrolab-laravel-macros"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

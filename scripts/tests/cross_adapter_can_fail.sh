@@ -6,14 +6,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ast-cross-test.XXXXXX") || exit 2
 trap 'rm -rf "$WORK"' EXIT
 
-# breaker <name> <sed expression>: a CA_WRAP_* program.
+# breaker <name> <sed expression> [sed expression over the daemon only]: a CA_WRAP_* program.
 breaker() {
-  printf '#!/usr/bin/env bash\n"$@" | sed -e %q\n' "$2" >"$WORK/$1"
+  printf '#!/usr/bin/env bash\nextra=%q\n[ "$CA_MODE" = daemon ] || extra=\n"$@" | sed -e %q -e "$extra"\n' \
+    "${3:-}" "$2" >"$WORK/$1"
   chmod +x "$WORK/$1"
 }
-# PHP given a different bucket, one money string altered in Go, another error code from Rust.
-breaker php 's/"bucket":"day"/"bucket":"hour"/'
-breaker go 's/"9007199254740995"/"9007199254740994"/'
+# PHP given a different bucket and, over the daemon only, other retention counts; one money string
+# and the retention censoring flag altered in Go; another error code from Rust.
+breaker php 's/"bucket":"day"/"bucket":"hour"/' 's/"returned":/"returned":1/g'
+breaker go 's/"9007199254740995"/"9007199254740994"/;s/"censored":true/"censored":false/g'
 breaker rust 's/"source_unknown"/"io_error"/'
 
 if CA_WRAP_PHP=$WORK/php CA_WRAP_GO=$WORK/go CA_WRAP_RUST=$WORK/rust \
@@ -24,6 +26,7 @@ if CA_WRAP_PHP=$WORK/php CA_WRAP_GO=$WORK/go CA_WRAP_RUST=$WORK/rust \
 fi
 status=0
 for line in 'FAIL spec daily-revenue:' 'FAIL result money-beyond-2-53:' 'FAIL error error-source-unknown:' \
+  'FAIL result retention-censored:' 'FAIL daemon retention-first-ever:' \
   'PASS spec funnel-checkout:' 'PASS result funnel-three-step:'; do
   grep -q "^$line" "$WORK/log" || { echo "FAIL: no line \"$line\""; status=1; }
 done

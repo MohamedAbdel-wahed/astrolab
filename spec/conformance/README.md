@@ -28,7 +28,8 @@ fixtures/<name>/
 
 Tags in use: `aggregate`, `funnel`, `retention`, `threshold`, `events`, `logs`, `ndjson`,
 `nginx_combined_request_time`, `bucket_day`, `sum`, `quantile`, `quantile_linear_r7`, `group_by`,
-`order_by`, `limit`, `funnel_ordered`, `funnel_within`, `skip_malformed_lines`. New tags are added
+`order_by`, `limit`, `funnel_ordered`, `funnel_within`, `skip_malformed_lines`, `day_partitions`,
+`retention_first_ever`, `retention_look_ahead`, `retention_censoring`. New tags are added
 here when a fixture introduces one.
 
 ## Source binding (how the harness maps `spec.source` to `input/`)
@@ -42,6 +43,11 @@ The harness builds a throwaway config per fixture; no paths appear in the spec.
 | `{"kind":"logs","name":N}` | `input/N.log` with the parser named in the fixture README |
 
 Only the single bound file is read; no rotation, no globbing.
+
+A fixture that requires `day_partitions` is instead stored as the engine stores events: each line of
+`input/events.ndjson` goes, in order, to `events/raw/dt=<UTC day of ts>/events.ndjson`, and the
+configured store is queried. Retention needs this, because it reads history before the window. Its
+`rows_scanned` counts the lines of the days from `time.from` to the end of the look-ahead.
 
 ### nginx parser fields
 

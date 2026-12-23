@@ -1,0 +1,161 @@
+# A pushed tag vX.Y.Z builds the engine and prepares a DRAFT release, which a person publishes.
+# See docs/RELEASING.md. The build has no write token and no signing identity: only `sign` can ask
+# for one, and only `publish` can write to the repository.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Tag matches the version and is on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(bash scripts/release/check-tag.sh "$TAG")
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+  gates:
+    name: Gates
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Build ${{ matrix.arch }}
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" zig cargo-zigbuild
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      # No build cache: a release is built from the sources alone.
+      - env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/release/build.sh "$ARCH-unknown-linux-musl" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    name: Smoke test ${{ matrix.arch }}
+    needs: [guard, build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-${{ matrix.arch }}
+          path: dist
+      - env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: bash scripts/release/smoke.sh "dist/astrolab-$VERSION-linux-$ARCH" "$VERSION"
+
+  sign:
+    name: Checksums, signatures and provenance
+    needs: [guard, gates, build, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # the OIDC token cosign and the attestation are signed with
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" cosign
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      - env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: bash scripts/release/package.sh dist "$VERSION"
+      - name: Sign with cosign (keyless), then verify as a user would
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          identity="https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/$TAG"
+          for file in astrolab-* SHA256SUMS; do
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" \
+              --certificate-identity "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$file"
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Draft release
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to create the draft
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --draft --verify-tag --title "Astrolab $TAG" \
+            --notes "Static Linux binaries (x86_64, aarch64). Verify a download as described in docs/RELEASING.md."

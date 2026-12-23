@@ -61,6 +61,19 @@ requires = ["threshold", "events", "ndjson", "threshold_sliding", "ingest_seq_ti
 path = "fixtures/threshold-tumbling-misses-evasion"
 requires = ["threshold", "events", "ndjson", "threshold_tumbling"]
 
+[[fixture]]
+path = "fixtures/retention-first-ever"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_first_ever", "retention_look_ahead"]
+
+[[fixture]]
+path = "fixtures/retention-censored"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_censoring", "frozen_clock"]
+now = "2026-11-10T12:00:00Z"   # frozen clock, decision A10
+
+[[fixture]]
+path = "fixtures/retention-dst-cairo"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_look_ahead", "timezone_dst", "timezone_offset"]
+
 # Capability tags an adapter may declare unsupported, with the consequence of doing so.
 # An adapter skipping a tag must say so in its README; an undeclared skip fails CI.
 [capabilities]
@@ -69,6 +82,10 @@ events      = "required"
 logs        = "required"
 funnel      = "required"
 retention   = "required"
+day_partitions = "required — the harness stores input/events.ndjson partitioned by the UTC day of ts"
+retention_first_ever = "required — cohorts are first-ever occurrences (D12)"
+retention_look_ahead = "required — returns are read past time.to (D13)"
+retention_censoring  = "required — unfinished offset days leave the denominator (D14)"
 threshold   = "required"
 database    = "optional — gated behind the sqlx cargo feature"
 parquet     = "required once compaction lands (Phase 2)"

@@ -1,0 +1,11 @@
+{"ts":"2026-11-02T09:00:00Z","event":"session_start","user_id":"c1"}
+{"ts":"2026-11-02T10:00:00Z","event":"session_start","user_id":"c2"}
+{"ts":"2026-11-03T09:00:00Z","event":"session_start","user_id":"c1"}
+{"ts":"2026-11-03T10:00:00Z","event":"session_start","user_id":"c5"}
+{"ts":"2026-11-07T09:00:00Z","event":"session_start","user_id":"c6"}
+{"ts":"2026-11-08T09:00:00Z","event":"session_start","user_id":"c6"}
+{"ts":"2026-11-09T09:00:00Z","event":"session_start","user_id":"c1"}
+{"ts":"2026-11-09T10:00:00Z","event":"session_start","user_id":"c3"}
+{"ts":"2026-11-09T11:00:00Z","event":"session_start","user_id":"c4"}
+{"ts":"2026-11-10T08:00:00Z","event":"session_start","user_id":"c3"}
+{"ts":"2026-11-10T09:00:00Z","event":"session_start","user_id":"c5"}

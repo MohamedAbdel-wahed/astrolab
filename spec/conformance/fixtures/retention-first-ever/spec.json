@@ -1,0 +1,26 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "from": "2026-11-02T00:00:00Z",
+    "to": "2026-11-05T00:00:00Z"
+  },
+  "query": {
+    "kind": "retention",
+    "cohort_event": "signup",
+    "return_event": "login",
+    "identity": "user_id",
+    "cohort_bucket": "day",
+    "offsets": [
+      1,
+      3
+    ],
+    "filter": {
+      "field": "plan",
+      "op": "eq",
+      "value": "pro"
+    }
+  }
+}
