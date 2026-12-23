@@ -8,8 +8,7 @@ use std::{
 };
 
 use astrolab_laravel::{
-    AstrolabConfig, AstrolabServiceProvider, Ident, Query, Report,
-    core::config::{IpStrategy, SourceConfig},
+    AstrolabConfig, AstrolabServiceProvider, Ident, Query, Report, core::config::IpStrategy,
     report, reports,
 };
 use laravel::testing::MakesConsoleRequests;
@@ -81,14 +80,14 @@ async fn run(app: &Application, command: &str) -> (u8, String) {
     (result.exit_code(), text)
 }
 
-/// Only the source under `storage/logs`, which the test can create.
+/// The two sources under `storage/logs`, which the test can create.
 fn local_sources(config: &mut AstrolabConfig) {
-    let nginx = Ident::new("nginx").unwrap();
-    config.core.sources.remove(&nginx);
-    config
-        .core
-        .sources
-        .retain(|_, source| !matches!(source, SourceConfig::Database { .. }));
+    let documented = astrolab_laravel::core::config::Config::default().sources;
+    for name in ["app_log", "app_log_json"] {
+        let name = Ident::new(name).unwrap();
+        let source = documented[&name].clone();
+        config.core.sources.insert(name, source);
+    }
 }
 
 fn files_under(dir: &Path) -> Vec<(PathBuf, u32)> {
@@ -370,4 +369,16 @@ async fn doctor_runs_the_checks_it_shares_with_the_engine() {
         assert!(text.contains(wanted), "{wanted}: {text}");
     }
     assert!(!text.contains(base.0.to_str().unwrap()), "{text}");
+}
+
+#[laravel::test]
+async fn a_fresh_application_passes_its_own_doctor() {
+    let base = Base::new();
+    let app = base.app(|_| {});
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+
+    let (code, text) = run(&app, "astrolab:doctor").await;
+
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("source "), "{text}");
 }

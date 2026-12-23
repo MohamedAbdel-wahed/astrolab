@@ -64,22 +64,33 @@ The provider registers these:
 an export directory inside it. A `storage.root` that is a link or that the application also uses, and
 an export directory elsewhere, are left as they are.
 
-`astrolab:doctor` does not repeat the engine's checks of ownership, hard links, containment and
-limits. It fails when a configured log directory is missing, so remove the sources you do not have,
-such as the default `nginx` one:
+`astrolab:doctor` runs the engine doctor's checks of storage modes, ownership, hard links, path
+containment, database sources and limits, and adds the public directory, the log sources, the hash
+key, money fields and the reports.
+
+## Log sources
+
+No log source is configured by default, because where an application's logs are is not something
+a package can know. `events`, the store `track()` writes to, is there. Add what you have; this adds
+nginx, with the core's documented settings (`/var/log/nginx/access.log*` with `$request_time`):
 
 ```rust,no_run
-use astrolab_laravel::{AstrolabConfig, Ident};
+use astrolab_laravel::{AstrolabConfig, Ident, core::config::Config};
 use laravel::foundation::Application;
 
 let app = Application::configure()
     .with_config(|config, _| {
-        let astrolab = config.section_mut::<AstrolabConfig>();
-        astrolab.core.storage.root = "storage/astrolab".to_owned();
-        astrolab.core.sources.remove(&Ident::new("nginx").unwrap());
+        let nginx = Ident::new("nginx").unwrap();
+        let documented = Config::default().sources[&nginx].clone();
+        config.section_mut::<AstrolabConfig>().core.sources.insert(nginx, documented);
     })
     .create();
 ```
+
+`Config::default().sources` also has `app_log_json`, which reads JSON lines with `time`, `severity`,
+`logger` and `msg` fields from `storage/logs/app*.ndjson`; check that your logging channel writes
+that shape. To read a format or place of your own, insert a `core::config::SourceConfig::Logs`. `astrolab:doctor` fails when a configured log directory is
+missing.
 
 ## Configuration
 
