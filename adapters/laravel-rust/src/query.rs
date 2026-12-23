@@ -6,10 +6,13 @@ use std::{fmt, sync::Arc};
 
 use astrolab::{
     config::{Config, SourceConfig},
+    export,
     spec::{self, *},
 };
 
-use crate::{Astrolab, Error, IntoScalar, IntoSeconds, QueryResult, Reports};
+use laravel::container::Inject;
+
+use crate::{Astrolab, Error, ExportResult, IntoScalar, IntoSeconds, QueryResult, Reports};
 
 /// A comparison operator taking one value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,7 +665,7 @@ impl Query {
         })
     }
 
-    /// Sets the spec's output. A file output cannot be run with [`Query::get`].
+    /// Sets the spec's output. A file output is run with [`Query::export`], not [`Query::get`].
     pub fn output(self, output: Output) -> Self {
         self.set(move |state| state.output = Some(output.clone()))
     }
@@ -704,6 +707,29 @@ impl Query {
     ///
     /// Panics outside an application context, as `laravel::resolve` does.
     pub async fn get(&self) -> Result<QueryResult, Error> {
+        let (astrolab, spec) = self.built().await?;
+        astrolab.execute(spec).await
+    }
+
+    /// Runs the query and writes the answer to `filename` under `storage.export_dir`. The
+    /// extension picks the format (`.csv` or `.ndjson`). A file that is there already is left
+    /// alone, unless an earlier [`Query::output`] set `overwrite`.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context, as `laravel::resolve` does.
+    pub async fn export(&self, filename: &str) -> Result<ExportResult, Error> {
+        let (astrolab, mut spec) = self.built().await?;
+        let (compression, overwrite) = export::file_output(&spec)
+            .map_or((Compression::None, false), |output| {
+                (output.compression, output.overwrite)
+            });
+        spec.output = Some(export::output_for(filename, compression, overwrite)?);
+        astrolab.export(spec).await
+    }
+
+    /// The service and the validated spec, with a named report looked up.
+    async fn built(&self) -> Result<(Inject<Astrolab>, Spec), Error> {
         let astrolab = laravel::resolve::<Astrolab>()
             .await
             .map_err(|_| Error::NotRegistered)?;
@@ -718,7 +744,7 @@ impl Query {
             query = query.resolved(&reports)?;
         }
         let spec = query.to_spec(astrolab.config())?;
-        astrolab.execute(spec).await
+        Ok((astrolab, spec))
     }
 }
 
