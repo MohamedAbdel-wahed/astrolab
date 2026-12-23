@@ -302,3 +302,21 @@ func TestQueryValueIsReusable(t *testing.T) {
 		t.Error("GroupBy did not apply to the derived query")
 	}
 }
+
+func TestThresholdAcceptsTheSymbolsOfThePHPAdapter(t *testing.T) {
+	for symbol, want := range map[string]string{">=": "gte", ">": "gt", "<=": "lte", "<": "lt", "gte": "gte", "lt": "lt"} {
+		spec, err := astrolab.New().Count("n").Threshold(1, symbol).PerMinutes(1).LastDays(1).Spec()
+		if err != nil {
+			t.Errorf("%s: %v", symbol, err)
+			continue
+		}
+		if got := spec["query"].(map[string]any)["op"]; got != want {
+			t.Errorf("%s: op %v, want %s", symbol, got, want)
+		}
+	}
+	for _, refused := range []string{"=", "==", "!=", "eq", ""} {
+		if astrolab.New().Count("n").Threshold(1, refused).Err() == nil {
+			t.Errorf("%q was accepted", refused)
+		}
+	}
+}
