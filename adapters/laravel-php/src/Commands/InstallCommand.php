@@ -32,7 +32,14 @@ final class InstallCommand extends Command
         // (umask is process-global; decision A14).
         $root = $settings->path((string) $settings->get('storage.root', 'storage/astrolab'));
         $mode = $this->mode((string) $settings->get('storage.dir_mode', '0750'));
-        foreach ([$root, $settings->path((string) $settings->get('storage.export_dir', $root.'/exports')), dirname($settings->binary())] as $dir) {
+        $dirs = [$root, $settings->path((string) $settings->get('storage.export_dir', $root.'/exports'))];
+        // The binary's directory is Astrolab's own only inside the storage root. Elsewhere it may
+        // be one like /usr/local/bin, whose permissions are not ours to change.
+        $binaryDir = dirname($settings->binary());
+        if ($this->isWithin($root, $binaryDir)) {
+            $dirs[] = $binaryDir;
+        }
+        foreach ($dirs as $dir) {
             if (! is_dir($dir) && ! Quiet::call(static fn () => mkdir($dir, $mode, true)) && ! is_dir($dir)) {
                 $this->components->error('Could not create a storage directory.');
                 $failed = true;
@@ -153,6 +160,13 @@ final class InstallCommand extends Command
     private function mode(string $octal, int $fallback = 0750): int
     {
         return preg_match('/^0?[0-7]{3}$/D', $octal) === 1 ? (int) octdec($octal) : $fallback;
+    }
+
+    /** Whether $path is $root or inside it, as written: neither has to exist. `..` never counts as inside. */
+    private function isWithin(string $root, string $path): bool
+    {
+        return ! in_array('..', explode('/', $path), true)
+            && str_starts_with(rtrim($path, '/').'/', rtrim($root, '/').'/');
     }
 
     private function isUnderPublic(string $path): bool

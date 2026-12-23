@@ -314,3 +314,22 @@ it('ships a config that mirrors every top-level key of docs/configuration.md', f
         ->and($config['sources']['events']['money']['amount'])->toBe(['currency' => 'EGP', 'scale' => 2])
         ->and($config['dashboard']['enabled'])->toBeFalse();
 });
+
+it('leaves the directory of an engine binary outside storage alone when installing', function (string $suffix) {
+    $shared = sys_get_temp_dir().'/astrolab-shared-'.getmypid();
+    @mkdir($shared, 0755, true);
+    chmod($shared, 0755);
+    file_put_contents($shared.'/astrolab', "#!/bin/sh\n");
+    chmod($shared.'/astrolab', 0755);
+    $root = (string) config('astrolab.storage.root');
+    config()->set('astrolab.engine.binary', ($suffix === '' ? $shared : $root.'/../'.basename($shared)).'/astrolab');
+
+    try {
+        $this->artisan('astrolab:install', ['--no-publish' => true])->assertSuccessful();
+        clearstatcache();
+        expect(fileperms($shared) & 0777)->toBe(0755);
+    } finally {
+        unlink($shared.'/astrolab');
+        rmdir($shared);
+    }
+})->with(['absolute path' => '', 'path that climbs out of storage' => 'climb']);
