@@ -115,7 +115,7 @@ func TestReproducesReferenceSpecs(t *testing.T) {
 		expectSameSpec(t, astrolab.OnLogs("nginx").
 			Quantile("request_time", 0.95, "p95_request_time").
 			Count("requests").
-			GroupByAs("path", "endpoint").
+			GroupBy("endpoint").
 			OrderBy("p95_request_time", "desc").
 			Limit(10).
 			Between("2026-12-03T00:00:00Z", to),
@@ -128,7 +128,7 @@ func TestReproducesReferenceSpecs(t *testing.T) {
 			Named("nginx-error-rate").
 			Count("requests").
 			Select(astrolab.Measure{As: "errors", Fn: "count", Where: &errors}).
-			GroupByAs("path", "endpoint").
+			GroupBy("endpoint").
 			OrderBy("errors", "desc").
 			Between("2026-12-03T00:00:00Z", to).
 			Bucket("none"),
@@ -141,8 +141,9 @@ func TestReproducesReferenceSpecs(t *testing.T) {
 			Count("failed_logins").
 			GroupBy("remote_addr").
 			PerMinutes(10).
+			Sliding().
 			Threshold(20, "gte").
-			OrderBy("failed_logins", "desc").
+			OrderBy("peak", "desc").
 			Between("2026-12-03T00:00:00Z", to),
 			"security-failed-logins")
 	})
