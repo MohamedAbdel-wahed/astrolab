@@ -8,6 +8,7 @@ trap 'rm -rf "$TMP"' EXIT
 FAILS=0
 mkdir -p "$TMP/scripts/release" "$TMP/scripts/tests"
 cp "$HERE/gates.sh" "$TMP/scripts/release/"
+cp "$HERE/../go-toolchain.sh" "$TMP/scripts/"
 for suite in cross_adapter daemon_kill crash_recovery concurrency; do
   printf 'exit 0\n' >"$TMP/scripts/tests/${suite}_can_fail.sh"
 done

@@ -139,7 +139,7 @@ downloaded module source.
 | --- | --- | --- |
 | Module | `go.laravel.com` (repository `github.com/laravel/go-framework`) | `go list -m -json go.laravel.com` |
 | Pinned version | **v0.5.0**, published 2026-12-22T15:41:27Z, the newest of v0.1.0 to v0.5.0 | `go list -m -versions` |
-| Minimum Go | **1.27** (the module's `go` directive); our `go.mod` is `go 1.27`, no `toolchain` line | module `go.mod` |
+| Minimum Go | **1.27** (the module's `go` directive); our `go.mod` is `go 1.27`, no `toolchain` line (our checks use the release in `scripts/go-toolchain.sh`) | module `go.mod` |
 | Checksum | `h1:8pAtge+R/mC6fsnNLICR2lWinGjIU8M8cO/s+qmJHE8=` | `adapters/go/go.sum` |
 | Documentation | <https://laravel.com/go/docs/packages/full.md>, `services.md`, `console/full.md`, `scheduling.md`, `configuration.md`, `lifecycle.md`, `queues.md`, `testing/full.md`, `cache.md`, `context.md`, `logging.md` under <https://laravel.com/go/docs/> | |
 
