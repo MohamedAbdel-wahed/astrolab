@@ -6,7 +6,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use astrolab_laravel::{Astrolab, AstrolabServiceProvider, Ident, core::config::SourceConfig};
+use astrolab_laravel::{
+    Astrolab, AstrolabConfig, AstrolabServiceProvider, Ident, core::config::SourceConfig,
+};
 use laravel::testing::prelude::*;
 
 /// An application whose base path is a fresh directory, unrelated to the working directory.
@@ -23,6 +25,15 @@ fn create() -> Application {
         .for_testing(base)
         .with_providers(|providers| {
             providers.add(AstrolabServiceProvider::default());
+        })
+        .with_config(|config, _| {
+            let documented = astrolab_laravel::core::config::Config::default().sources;
+            let astrolab = config.section_mut::<AstrolabConfig>();
+            for name in ["app_log", "nginx"] {
+                let name = Ident::new(name).unwrap();
+                let source = documented[&name].clone();
+                astrolab.core.sources.insert(name, source);
+            }
         })
         .create()
 }

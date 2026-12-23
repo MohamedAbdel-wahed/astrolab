@@ -244,6 +244,10 @@ weaker there, and the project states this rather than claiming parity:
   exceeding it aborts the query at the next batch check, but a single batch's peak is not
   prevented.
 
+On every transport, `max_memory_mb` counts what the core reserves, not the process's resident size:
+decoding one full compacted part with many properties per event grew the process by about 222 MiB
+while 174 MiB was reserved. Leave headroom in a container.
+
 Operators needing hard enforcement run the daemon and point the Rust adapter at it via the same
 socket client the PHP and Go adapters use — supported, and documented as the hard-limit
 deployment. This is an honest trade of the brief's "no subprocess, no socket" requirement
@@ -286,8 +290,8 @@ asserts the resulting modes under `umask 077`.
   tampered download never leaves a runnable binary.
 - **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
   the command to run; it is not resolved silently.
-- The signing method (cosign keyless vs minisign) is an open decision recorded in
-  `docs/upstream-versions.md`; neither tool is currently installed locally.
+- Releases are signed with cosign, keyless, through GitHub OIDC (decision D4); `docs/RELEASING.md`
+  shows how to verify a download.
 - If verification fails, the adapter refuses to run and says so. There is no "continue without
   verification" flag, because a flag like that is the only thing an attacker needs.
 

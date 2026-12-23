@@ -614,3 +614,35 @@ fn numeric_bounds_do_not_round_invalid_values_into_valid_ones() {
         );
     }
 }
+
+/// A spec built in code never went through the parser, so `validate` has to apply the same bounds.
+#[test]
+fn validate_applies_the_parsers_bounds_to_a_spec_built_in_code() {
+    let mut wire = base();
+    wire["limits"] = json!({"timeout_ms": 1000});
+    let spec = from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    spec.validate().unwrap();
+
+    let refused = |what: &str, change: &dyn Fn(&mut astrolab::spec::Spec)| {
+        let mut changed = spec.clone();
+        change(&mut changed);
+        assert!(changed.validate().is_err(), "{what} was accepted");
+    };
+    refused("timeout_ms 0", &|s| {
+        s.limits.as_mut().unwrap().timeout_ms = Some(0);
+    });
+    refused("timeout_ms above the bound", &|s| {
+        s.limits.as_mut().unwrap().timeout_ms = Some(3_600_001);
+    });
+    refused("a file name with a directory", &|s| {
+        s.output = Some(astrolab::spec::Output::Csv {
+            filename: "../x.csv".to_owned(),
+            compression: astrolab::spec::Compression::None,
+            overwrite: false,
+        });
+    });
+    refused("limit 0", &|s| match &mut s.query {
+        astrolab::spec::Query::Aggregate(q) => q.limit = Some(0),
+        _ => panic!("the base spec is an aggregate"),
+    });
+}

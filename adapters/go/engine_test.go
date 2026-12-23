@@ -343,8 +343,6 @@ func TestEngineErrorsAreTypedThroughBothTransports(t *testing.T) {
 		for code, err := range map[string]error{
 			astrolab.CodeSourceUnknown: query(january(astrolab.OnLogs("nope").Count("n"))),
 			"spec_invalid":             invalid,
-			astrolab.CodeFirstSeenUnavailable: query(january(astrolab.Retention("signup").
-				Identity("user_id").Daily().Days(1))),
 		} {
 			var engine *astrolab.EngineError
 			if !errors.As(err, &engine) || engine.Code != code {
@@ -357,6 +355,25 @@ func TestEngineErrorsAreTypedThroughBothTransports(t *testing.T) {
 			if code == astrolab.CodeSourceUnknown && engine.Details["source"] != "nope" {
 				t.Errorf("%s: details %v", transport, engine.Details)
 			}
+		}
+	}
+}
+
+func TestEngineRetentionAnswersWithoutACompaction(t *testing.T) {
+	i := install(t)
+	clients := i.both(t)
+	send(t, clients["cli"],
+		tracked{"signup", astrolab.Props{"ts": noon, "user_id": 1}},
+		tracked{"signup", astrolab.Props{"ts": noon, "user_id": 2}})
+	for transport, client := range clients {
+		ctx := client.Context()
+		result, err := astrolab.From(ctx).Get(ctx, january(astrolab.Retention("signup").
+			Identity("user_id").Daily().Days(0)))
+		if err != nil {
+			t.Fatalf("%s: %v", transport, err)
+		}
+		if len(result.Rows) != 1 || result.Rows[0]["cohort_size"] != int64(2) || result.Rows[0]["returned"] != int64(2) {
+			t.Errorf("%s: rows %v", transport, result.Rows)
 		}
 	}
 }

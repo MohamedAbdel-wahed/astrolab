@@ -5,12 +5,13 @@ mod common;
 
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use astrolab_laravel::{
-    Astrolab, AstrolabConfig,
+    Astrolab,
     core::{
         clock::FixedClock,
         config::SourceConfig,
@@ -92,9 +93,27 @@ async fn every_conformance_fixture_passes_through_the_adapter(app: Application) 
         let spec = from_slice(&fs::read(dir.join("spec.json")).unwrap()).unwrap();
 
         let storage = TempDir::new(name);
-        let mut config = AstrolabConfig::default();
+        let mut config = common::example_config();
         config.core.storage.root = storage.0.to_str().unwrap().to_owned();
+        let by_day = entry["requires"]
+            .as_array()
+            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("day_partitions")));
         match &spec.source {
+            Source::Events { .. } if by_day => {
+                let input = fs::read_to_string(dir.join("input/events.ndjson")).unwrap();
+                for line in input.lines() {
+                    let event: Value = serde_json::from_str(line).unwrap();
+                    let day = &event["ts"].as_str().unwrap()[..10];
+                    let partition = storage.0.join(format!("events/raw/dt={day}"));
+                    fs::create_dir_all(&partition).unwrap();
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(partition.join("events.ndjson"))
+                        .and_then(|mut file| writeln!(file, "{line}"))
+                        .unwrap();
+                }
+            }
             Source::Events { .. } => {
                 let window = config.core.resolve_window(&spec.time, &clock).unwrap();
                 let from = serde_json::to_value(window.from).unwrap();
@@ -168,7 +187,7 @@ async fn every_conformance_fixture_passes_through_the_adapter(app: Application) 
         passed += 1;
     }
     assert_eq!(
-        passed, 11,
+        passed, 14,
         "a fixture was added or removed; update this test deliberately"
     );
 }

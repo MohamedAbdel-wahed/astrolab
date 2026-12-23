@@ -59,27 +59,69 @@ The provider registers these:
 | `astrolab:install` | Creates the storage and export directories with `storage.dir_mode`, prints the `.env` keys and a `with_config` snippet. Publishes nothing. |
 | `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
 | `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
+| `astrolab:compact` | Moves raw events into Parquet parts and says what it did. Succeeds when there is nothing to do; fails when another compaction is running. On `SIGINT` or `SIGTERM` it stops at a safe point, keeps what it committed and exits 130. |
 
 `astrolab:install` changes the permissions only of a directory it created, of `storage.root`, and of
 an export directory inside it. A `storage.root` that is a link or that the application also uses, and
 an export directory elsewhere, are left as they are.
 
-`astrolab:doctor` does not repeat the engine's checks of ownership, hard links, containment and
-limits. It fails when a configured log directory is missing, so remove the sources you do not have,
-such as the default `nginx` one:
+`astrolab:doctor` runs the engine doctor's checks of storage modes, ownership, hard links, path
+containment, database sources and limits, and adds the public directory, the log sources, the hash
+key, money fields and the reports.
+
+## Log sources
+
+No log source is configured by default, because where an application's logs are is not something
+a package can know. `events`, the store `track()` writes to, is there. Add what you have; this adds
+nginx, with the core's documented settings (`/var/log/nginx/access.log*` with `$request_time`):
 
 ```rust,no_run
-use astrolab_laravel::{AstrolabConfig, Ident};
+use astrolab_laravel::{AstrolabConfig, Ident, core::config::Config};
 use laravel::foundation::Application;
 
 let app = Application::configure()
     .with_config(|config, _| {
-        let astrolab = config.section_mut::<AstrolabConfig>();
-        astrolab.core.storage.root = "storage/astrolab".to_owned();
-        astrolab.core.sources.remove(&Ident::new("nginx").unwrap());
+        let nginx = Ident::new("nginx").unwrap();
+        let documented = Config::default().sources[&nginx].clone();
+        config.section_mut::<AstrolabConfig>().core.sources.insert(nginx, documented);
     })
     .create();
 ```
+
+`Config::default().sources` also has `app_log_json`, which reads JSON lines with `time`, `severity`,
+`logger` and `msg` fields from `storage/logs/app*.ndjson`; check that your logging channel writes
+that shape. To read a format or place of your own, insert a `core::config::SourceConfig::Logs`. `astrolab:doctor` fails when a configured log directory is
+missing.
+
+## Schedule
+
+Nothing is scheduled by default. With `ASTROLAB_SCHEDULE=true` (or `astrolab.schedule = true`) the
+provider adds `astrolab:compact`, daily at 03:00 UTC, without overlapping. That takes a cache lock:
+use a cache store that every scheduler process shares, not the in-memory one. There is no
+`astrolab:aggregate` or `astrolab:prune` yet.
+
+## Export
+
+```rust,no_run
+# use astrolab_laravel::{Astrolab, Error};
+# async fn export() -> Result<(), Error> {
+let written = Astrolab::events()
+    .events("order_paid")
+    .sum("amount")
+    .group_by("city")
+    .last_days(30)
+    .export("revenue.csv")
+    .await?;
+println!("{} rows in {}", written.rows_written, written.filename);
+# Ok(())
+# }
+```
+
+The file goes under `storage.export_dir` (`storage/astrolab/exports`), by the engine's rules: the
+name is a plain file name, never a path; the extension picks `.csv` or `.ndjson`; the file appears
+complete or not at all, with mode 0640; and an existing file is refused with
+`Error::ExportTargetExists` unless `output(..)` set `overwrite`. Parquet and compression return
+`Error::ExportUnsupported`.
 
 ## Configuration
 
@@ -93,6 +135,7 @@ your application's `with_config` through `config.section_mut::<AstrolabConfig>()
 | `ASTROLAB_HASH_KEY` | Secret for hashing, read by the core |
 | `ASTROLAB_TIMEOUT_MS`, `ASTROLAB_MAX_MEMORY_MB` | Query time and memory ceilings |
 | `ASTROLAB_MAX_ROWS_SCANNED`, `ASTROLAB_MAX_RESULT_ROWS` | Query size ceilings |
+| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` (default `false`) |
 
 Relative storage and log directories are resolved against the application's base path
 (`APP_BASE_PATH`, default `.`, which is the working directory). `Astrolab::new`, used by hand,
@@ -196,7 +239,7 @@ fake.assert_queried_count(1);
 ## Not supported yet
 
 - `cached()`: running such a query returns `Error::CacheUnsupported`.
-- File export (`output(..)` other than rows) returns `Error::ExportUnsupported`.
-- `astrolab:compact`, `aggregate` and `prune`, and scheduling them.
+- Parquet and compressed export.
+- `astrolab:aggregate` and `astrolab:prune`.
 - Error-rate division: `error_rate()` returns `requests` and `errors` counts, not a ratio.
 - Retrying or persisting tracked events that could not be written.

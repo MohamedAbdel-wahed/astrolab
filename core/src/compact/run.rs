@@ -5,7 +5,8 @@
 //!
 //! 1. Takes the compaction lock. A second compactor gets `compaction_locked`; it does not wait.
 //! 2. Deletes orphans: files in `events/parquet/dt=*/` that are named like a part (or its temp
-//!    file) and are not in the manifest. Nothing else is deleted and no symlink is followed.
+//!    file), and files in `indexes/` named like a first-seen index, that are not in the manifest.
+//!    Nothing else is deleted and no symlink is followed.
 //! 3. Walks `events/raw/dt=*/*.ndjson` through the same path containment as a query, in the same
 //!    order, so a symlink or non-regular file a query refuses is refused here too. Only files
 //!    named `events-<writer_id>.ndjson` in a `dt=YYYY-MM-DD` directory are compacted; any other
@@ -13,11 +14,16 @@
 //! 4. For each file: one pass over one descriptor ([`RawScan`]). Whole lines after the checkpoint
 //!    are classified by the query reader's own [`LineReader`] and [`NdjsonParser`], with **no
 //!    money policy**, so money is stored as written and checked when read. A torn final line
-//!    stays raw. Parts are written durably, **then** the manifest is committed, once per raw file.
+//!    stays raw. Parts are written durably, and every record goes to the
+//!    [first-seen index](super::first_seen).
+//! 5. **Then**, each time [`BATCH_BYTES`] of raw input is pending and once at the end, the new
+//!    index is written and the manifest is committed, naming the parts, the checkpoints and the
+//!    index that covers exactly them. The index it replaces is deleted. A run with no new lines
+//!    writes nothing.
 //!
-//! An interrupted run (crash, error, cancellation) therefore keeps every raw file it had
-//! finished; the file it was in is compacted again from its old checkpoint, and the parts left
-//! behind are orphans. A file is only read up to the length it had when it was opened, so a
+//! An interrupted run (crash, error, cancellation) therefore keeps every batch it had committed;
+//! what was pending is compacted again from the old checkpoints, and the parts and index files
+//! left behind are orphans. A file is only read up to the length it had when it was opened, so a
 //! busy writer cannot keep a run going for ever. Ingest is never locked or waited for.
 //!
 //! # Part bounds
@@ -25,6 +31,7 @@
 //! A part holds at most [`MAX_PART_ROWS`] rows and [`MAX_PART_BYTES`] of raw input. A single line
 //! longer than the byte bound cannot be split: it makes the range of its part longer. Such a line
 //! is either a row of its own part, or (over `max_record_bytes`) a counted line with no row.
+use super::first_seen::{self, IndexBuilder};
 use super::manifest::Step as CommitStep;
 use super::manifest::{Compaction, Manifest, Part, RawCheckpoint, RawScan};
 use super::parquet;
@@ -43,13 +50,17 @@ use serde::Serialize;
 use std::{
     collections::BTreeSet,
     io::{self, Read, Seek},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// The most rows in one part.
 pub const MAX_PART_ROWS: usize = 65_536;
 /// The most raw input in one part, unless a single line is longer.
 pub const MAX_PART_BYTES: u64 = 16 * 1024 * 1024;
+/// The raw input after which a batch is committed, at the next part boundary.
+pub const BATCH_BYTES: u64 = 256 * 1024 * 1024;
+/// What the index builder buffers before it spills to disk.
+const INDEX_MEMORY: usize = 64 * 1024 * 1024;
 /// How much of a raw file is buffered at a time (more only for a longer, still valid, line).
 const WINDOW: usize = 1024 * 1024;
 
@@ -66,7 +77,7 @@ pub struct CompactReport {
     pub skipped_lines: u64,
     /// New raw bytes committed (the verified old prefix is not counted).
     pub bytes_read: u64,
-    /// Orphaned parts and temp files deleted.
+    /// Orphaned parts, index files and temp files deleted.
     pub orphans_removed: u64,
     /// Raw files that no longer began with what had been consumed (rotation, `copytruncate`) and
     /// were read from the start. Their committed parts stay.
@@ -84,8 +95,10 @@ pub enum Step {
     SyncTemp,
     Rename,
     SyncDir,
+    Index(first_seen::Step),
     Commit(CommitStep),
     Committed,
+    RemoveIndex,
 }
 
 type Hook<'a> = dyn FnMut(Step) -> io::Result<()> + 'a;
@@ -105,13 +118,26 @@ pub fn run_with_hook(
     part_rows: usize,
     before: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> Result<CompactReport, Error> {
+    run_with_bounds(config, token, part_rows, BATCH_BYTES, before)
+}
+
+/// As [`run_with_hook`], also lowering the batch bound.
+#[doc(hidden)]
+pub fn run_with_bounds(
+    config: &Config,
+    token: &CancellationToken,
+    part_rows: usize,
+    batch_bytes: u64,
+    before: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> Result<CompactReport, Error> {
     #[cfg(unix)]
     {
-        compact(config, token, part_rows.clamp(1, MAX_PART_ROWS), before)
+        let part_rows = part_rows.clamp(1, MAX_PART_ROWS);
+        compact(config, token, part_rows, batch_bytes, before)
     }
     #[cfg(not(unix))]
     {
-        let _ = (config, token, part_rows, before);
+        let _ = (config, token, part_rows, batch_bytes, before);
         Err(refused(PathRefusal::PlatformUnsupported))
     }
 }
@@ -146,12 +172,13 @@ fn compact(
     config: &Config,
     token: &CancellationToken,
     part_rows: usize,
+    batch_bytes: u64,
     before: &mut Hook<'_>,
 ) -> Result<CompactReport, Error> {
     check(token)?;
     let root = Path::new(&config.storage.root);
     let lock = Compaction::begin(root)?;
-    let mut manifest = lock.load()?;
+    let manifest = lock.load()?;
     let store = store::Store::open(root)?;
     let mut run = Run {
         lock,
@@ -161,12 +188,23 @@ fn compact(
             .map(|p| (p.dt.clone(), p.name.clone()))
             .collect(),
         store,
+        root: root.to_owned(),
+        builder: IndexBuilder::new(root, manifest.first_seen.as_ref(), INDEX_MEMORY),
+        manifest,
+        pending_bytes: 0,
+        batch_bytes,
+        dirty: false,
         max_record_bytes: config.limits.max_record_bytes,
         part_rows,
         token,
         report: CompactReport::default(),
     };
     run.report.orphans_removed = run.store.remove_orphans(&run.listed, token, before)?;
+    for name in first_seen::orphans(root, &run.manifest)? {
+        check(token)?;
+        before(Step::RemoveOrphan).map_err(io_error)?;
+        run.report.orphans_removed += u64::from(run.store.remove_index(&name)?);
+    }
 
     let raw = SourceDir::open_dir(events()?, root, "*")
         .and_then(|dir| dir.child("events", "*"))
@@ -197,10 +235,11 @@ fn compact(
                 .and_then(|n| n.strip_suffix(".ndjson"))
                 .and_then(|id| WriterId::new(id).ok());
             if let Some(writer) = writer {
-                run.file(&mut manifest, &file, &writer, dt, day, before)?;
+                run.file(&file, &writer, dt, day, before)?;
             }
         }
     }
+    run.commit(before)?;
     Ok(run.report)
 }
 
@@ -229,13 +268,14 @@ impl Pending {
     }
 }
 
-/// The parts and checkpoint of one raw file, not yet committed.
-struct Staged<'a> {
+/// The raw file being compacted.
+struct Source<'a> {
+    file: &'a std::fs::File,
     writer: &'a WriterId,
     dt: &'a str,
     day: NaiveDate,
-    parts: Vec<Part>,
-    checkpoint: Option<RawCheckpoint>,
+    /// Whether anything of it has been taken yet.
+    taken: bool,
 }
 
 #[cfg(unix)]
@@ -244,6 +284,16 @@ struct Run<'a> {
     /// `(dt, name)` of every part in the manifest.
     listed: BTreeSet<(String, String)>,
     store: store::Store,
+    root: PathBuf,
+    /// The committed manifest plus the pending batch.
+    manifest: Manifest,
+    /// Holds the pending batch's records.
+    builder: IndexBuilder,
+    /// Raw input in the pending batch.
+    pending_bytes: u64,
+    batch_bytes: u64,
+    /// Whether the pending batch changes the manifest.
+    dirty: bool,
     max_record_bytes: u64,
     part_rows: usize,
     token: &'a CancellationToken,
@@ -254,7 +304,6 @@ struct Run<'a> {
 impl Run<'_> {
     fn file(
         &mut self,
-        manifest: &mut Manifest,
         file: &std::fs::File,
         writer: &WriterId,
         dt: &str,
@@ -263,38 +312,58 @@ impl Run<'_> {
     ) -> Result<(), Error> {
         // Lines that start beyond this are the next run's.
         let end = file.metadata().map_err(io_error)?.len();
-        let previous = manifest.checkpoint(writer.as_str(), dt);
+        let previous = self.manifest.checkpoint(writer.as_str(), dt);
         let mut scan = RawScan::open(writer.as_str(), dt, previous, file)?;
         self.report.restarted_files += u64::from(scan.restarted());
-        let start = scan.position();
-        let mut staged = Staged {
+        let mut source = Source {
+            file,
             writer,
             dt,
             day,
-            parts: Vec::new(),
-            checkpoint: None,
+            taken: false,
         };
-        self.scan(&mut scan, end, &mut staged, before)?;
-        let Some(checkpoint) = staged.checkpoint else {
-            return Ok(());
-        };
+        self.scan(&mut scan, end, &mut source, before)?;
         // The consumed bytes must not be lost after the manifest says they are in parts: a raw
         // file that came back shorter would be read again from the start.
-        file.sync_data().map_err(io_error)?;
-        let offset = checkpoint.offset;
-        let parts = staged.parts.len() as u64;
-        let rows: u64 = staged.parts.iter().map(|p| p.rows).sum();
-        let skipped: u64 = staged.parts.iter().map(|p| p.skipped_lines).sum();
-        manifest.parts.extend(staged.parts);
-        manifest.set_raw(checkpoint);
+        if source.taken && self.dirty {
+            file.sync_data().map_err(io_error)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the index covering the pending batch and commits both in the manifest.
+    fn commit(&mut self, before: &mut Hook<'_>) -> Result<(), Error> {
+        if !self.dirty {
+            return Ok(());
+        }
+        check(self.token)?;
+        let replaced = self.manifest.first_seen.clone();
+        let empty = IndexBuilder::new(&self.root, None, INDEX_MEMORY);
+        let builder = std::mem::replace(&mut self.builder, empty);
+        let token = self.token;
+        let entry = builder
+            .finish_with_hook(&mut |step| {
+                if token.is_cancelled() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                before(Step::Index(step))
+            })
+            .map_err(|e| check(token).err().unwrap_or(e))?;
+        self.builder = IndexBuilder::new(&self.root, entry.as_ref(), INDEX_MEMORY);
+        self.manifest.first_seen = entry;
         self.lock
-            .commit_with_hook(manifest, &mut |step| before(Step::Commit(step)))?;
+            .commit_with_hook(&self.manifest, &mut |step| before(Step::Commit(step)))?;
         before(Step::Committed).map_err(io_error)?;
-        self.report.raw_files += 1;
-        self.report.parts_written += parts;
-        self.report.rows += rows;
-        self.report.skipped_lines += skipped;
-        self.report.bytes_read += offset - start;
+        self.pending_bytes = 0;
+        self.dirty = false;
+        // Deleted at once, or a long run would keep one index per batch. A query holds the one
+        // it planned with open.
+        if let Some(replaced) = replaced
+            && self.manifest.first_seen.as_ref() != Some(&replaced)
+        {
+            before(Step::RemoveIndex).map_err(io_error)?;
+            self.store.remove_index(&replaced.name)?;
+        }
         Ok(())
     }
 
@@ -303,7 +372,7 @@ impl Run<'_> {
         &mut self,
         scan: &mut RawScan<R>,
         end: u64,
-        staged: &mut Staged<'_>,
+        source: &mut Source<'_>,
         before: &mut Hook<'_>,
     ) -> Result<(), Error> {
         let parser = ndjson::NdjsonParser::new(MoneyPolicy::none());
@@ -345,7 +414,7 @@ impl Run<'_> {
                 }
                 scan.consume(used);
                 if full {
-                    self.stage(&mut pending, scan.checkpoint()?, staged, before)?;
+                    self.stage(&mut pending, scan.checkpoint()?, source, before)?;
                 }
                 want = WINDOW;
             } else if window.len() < want {
@@ -356,7 +425,7 @@ impl Run<'_> {
                 // Longer than a record may be: stream it through the hash, unbuffered. It may
                 // still turn out to be torn, so remember where it began.
                 if pending.is_full_for(window.len(), self.part_rows) {
-                    self.stage(&mut pending, scan.checkpoint()?, staged, before)?;
+                    self.stage(&mut pending, scan.checkpoint()?, source, before)?;
                 }
                 let resume = match pending.bytes {
                     0 => None,
@@ -364,7 +433,7 @@ impl Run<'_> {
                 };
                 let Some(len) = self.discard_line(scan)? else {
                     if let Some(checkpoint) = resume {
-                        self.stage(&mut pending, checkpoint, staged, before)?;
+                        self.stage(&mut pending, checkpoint, source, before)?;
                     }
                     return Ok(());
                 };
@@ -375,7 +444,7 @@ impl Run<'_> {
             }
         }
         if pending.bytes > 0 {
-            self.stage(&mut pending, scan.checkpoint()?, staged, before)?;
+            self.stage(&mut pending, scan.checkpoint()?, source, before)?;
         }
         Ok(())
     }
@@ -399,39 +468,57 @@ impl Run<'_> {
         }
     }
 
-    /// Writes the pending lines, which end at `checkpoint`, as one durable part.
+    /// Writes the pending lines, which end at `checkpoint`, as one durable part, and adds it to
+    /// the batch; commits the batch if it is full.
     fn stage(
         &mut self,
         pending: &mut Pending,
         checkpoint: RawCheckpoint,
-        staged: &mut Staged<'_>,
+        source: &mut Source<'_>,
         before: &mut Hook<'_>,
     ) -> Result<(), Error> {
         check(self.token)?;
         let done = std::mem::replace(pending, Pending::at(checkpoint.offset));
         let name = parquet::part_name(
-            staged.day,
-            staged.writer,
+            source.day,
+            source.writer,
             done.start,
             checkpoint.offset,
             &checkpoint.sha256,
         )
         .ok_or_else(|| io_error(io::ErrorKind::InvalidData.into()))?;
+        // Every record consumed, so that the index covers what the checkpoint says.
+        for record in &done.rows {
+            self.builder
+                .add_with_hook(record, &mut |step| before(Step::Index(step)))?;
+        }
         // A name already listed holds these very bytes (a file cut back to an earlier length).
         // The committed part is never rewritten and must not be listed twice.
-        if self.listed.insert((staged.dt.to_owned(), name.clone())) {
+        if self.listed.insert((source.dt.to_owned(), name.clone())) {
             let bytes = parquet::encode(&events()?, &done.rows)?;
-            self.store.write_part(staged.dt, &name, &bytes, before)?;
-            staged.parts.push(Part {
-                dt: staged.dt.to_owned(),
+            self.store.write_part(source.dt, &name, &bytes, before)?;
+            self.manifest.parts.push(Part {
+                dt: source.dt.to_owned(),
                 name,
-                writer_id: staged.writer.as_str().to_owned(),
+                writer_id: source.writer.as_str().to_owned(),
                 rows: done.rows.len() as u64,
                 skipped_lines: done.skipped,
                 oversize_lines: done.oversize,
             });
+            self.report.parts_written += 1;
+            self.report.rows += done.rows.len() as u64;
+            self.report.skipped_lines += done.skipped;
         }
-        staged.checkpoint = Some(checkpoint);
+        self.report.raw_files += u64::from(!source.taken);
+        source.taken = true;
+        self.report.bytes_read += checkpoint.offset - done.start;
+        self.pending_bytes += checkpoint.offset - done.start;
+        self.manifest.set_raw(checkpoint);
+        self.dirty = true;
+        if self.pending_bytes >= self.batch_bytes {
+            source.file.sync_data().map_err(io_error)?;
+            self.commit(before)?;
+        }
         Ok(())
     }
 }
@@ -599,6 +686,19 @@ mod store {
                 removed += here;
             }
             Ok(removed)
+        }
+
+        /// Deletes a file of `indexes/`, if it is a regular one; whether it did.
+        pub fn remove_index(&self, name: &str) -> Result<bool, Error> {
+            let Some(dir) = child(&self.root, "indexes")? else {
+                return Ok(false);
+            };
+            if kind(&dir, name)? != Some(FileType::RegularFile) {
+                return Ok(false);
+            }
+            unlinkat(&dir, name, AtFlags::empty()).map_err(os)?;
+            fsync(&dir).map_err(os)?;
+            Ok(true)
         }
 
         /// Temp file, `fsync`, rename, directory `fsync`; mode `0640`. After an error the temp

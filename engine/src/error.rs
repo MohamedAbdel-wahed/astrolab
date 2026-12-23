@@ -5,7 +5,10 @@
 //! `std::io::Error` and no `#[from]` conversion from one anywhere in this file, so a message can
 //! only ever be assembled from fixed text. That is a structural restriction, not a proof that
 //! nothing leaks; `engine/tests/secret_leak.rs` is the test that checks the behaviour.
-use astrolab_core::Error as CoreError;
+use astrolab_core::{
+    Error as CoreError,
+    export::{ExportError, Unsupported},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt;
@@ -185,6 +188,20 @@ pub enum EngineError {
 impl From<CoreError> for EngineError {
     fn from(error: CoreError) -> Self {
         Self::Core(error)
+    }
+}
+impl From<ExportError> for EngineError {
+    fn from(error: ExportError) -> Self {
+        match error {
+            ExportError::Core(error) => Self::Core(error),
+            ExportError::TargetExists => Self::ExportTargetExists,
+            ExportError::Unsupported(Unsupported::Parquet) => {
+                Self::NotImplemented(Feature::ExportParquet)
+            }
+            ExportError::Unsupported(Unsupported::Compression) => {
+                Self::NotImplemented(Feature::ExportCompression)
+            }
+        }
     }
 }
 impl EngineError {

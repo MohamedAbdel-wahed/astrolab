@@ -1,0 +1,21 @@
+{
+  "spec_version": "1.0",
+  "source": {
+    "kind": "events"
+  },
+  "time": {
+    "from": "2026-10-27T21:00:00Z",
+    "to": "2026-10-29T22:00:00Z",
+    "timezone": "Africa/Cairo"
+  },
+  "query": {
+    "kind": "retention",
+    "cohort_event": "signup",
+    "return_event": "login",
+    "identity": "user_id",
+    "cohort_bucket": "day",
+    "offsets": [
+      1
+    ]
+  }
+}

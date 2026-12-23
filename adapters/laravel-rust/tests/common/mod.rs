@@ -89,10 +89,16 @@ pub fn example(name: &str) -> Query {
 /// Operator config in which `security()` resolves to the `auth` log source.
 pub fn example_config() -> AstrolabConfig {
     let mut config = AstrolabConfig::default();
-    let auth = config.core.sources[&ident("nginx")].clone();
-    config.core.sources.insert(ident("auth"), auth);
+    add_source(&mut config, "nginx", "nginx");
+    add_source(&mut config, "auth", "nginx");
     config.core.security.source = Some(ident("auth"));
     config
+}
+
+/// Adds the core's documented log source `from` under `name`.
+pub fn add_source(config: &mut AstrolabConfig, name: &str, from: &str) {
+    let source = astrolab_laravel::core::config::Config::default().sources[&ident(from)].clone();
+    config.core.sources.insert(ident(name), source);
 }
 
 pub fn ident(name: &str) -> astrolab_laravel::Ident {
@@ -151,6 +157,25 @@ pub fn fixture(name: &str) -> Query {
         "funnel-equal-timestamps" => attempt(&["a", "b"]),
         "relative-window-africa-cairo" => hits("Africa/Cairo", 3),
         "relative-window-dst-spring-forward" => hits("America/New_York", 7),
+        "retention-first-ever" => Astrolab::retention("signup")
+            .return_event("login")
+            .identity("user_id")
+            .daily()
+            .days([1, 3])
+            .where_("plan", "pro")
+            .between("2026-11-02T00:00:00Z", "2026-11-05T00:00:00Z"),
+        "retention-censored" => Astrolab::retention("session_start")
+            .identity("user_id")
+            .weekly()
+            .days([0, 1, 7])
+            .between("2026-11-02T00:00:00Z", "2026-11-10T00:00:00Z"),
+        "retention-dst-cairo" => Astrolab::retention("signup")
+            .return_event("login")
+            .identity("user_id")
+            .daily()
+            .days([1])
+            .timezone("Africa/Cairo")
+            .between("2026-10-27T21:00:00Z", "2026-10-29T22:00:00Z"),
         "threshold-sliding-evasion" => threshold().sliding(),
         "threshold-tumbling-misses-evasion" => threshold().tumbling(),
         other => panic!("no builder chain for fixture {other}: add one"),

@@ -39,7 +39,8 @@ retention_days_rollup   = 1100
 # ─── Resource limits (the authority; a caller may only lower these) ─────────────
 [limits]
 timeout_ms              = 5000
-max_memory_mb           = 1024
+max_memory_mb           = 1024     # a query on compacted data can reserve about 170 MiB more than on
+                                   # raw files, so a much lower value can refuse queries after compaction
 max_rows_scanned        = 50_000_000
 max_result_rows         = 10_000
 max_group_cardinality   = 100_000

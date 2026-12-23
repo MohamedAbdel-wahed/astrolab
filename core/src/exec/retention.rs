@@ -18,10 +18,13 @@ fn date(t: i64, tz: chrono_tz::Tz) -> Result<NaiveDate, Error> {
 pub(crate) fn retention(
     p: &Plan,
     q: &Retention,
-    index: &dyn FirstSeenIndex,
+    index: Option<&dyn FirstSeenIndex>,
     b: &mut Budget,
     d: &mut Diagnostics,
 ) -> Result<(Vec<Row>, crate::parsers::ParseStats, u64), Error> {
+    if index.is_none() && !p.has_history() {
+        return Err(Error::FirstSeenUnavailable);
+    }
     let tz = p
         .spec
         .time
@@ -39,18 +42,13 @@ pub(crate) fn retention(
                 continue;
             }
             let event = row.get("event").as_str();
+            // The earliest cohort event the query matches, for now a candidate.
             if event == Some(q.cohort_event.as_str()) {
-                let first = index
-                    .first_seen(&q.cohort_event, &q.identity, &id.0)
-                    .ok_or(Error::FirstSeenUnavailable)?
-                    .micros();
-                if first == row.timestamp
-                    && first >= p.window.from.micros()
-                    && first < p.window.to.micros()
-                    && !members.contains_key(&id)
-                {
+                if let Some(earliest) = members.get_mut(&id) {
+                    *earliest = (*earliest).min(row.timestamp);
+                } else {
                     b.state(group_bytes(std::slice::from_ref(&id)) + 64)?;
-                    members.insert(id.clone(), first);
+                    members.insert(id.clone(), row.timestamp);
                 }
             }
             if event == Some(q.return_event.as_ref().unwrap_or(&q.cohort_event).as_str()) {
@@ -63,6 +61,30 @@ pub(crate) fn retention(
         }
         Ok(())
     })?;
+    // A candidate is a member only if its event is in the window and nothing is older than it.
+    members.retain(|_, ts| *ts >= p.window.from.micros() && *ts < p.window.to.micros());
+    match index {
+        Some(index) => {
+            let mut older = Vec::new();
+            for (i, (id, earliest)) in members.iter().enumerate() {
+                if i % crate::plan::BATCH_ROWS == 0 {
+                    b.check()?;
+                }
+                let first = index
+                    .first_seen(&q.cohort_event, &q.identity, &id.0)
+                    .ok_or(Error::FirstSeenUnavailable)?
+                    .micros();
+                if first != *earliest {
+                    older.push(id.clone());
+                }
+            }
+            for id in older {
+                members.remove(&id);
+            }
+        }
+        None if !members.is_empty() => drop_older(p, q, &mut members, b)?,
+        None => {}
+    }
     let grain = match q.cohort_bucket {
         RetentionCohortBucket::Day => TimeBucket::Day,
         RetentionCohortBucket::Week => TimeBucket::Week,
@@ -117,4 +139,43 @@ pub(crate) fn retention(
         super::push_row(&mut rows, row, b)?;
     }
     Ok((rows, stats, skipped))
+}
+
+/// Removes the candidates the store holds an earlier cohort event of, whatever the query's filter
+/// or the money policy says of it: the index first, then what the index does not cover.
+fn drop_older(
+    p: &Plan,
+    q: &Retention,
+    members: &mut BTreeMap<Key, i64>,
+    b: &mut Budget,
+) -> Result<(), Error> {
+    let (event, identity) = (q.cohort_event.as_str(), q.identity.as_str());
+    // The index holds strings, which is all the three identity columns can be.
+    let mut held = 0;
+    let mut values = BTreeSet::new();
+    for id in members.keys() {
+        if let Some(value) = id.0.as_str() {
+            // The copy asked for, and the answer's entry.
+            let bytes = 160 + value.len() as u64;
+            b.reserve(bytes)?;
+            held += bytes;
+            values.insert(value.to_owned());
+        }
+    }
+    if let Some(found) = p.indexed_first_seen(event, identity, &values, b)? {
+        for (value, first) in found {
+            let id = Key(serde_json::Value::String(value.to_owned()));
+            if members.get(&id).is_some_and(|m| first.micros() < *m) {
+                members.remove(&id);
+            }
+        }
+    }
+    drop(values);
+    b.release(held);
+    p.history(event, identity, b, &mut |value, ts| {
+        let id = Key(value.clone());
+        if members.get(&id).is_some_and(|m| ts < *m) {
+            members.remove(&id);
+        }
+    })
 }

@@ -533,13 +533,17 @@ leak_cases! {
         assert_eq!(out.code, 0, "{}", out.stderr);
         assert!(out.stdout_json()["meta"]["skipped_lines"].as_u64().unwrap() >= 1);
     }
-    first_seen_unavailable_for_retention, false => |l| {
+    missing_first_seen_index_for_retention, false => |l| {
         let s = json!({"spec_version": "1.0", "source": {"kind": "events"},
             "time": {"from": "2026-12-01T00:00:00Z", "to": "2026-12-02T00:00:00Z"},
             "query": {"kind": "retention", "cohort_event": "x", "identity": "user_id",
                       "cohort_bucket": "week", "offsets": [1], "offset_unit": "day"}});
-        l.write_raw_events(&[]);
-        Leak::expect(&run_spec(&l, &s), "first_seen_unavailable");
+        l.write_raw_events(&[
+            r#"{"ts":"2026-12-01T09:00:00Z","event":"x","user_id":"SENTINEL_SECRET_9f3a","writer_id":"x","ingest_seq":1}"#,
+        ]);
+        assert_eq!(l.run(&["compact"], b"").code, 0);
+        fs::remove_dir_all(l.store().join("indexes")).unwrap();
+        Leak::expect(&run_spec(&l, &s), "io_error");
     }
 }
 

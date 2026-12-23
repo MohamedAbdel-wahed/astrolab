@@ -1,6 +1,7 @@
 //! The `Astrolab` service: entry points, execution and the fake.
 use std::{
     collections::BTreeMap,
+    path::Path,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -8,10 +9,11 @@ use astrolab::{
     clock::{Clock, SystemClock},
     config::Config,
     exec,
+    export::{self, Export},
     limits::{CancellationToken, clamp},
     plan,
     result::{Meta, TZDATA_VERSION, Value},
-    spec::{Ident, Output, Spec},
+    spec::{Ident, Spec},
 };
 use serde::de::DeserializeOwned;
 
@@ -19,6 +21,21 @@ use crate::{
     Error, Props, Query, Security,
     track::{Buffer, warn_dropped},
 };
+
+/// What [`Query::export`] wrote.
+#[derive(Debug, Clone)]
+pub struct ExportResult {
+    /// `csv` or `ndjson`.
+    pub format: &'static str,
+    /// The file's name under `storage.export_dir`.
+    pub filename: String,
+    /// Data rows written.
+    pub rows_written: usize,
+    /// Size of the file.
+    pub bytes_written: usize,
+    /// The query's metadata.
+    pub meta: Meta,
+}
 
 /// One result row, keyed by column name.
 pub type Row = BTreeMap<Ident, Value>;
@@ -135,8 +152,8 @@ impl Astrolab {
     /// Runs an already-built spec. The core validates it, plans it and executes it on a blocking
     /// thread, since that work is synchronous and CPU-bound.
     pub async fn execute(&self, spec: Spec) -> Result<QueryResult, Error> {
-        if !matches!(spec.output, None | Some(Output::Rows {})) {
-            return Err(Error::ExportUnsupported);
+        if export::file_output(&spec).is_some() {
+            return Err(Error::NotApplicable { method: "get" });
         }
         if spec.cache.is_some() {
             return Err(Error::CacheUnsupported);
@@ -157,6 +174,46 @@ impl Astrolab {
             rows: result.rows,
             meta: result.meta,
         })
+    }
+
+    /// Runs a spec whose `output` names a file and writes it under `storage.export_dir`, by the
+    /// same rules as the engine: a plain file name, an atomic publish, no overwrite unless asked.
+    pub async fn export(&self, spec: Spec) -> Result<ExportResult, Error> {
+        let Some(output) = export::file_output(&spec) else {
+            return Err(Error::NotApplicable { method: "export" });
+        };
+        output.supported()?;
+        if spec.cache.is_some() {
+            return Err(Error::CacheUnsupported);
+        }
+        if let Some(fake) = &self.fake {
+            let export = Export {
+                format: output.format.name(),
+                filename: output.filename.to_owned(),
+                rows_written: 0,
+                bytes_written: 0,
+            };
+            let meta = self.record_query(fake, spec)?.meta;
+            return Ok(exported(export, meta));
+        }
+        let config = Arc::clone(&self.config);
+        let clock = Arc::clone(&self.clock);
+        let run = move || -> Result<ExportResult, Error> {
+            let plan = plan::build(&spec, &config, clock.as_ref())?;
+            let result = exec::execute(&plan, CancellationToken::default(), None)?;
+            let output =
+                export::file_output(&spec).ok_or(Error::NotApplicable { method: "export" })?;
+            let written = output.write(&result, Path::new(&config.storage.export_dir))?;
+            Ok(exported(written, result.meta))
+        };
+        laravel::task::spawn_blocking(run)
+            .await
+            .map_err(|_| Error::Internal)?
+    }
+
+    /// The configuration, for work done on a blocking thread.
+    pub(crate) fn shared_config(&self) -> Arc<Config> {
+        Arc::clone(&self.config)
     }
 
     /// Records an event; see [`crate::track`]. It only buffers.
@@ -303,6 +360,16 @@ impl Astrolab {
             .unwrap_or_default();
         lock(&fake.queries).push(spec);
         Ok(QueryResult { rows, meta })
+    }
+}
+
+fn exported(export: Export, meta: Meta) -> ExportResult {
+    ExportResult {
+        format: export.format,
+        filename: export.filename,
+        rows_written: export.rows_written,
+        bytes_written: export.bytes_written,
+        meta,
     }
 }
 

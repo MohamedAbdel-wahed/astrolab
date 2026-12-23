@@ -1,5 +1,16 @@
 //! The package's Laravel config section.
+use astrolab::config::{Config, SourceConfig};
 use laravel::config::Section;
+
+/// The core's defaults without its log sources: which logs an application has, and where, is
+/// for the application to say.
+fn core_defaults() -> Config {
+    let mut config = Config::default();
+    config
+        .sources
+        .retain(|_, source| !matches!(source, SourceConfig::Logs { .. }));
+    config
+}
 
 /// Astrolab's settings. There is no published file: override them from the environment, or in the
 /// application's `with_config` through `config.section_mut::<AstrolabConfig>()`.
@@ -23,8 +34,12 @@ pub struct AstrolabConfig {
     /// Identifies this writer in event files and sequence numbers.
     #[env("ASTROLAB_WRITER_ID")]
     pub writer_id: Option<String>,
-    /// Everything else the core is configured with: sources, money fields, security mapping,
+    /// Whether the scheduler runs `astrolab:compact` daily at 03:00.
+    #[env("ASTROLAB_SCHEDULE", default = false)]
+    pub schedule: bool,
+    /// Everything else the core is configured with: sources (no log source by default), money fields, security mapping,
     /// and `ingest` (privacy, size limits and the per-event property allowlist, empty by default).
+    #[section(default = core_defaults())]
     pub core: astrolab::config::Config,
 }
 

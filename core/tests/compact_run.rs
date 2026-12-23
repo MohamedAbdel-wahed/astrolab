@@ -7,7 +7,9 @@ use astrolab::{
         CompactReport,
         manifest::{Compaction, Manifest, Part},
         parquet,
-        run::{MAX_PART_BYTES, MAX_PART_ROWS, Step, run, run_with_hook},
+        run::{
+            BATCH_BYTES, MAX_PART_BYTES, MAX_PART_ROWS, Step, run, run_with_bounds, run_with_hook,
+        },
     },
     config::Config,
     error::Error,
@@ -821,7 +823,8 @@ fn cancellation_stops_between_files_and_keeps_what_was_committed() {
 
     let token = CancellationToken::default();
     let mut files = 0;
-    let outcome = run_with_hook(&config, &token, MAX_PART_ROWS, &mut |step| {
+    // A batch bound of one byte: every part is its own batch.
+    let outcome = run_with_bounds(&config, &token, MAX_PART_ROWS, 1, &mut |step| {
         if step == Step::RawFile {
             files += 1;
             if files == 2 {
@@ -835,6 +838,37 @@ fn cancellation_stops_between_files_and_keeps_what_was_committed() {
     assert_accounted(&tmp, 1 << 20);
     assert_eq!(compact(&config).rows, 2);
     assert_accounted(&tmp, 1 << 20);
+}
+
+#[test]
+fn a_batch_is_committed_at_the_bound_and_at_the_end() {
+    let commits = |batch_bytes: u64| {
+        let tmp = Tmp::new();
+        let config = config(&tmp);
+        tmp.append(DAY, "a", &lines("a", 1..7));
+        tmp.append(DAY, "b", &lines("b", 1..7));
+        let mut commits = 0;
+        let report = run_with_bounds(
+            &config,
+            &CancellationToken::default(),
+            3,
+            batch_bytes,
+            &mut |step| {
+                commits += u64::from(step == Step::Committed);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (report.raw_files, report.parts_written, report.rows),
+            (2, 4, 12)
+        );
+        assert_accounted(&tmp, 1 << 20);
+        assert_no_stray_files(&tmp);
+        commits
+    };
+    assert_eq!(commits(BATCH_BYTES), 1, "one commit for the whole run");
+    assert_eq!(commits(1), 4, "one commit per part");
 }
 
 #[test]

@@ -1,0 +1,4 @@
+name = "retention-first-ever"
+description = "Retention counts only first-ever cohort events: before the window, late arrivals and filtered first events are not members; returns after time.to count."
+spec_version = "1.0"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_first_ever", "retention_look_ahead"]

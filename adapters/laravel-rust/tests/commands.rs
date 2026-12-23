@@ -8,8 +8,7 @@ use std::{
 };
 
 use astrolab_laravel::{
-    AstrolabConfig, AstrolabServiceProvider, Ident, Query, Report,
-    core::config::{IpStrategy, SourceConfig},
+    AstrolabConfig, AstrolabServiceProvider, Ident, Query, Report, core::config::IpStrategy,
     report, reports,
 };
 use laravel::testing::MakesConsoleRequests;
@@ -81,14 +80,14 @@ async fn run(app: &Application, command: &str) -> (u8, String) {
     (result.exit_code(), text)
 }
 
-/// Only the source under `storage/logs`, which the test can create.
+/// The two sources under `storage/logs`, which the test can create.
 fn local_sources(config: &mut AstrolabConfig) {
-    let nginx = Ident::new("nginx").unwrap();
-    config.core.sources.remove(&nginx);
-    config
-        .core
-        .sources
-        .retain(|_, source| !matches!(source, SourceConfig::Database { .. }));
+    let documented = astrolab_laravel::core::config::Config::default().sources;
+    for name in ["app_log", "app_log_json"] {
+        let name = Ident::new(name).unwrap();
+        let source = documented[&name].clone();
+        config.core.sources.insert(name, source);
+    }
 }
 
 fn files_under(dir: &Path) -> Vec<(PathBuf, u32)> {
@@ -200,7 +199,8 @@ async fn doctor_passes_an_installed_application_and_writes_nothing() {
 
     assert_eq!(code, 0, "{text}");
     for wanted in [
-        "storage mode: 0750",
+        "storage.root exists with mode 0750",
+        "limits are internally consistent",
         "storage placement: outside the public directory",
         "source app_log: base_dir readable",
         "hash key: not needed (ip_strategy is not \"hash\")",
@@ -253,7 +253,7 @@ async fn doctor_fails_on_a_wrong_mode_and_a_served_root() {
 
     assert_eq!(code, 1, "{text}");
     assert!(
-        text.contains("storage mode: is 0777, expected 0750"),
+        text.contains("storage.root has mode 0777, configured 0750"),
         "{text}"
     );
     assert!(
@@ -339,4 +339,46 @@ async fn make_report_refuses_anything_but_a_type_name() {
         assert!(text.contains("StudlyCase"), "{name}: {text}");
     }
     assert!(!base.path("src").exists());
+}
+
+#[laravel::test]
+async fn doctor_runs_the_checks_it_shares_with_the_engine() {
+    let base = Base::new();
+    fs::create_dir_all(base.path("storage/logs")).unwrap();
+    fs::write(base.path("storage/logs/laravel.log"), "").unwrap();
+    fs::hard_link(
+        base.path("storage/logs/laravel.log"),
+        base.path("storage/linked.log"),
+    )
+    .unwrap();
+    let app = base.app(|config| {
+        local_sources(config);
+        config.core.limits.max_concurrent_queries = 0;
+    });
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+
+    let (code, text) = run(&app, "astrolab:doctor").await;
+
+    assert_eq!(code, 1, "{text}");
+    for wanted in [
+        "app_log/laravel.log: link count is 2 (hard-linked)",
+        "path containment is",
+        "max_concurrent_queries is 0, which would refuse every query",
+        "doctor: 1 failure(s).",
+    ] {
+        assert!(text.contains(wanted), "{wanted}: {text}");
+    }
+    assert!(!text.contains(base.0.to_str().unwrap()), "{text}");
+}
+
+#[laravel::test]
+async fn a_fresh_application_passes_its_own_doctor() {
+    let base = Base::new();
+    let app = base.app(|_| {});
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+
+    let (code, text) = run(&app, "astrolab:doctor").await;
+
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("source "), "{text}");
 }

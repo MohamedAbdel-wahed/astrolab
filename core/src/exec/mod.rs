@@ -33,7 +33,11 @@ pub trait FirstSeenIndex {
     ) -> Option<Timestamp>;
 }
 
-/// Executes a plan with a caller-controlled cancellation token and optional complete retention index.
+/// Executes a plan with a caller-controlled cancellation token.
+///
+/// A retention asks `first_seen` for each identity's first-ever occurrence. With `None` it uses
+/// the plan's own store: its committed index and the raw tails. A plan with neither (see
+/// [`crate::plan::build_with_input`]) is [`Error::FirstSeenUnavailable`].
 /// Errors return no result envelope and therefore no partial rows.
 pub fn execute(
     plan: &Plan,
@@ -50,13 +54,7 @@ pub fn execute(
             (r, s, 0)
         }
         Query::Funnel(q) => funnel::funnel(plan, q, &mut b, &mut d)?,
-        Query::Retention(q) => retention::retention(
-            plan,
-            q,
-            first_seen.ok_or(Error::FirstSeenUnavailable)?,
-            &mut b,
-            &mut d,
-        )?,
+        Query::Retention(q) => retention::retention(plan, q, first_seen, &mut b, &mut d)?,
         Query::Threshold(q) => {
             let (r, s) = threshold::threshold(plan, q, &mut b, &mut d)?;
             (r, s, 0)

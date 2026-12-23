@@ -74,7 +74,8 @@ class Panels
                 'offsets' => $rows->pluck('offset')->unique()->sort()->values()->all(),
                 'cohorts' => $rows->groupBy('cohort')->map(fn ($cells, string $cohort): array => [
                     'week' => substr($cohort, 0, 10),
-                    'size' => $cells->first()['cohort_size'],
+                    // Each cell counts only the customers whose day has passed; the largest is the week's.
+                    'size' => $cells->max('cohort_size'),
                     'cells' => $cells->sortBy('offset')->values()->all(),
                 ])->values()->all(),
             ];
