@@ -168,7 +168,8 @@ Things that will surprise you:
 - After changing `config/astrolab.php`, run `php artisan astrolab:install --engine-config`: the
   engine reads its own `astrolab.toml`. Do not use `--force`; it also overwrites your config.
 - Ingest never throws into your request. Failures are in your log as `Astrolab ingest: ...`.
-- `compact`, `aggregate` and `prune` are not implemented yet, so the schedule is off by default.
+- `php artisan astrolab:compact` works. `aggregate` and `prune` are not implemented yet; the
+  schedule is off by default because it includes `aggregate`.
 
 ## Troubleshooting
 

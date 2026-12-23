@@ -24,6 +24,7 @@ return [
         'mode' => env('ASTROLAB_MODE', 'auto'),
         'socket' => env('ASTROLAB_SOCKET', 'storage/astrolab/astrolab.sock'),
         'connect_timeout_ms' => 250,
+        'maintenance_timeout_ms' => 3_600_000, // wait for compact, aggregate and prune; queries use limits.timeout_ms
         // The engine's own config file, written from THIS file by `astrolab:install` and passed
         // to the binary as `--config`. Without it the engine would search its working directory,
         // which for a web request is the document root, and fall back to its built-in defaults:
@@ -143,8 +144,9 @@ return [
 
     // ─── Scheduler and queue ────────────────────────────────────────────────────────────────
     'schedule' => [
-        // Off until the engine supports compaction: it answers compact and aggregate with
-        // not_implemented. Enable it then, to run compact daily and aggregate hourly.
+        // Off by default: it schedules compact daily AND aggregate hourly, and the engine does not
+        // implement aggregate yet (not_implemented). Compaction works: to run only that, schedule
+        // `astrolab:compact` yourself, with withoutOverlapping().
         'enabled' => false,
         'compact_at' => '03:00',
     ],

@@ -70,7 +70,7 @@ switch ($args[0] ?? '') {
     case 'compact':
     case 'aggregate':
     case 'prune':
-        echo json_encode(['done' => $args[0]]);
+        echo getenv('FAKE_ENGINE_RESULT') ?: json_encode(['done' => $args[0]]);
         break;
     default:
         $fail('usage_error', 'unknown subcommand');

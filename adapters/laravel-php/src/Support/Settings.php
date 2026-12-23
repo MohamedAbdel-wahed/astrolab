@@ -85,6 +85,12 @@ final class Settings
         return max(1, (int) $this->get('limits.timeout_ms', 5_000)) + 1_000;
     }
 
+    /** Client-side wait for compact, aggregate and prune, which the engine does not time out. */
+    public function maintenanceTimeoutMs(): int
+    {
+        return max(1, (int) $this->get('engine.maintenance_timeout_ms', 3_600_000));
+    }
+
     public function maxResponseBytes(): int
     {
         return max(1, (int) $this->get('limits.max_response_bytes', 8_388_608));
