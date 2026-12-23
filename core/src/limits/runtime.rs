@@ -103,11 +103,14 @@ impl Budget {
     /// Reserve a conservative upper bound before growing query state, including container overhead.
     pub fn reserve(&mut self, n: u64) -> Result<(), Error> {
         let next = self.bytes.saturating_add(n);
-        self.bound(
-            next,
-            self.limits.max_memory_mb.saturating_mul(1024 * 1024),
-            LimitName::MaxMemoryMb,
-        )?;
+        // Counted in bytes, reported in the unit the limit is configured in.
+        let max_mb = self.limits.max_memory_mb;
+        if next > max_mb.saturating_mul(1024 * 1024) {
+            return Err(Error::LimitExceeded {
+                limit: LimitName::MaxMemoryMb,
+                value: max_mb,
+            });
+        }
         self.bytes = next;
         self.peak_bytes = self.peak_bytes.max(next);
         Ok(())
