@@ -39,6 +39,16 @@ struct IngestPayload {
     events: Vec<IncomingEvent>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrunePayload {
+    #[serde(default)]
+    dry_run: bool,
+    /// What the caller believes the retention to be; both or neither.
+    retention_days_raw: Option<u64>,
+    retention_days_parquet: Option<u64>,
+}
+
 impl Service {
     /// A service over `config` reading time from `clock`.
     pub fn new(config: Config, clock: Arc<dyn Clock>) -> Self {
@@ -64,7 +74,7 @@ impl Service {
             Op::Ingest => self.ingest_json(payload),
             Op::Compact => self.compact(token),
             Op::Aggregate => Err(EngineError::NotImplemented(Feature::Aggregate)),
-            Op::Prune => Err(EngineError::NotImplemented(Feature::Prune)),
+            Op::Prune => self.prune(payload, token),
             Op::Ping => Ok(json!({"pong": true, "protocol_version": PROTOCOL_VERSION})),
             Op::Version => Ok(version_value()),
         }
@@ -122,6 +132,30 @@ impl Service {
     /// No query slot and no `timeout_ms`: only `token` stops it.
     fn compact(&self, token: &CancellationToken) -> Result<Value, EngineError> {
         let report = compact::run(&self.config, token)?;
+        serde_json::to_value(report).map_err(|_| EngineError::Internal)
+    }
+
+    /// Maintenance like `compact`. Every field of the payload object is optional. An engine whose
+    /// configuration is missing or older than the caller's would delete by the wrong retention, so
+    /// a caller can say which one it expects and is refused if this is not it.
+    fn prune(&self, bytes: &[u8], token: &CancellationToken) -> Result<Value, EngineError> {
+        let shape = || EngineError::InvalidRequest(RequestIssue::PayloadShape);
+        // An array would also deserialise, and `[]` would then delete for real.
+        if !bytes.trim_ascii_start().starts_with(b"{") {
+            return Err(shape());
+        }
+        let request: PrunePayload = serde_json::from_slice(bytes).map_err(|_| shape())?;
+        let storage = &self.config.storage;
+        match (request.retention_days_raw, request.retention_days_parquet) {
+            (None, None) => {}
+            (Some(raw), Some(parquet)) => {
+                if (raw, parquet) != (storage.retention_days_raw, storage.retention_days_parquet) {
+                    return Err(EngineError::InvalidRequest(RequestIssue::RetentionMismatch));
+                }
+            }
+            _ => return Err(shape()),
+        }
+        let report = compact::prune::run(&self.config, &*self.clock, token, request.dry_run)?;
         serde_json::to_value(report).map_err(|_| EngineError::Internal)
     }
 

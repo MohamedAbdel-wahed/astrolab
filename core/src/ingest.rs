@@ -325,7 +325,7 @@ impl Ingestor {
         ensure_dir(&writers).map_err(|e| self.io_err(&e))?;
         ensure_dir(&raw).map_err(|e| self.io_err(&e))?;
 
-        let state_path = writers.join(format!("{}.seq", self.writer.as_str()));
+        let state_path = writers.join(state_name(&self.writer));
         let mut state = open_file(&state_path, true).map_err(|e| self.io_err(&e))?;
         lock(&state).map_err(|e| self.io_err(&e))?;
         let last = read_mark(&mut state).map_err(|e| self.io_err(&e))?;
@@ -388,6 +388,39 @@ impl Ingestor {
             }
             dropped += 1;
         }
+    }
+}
+
+/// The file in `events/writers/` that holds a writer's mark, and whose lock every flush holds.
+fn state_name(writer: &WriterId) -> String {
+    format!("{}.seq", writer.as_str())
+}
+
+/// Takes a writer's ingest lock without waiting, so that nothing is appended under this writer
+/// id until the returned file is dropped. `None` if a flush holds it. With `create`, a writer
+/// with no mark gets an empty one (which reads as 0) so that its first flush is held off too.
+pub(crate) fn try_lock_writer(
+    root: &Path,
+    writer: &WriterId,
+    create: bool,
+) -> std::io::Result<Option<Option<File>>> {
+    let writers = root.join("events").join("writers");
+    let path = writers.join(state_name(writer));
+    let file = if create {
+        ensure_dir(&writers)?;
+        open_file(&path, true)?
+    } else {
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => File::open(&path)?,
+            Ok(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(None)),
+            Err(e) => return Err(e),
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Some(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
 }
 

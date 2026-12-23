@@ -119,11 +119,10 @@ fn maintenance_ops_report_not_implemented_over_the_socket() {
     let sb = Sandbox::new(bin());
     sb.default_config();
     let d = sb.spawn_daemon(&[]);
-    for op in ["aggregate", "prune"] {
-        let r = call(&d.socket, op, &json!({}));
-        assert_eq!(r["ok"], false);
-        assert_eq!(r["error"]["code"], "not_implemented");
-    }
+    let op = "aggregate";
+    let r = call(&d.socket, op, &json!({}));
+    assert_eq!(r["ok"], false);
+    assert_eq!(r["error"]["code"], "not_implemented");
 }
 
 // ------------------------------------------------------------------------- protocol attacks

@@ -33,6 +33,8 @@ pub enum RequestIssue {
     ExportRequiresFileOutput,
     /// `query` was given a spec with a file `output`; use `export` (a query has no side effects).
     QueryRejectsFileOutput,
+    /// `prune` was told to expect another retention than this engine is configured with.
+    RetentionMismatch,
 }
 impl RequestIssue {
     fn describe(self) -> &'static str {
@@ -47,6 +49,9 @@ impl RequestIssue {
             Self::QueryRejectsFileOutput => {
                 "a query has no side effects; send a spec with a file output to export"
             }
+            Self::RetentionMismatch => {
+                "nothing was deleted: the engine's configured retention is not the expected one"
+            }
         }
     }
 }
@@ -57,8 +62,6 @@ impl RequestIssue {
 pub enum Feature {
     /// `aggregate` rollups (phase 2e).
     Aggregate,
-    /// `prune` retention (phase 2e).
-    Prune,
     /// Parquet export.
     ExportParquet,
     /// gzip / zstd export compression.
@@ -68,7 +71,6 @@ impl Feature {
     fn describe(self) -> &'static str {
         match self {
             Self::Aggregate => "aggregate is implemented in phase 2e",
-            Self::Prune => "prune is implemented in phase 2e",
             Self::ExportParquet => "parquet export is not available in this build",
             Self::ExportCompression => "export compression is not available in this build",
         }

@@ -61,6 +61,10 @@ impl Budget {
             distinct: 0,
         }
     }
+    /// Counts the timeout from an earlier start.
+    pub fn since(&mut self, start: Instant) {
+        self.start = start;
+    }
     pub fn check(&self) -> Result<(), Error> {
         if self.token.is_cancelled()
             || self.start.elapsed().as_millis() >= u128::from(self.limits.timeout_ms)

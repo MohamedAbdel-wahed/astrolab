@@ -8,7 +8,10 @@ pub(crate) use record::json_bytes as record_bytes;
 use crate::{
     Error,
     clock::Clock,
-    compact::{first_seen::IdentityField, manifest::Part},
+    compact::{
+        first_seen::IdentityField,
+        manifest::{Manifest, Part},
+    },
     config::{Config, LogParser, SourceConfig},
     error::{IoKind, LimitName},
     limits::{self, Limits},
@@ -121,6 +124,10 @@ pub struct Plan {
     history: Option<History>,
     /// The operator's `max_record_bytes`, which decided what compaction kept.
     stored_record_bytes: u64,
+    /// The store's [`Manifest::deletions`] before anything was listed.
+    deletions: u64,
+    /// What a plan over the configured store is made again from.
+    config: Option<Box<Config>>,
 }
 
 /// Plans the configured source.
@@ -141,6 +148,13 @@ pub fn build_with_hook(
     between: &mut dyn FnMut(),
 ) -> Result<Plan, Error> {
     let (name, sc) = source(spec, config)?;
+    // Before the listing: a prune that starts after this moves it.
+    let deletions = match sc {
+        SourceConfig::Events { .. } => Manifest::load(Path::new(&config.storage.root))
+            .map(|m| m.deletions)
+            .unwrap_or(0),
+        _ => 0,
+    };
     let (raw, root) = match sc {
         SourceConfig::Logs { .. } => (Raw::Flat(SourceDir::open(config, name.as_str())?), None),
         SourceConfig::Events { .. } => {
@@ -149,7 +163,12 @@ pub fn build_with_hook(
         }
         SourceConfig::Database { .. } => return Err(Error::AnalysisUnsupported),
     };
-    plan(spec, config, clock, raw, root, between)
+    let mut made = plan(spec, config, clock, raw, root, between)?;
+    if root.is_some() {
+        made.deletions = deletions;
+        made.config = Some(Box::new(config.clone()));
+    }
+    Ok(made)
 }
 /// Plans an explicitly supplied, contained input directory using the source's configured parser.
 /// Useful for a caller with a preselected source snapshot, and for reproducible fixtures. Only the
@@ -440,7 +459,16 @@ fn plan(
         store,
         history,
         stored_record_bytes: config.limits.max_record_bytes,
+        deletions: 0,
+        config: None,
     })
+}
+/// The instant a plan was made at, so that making it again resolves the same window.
+struct At(i64);
+impl Clock for At {
+    fn now_micros(&self) -> i64 {
+        self.0
+    }
 }
 fn writer_of(file: &str) -> Option<&str> {
     file.strip_prefix("events-")?.strip_suffix(".ndjson")
@@ -670,6 +698,27 @@ impl Plan {
                     .and(expr),
             )
             .select(projection))
+    }
+    /// Whether a prune has deleted something since this plan was made.
+    pub(crate) fn outdated(&self) -> Result<bool, Error> {
+        let Some(config) = &self.config else {
+            return Ok(false);
+        };
+        Ok(Manifest::load(Path::new(&config.storage.root))?.deletions != self.deletions)
+    }
+    /// The same query planned again over what is there now; `None` for a plan of given files.
+    pub(crate) fn again(&self) -> Result<Option<Plan>, Error> {
+        self.config
+            .as_ref()
+            .map(|config| build(&self.spec, config, &At(self.now)))
+            .transpose()
+    }
+    /// Whether parts have been pruned that only the index still remembers, and this query has no
+    /// use for the index.
+    pub(crate) fn history_pruned(&self) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|s| !s.indexed && s.manifest.pruned_before.is_some())
     }
     /// Whether this plan reads a store it can search for an identity's earlier occurrences.
     pub(crate) fn has_history(&self) -> bool {
@@ -904,7 +953,19 @@ fn read_raw(
         kind: e.kind().into(),
     };
     // One descriptor for the fingerprint and the tail, so both see the same file.
-    let mut file = dir.open_file(name)?.into_file();
+    let mut file = match dir.open_file(name) {
+        Ok(file) => file.into_file(),
+        // Removed by a prune, which only removes what was consumed to the end: nothing is left.
+        Err(Error::IoError {
+            kind: IoKind::NotFound,
+            ..
+        }) if consumed
+            .is_some_and(|(store, writer, dt)| store.manifest.was_deleted(writer, dt)) =>
+        {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
     if let Some((store, writer, dt)) = consumed {
         let offset = store.manifest.resume_offset_edges(writer, dt, &mut file)?;
         file.seek(SeekFrom::Start(offset)).map_err(io)?;

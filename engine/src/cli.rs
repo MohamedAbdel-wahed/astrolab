@@ -190,6 +190,9 @@ struct Flags {
     format: Option<String>,
     now: Option<String>,
     acquire_timeout_ms: Option<u64>,
+    dry_run: bool,
+    retention_days_raw: Option<u64>,
+    retention_days_parquet: Option<u64>,
 }
 
 fn parse_args(args: &[OsString]) -> Result<(Sub, Flags), EngineError> {
@@ -213,10 +216,16 @@ fn parse_args(args: &[OsString]) -> Result<(Sub, Flags), EngineError> {
             Some((k, v)) => (k, Some(OsString::from(v))),
             None => (flag, None),
         };
+        // The only flag without a value.
+        if key == "dry-run" && sub == Sub::Prune && inline.is_none() {
+            flags.dry_run = true;
+            continue;
+        }
         let allowed = match key {
             "config" | "format" => true,
             "now" => sub.takes_now(),
             "acquire-timeout-ms" => sub == Sub::Daemon,
+            "retention-days-raw" | "retention-days-parquet" => sub == Sub::Prune,
             _ => false,
         };
         if !allowed {
@@ -242,12 +251,15 @@ fn parse_args(args: &[OsString]) -> Result<(Sub, Flags), EngineError> {
                 flags.now = Some(value.into_string().map_err(|_| usage(UsageIssue::BadNow))?);
             }
             _ => {
-                flags.acquire_timeout_ms = Some(
-                    value
-                        .to_str()
-                        .and_then(|v| v.parse().ok())
-                        .ok_or_else(|| usage(UsageIssue::BadNumber))?,
-                );
+                let number = value
+                    .to_str()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| usage(UsageIssue::BadNumber))?;
+                match key {
+                    "retention-days-raw" => flags.retention_days_raw = Some(number),
+                    "retention-days-parquet" => flags.retention_days_parquet = Some(number),
+                    _ => flags.acquire_timeout_ms = Some(number),
+                }
             }
         }
     }
@@ -383,8 +395,21 @@ fn dispatch(
                 _ => Op::Prune,
             };
             let service = Service::new(loaded.config, clock);
+            let payload = if op == Op::Prune {
+                json!({
+                    "dry_run": flags.dry_run,
+                    "retention_days_raw": flags.retention_days_raw,
+                    "retention_days_parquet": flags.retention_days_parquet,
+                })
+            } else {
+                json!({})
+            };
             service
-                .execute(op, b"{}", &CancellationToken::default())
+                .execute(
+                    op,
+                    payload.to_string().as_bytes(),
+                    &CancellationToken::default(),
+                )
                 .map(Output::Json)
         }
         Sub::Version => Err(EngineError::Internal),

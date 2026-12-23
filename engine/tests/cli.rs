@@ -115,17 +115,16 @@ fn usage_errors_exit_2_and_a_spec_on_argv_is_refused() {
 #[test]
 fn maintenance_subcommands_are_stubs_that_say_so_and_fail() {
     let sb = sandbox();
-    for sub in ["aggregate", "prune"] {
-        let out = sb.cli(&[sub], b"");
-        assert_eq!(out.code, 1, "{sub}");
-        assert!(
-            out.stdout.is_empty(),
-            "a stub must not print a success result"
-        );
-        let e = out.stderr_json();
-        assert_eq!(e["error"]["code"], "not_implemented");
-        assert!(e["error"]["message"].as_str().unwrap().contains("phase 2e"));
-    }
+    let sub = "aggregate";
+    let out = sb.cli(&[sub], b"");
+    assert_eq!(out.code, 1, "{sub}");
+    assert!(
+        out.stdout.is_empty(),
+        "a stub must not print a success result"
+    );
+    let e = out.stderr_json();
+    assert_eq!(e["error"]["code"], "not_implemented");
+    assert!(e["error"]["message"].as_str().unwrap().contains("phase 2e"));
 }
 
 #[test]
