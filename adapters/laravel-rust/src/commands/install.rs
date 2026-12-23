@@ -19,7 +19,8 @@ const ENV_BLOCK: &str = "\
 # ASTROLAB_TIMEOUT_MS=
 # ASTROLAB_MAX_MEMORY_MB=
 # ASTROLAB_MAX_ROWS_SCANNED=
-# ASTROLAB_MAX_RESULT_ROWS=";
+# ASTROLAB_MAX_RESULT_ROWS=
+# ASTROLAB_SCHEDULE=false";
 
 const SNIPPET: &str = r#"use astrolab_laravel::AstrolabConfig;
 

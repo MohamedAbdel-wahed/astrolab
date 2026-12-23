@@ -12,7 +12,7 @@ use laravel::{
 
 use crate::{
     Astrolab, AstrolabConfig, Error, Report, Reports,
-    commands::{Doctor, Install, MakeReport},
+    commands::{Compact, Doctor, Install, MakeReport},
     track::flush_tracked,
 };
 
@@ -69,6 +69,13 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<Install>();
         app.commands().add::<Doctor>();
         app.commands().add::<MakeReport>();
+        app.commands().add::<Compact>();
+        if app.config().section::<AstrolabConfig>().schedule {
+            app.schedule()
+                .command("astrolab:compact")
+                .daily_at("03:00")
+                .without_overlapping();
+        }
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();
             anchor(&app.config().app.base_path, &mut config)?;

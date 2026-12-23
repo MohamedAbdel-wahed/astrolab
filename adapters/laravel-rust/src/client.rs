@@ -211,6 +211,11 @@ impl Astrolab {
             .map_err(|_| Error::Internal)?
     }
 
+    /// The configuration, for work done on a blocking thread.
+    pub(crate) fn shared_config(&self) -> Arc<Config> {
+        Arc::clone(&self.config)
+    }
+
     /// Records an event; see [`crate::track`]. It only buffers.
     pub async fn track(name: &str, props: Props) {
         crate::track(name, props).await;

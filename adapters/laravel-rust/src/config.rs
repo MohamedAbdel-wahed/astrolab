@@ -34,6 +34,9 @@ pub struct AstrolabConfig {
     /// Identifies this writer in event files and sequence numbers.
     #[env("ASTROLAB_WRITER_ID")]
     pub writer_id: Option<String>,
+    /// Whether the scheduler runs `astrolab:compact` daily at 03:00.
+    #[env("ASTROLAB_SCHEDULE", default = false)]
+    pub schedule: bool,
     /// Everything else the core is configured with: sources (no log source by default), money fields, security mapping,
     /// and `ingest` (privacy, size limits and the per-event property allowlist, empty by default).
     #[section(default = core_defaults())]

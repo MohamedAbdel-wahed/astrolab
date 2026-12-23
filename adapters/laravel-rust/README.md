@@ -59,6 +59,7 @@ The provider registers these:
 | `astrolab:install` | Creates the storage and export directories with `storage.dir_mode`, prints the `.env` keys and a `with_config` snippet. Publishes nothing. |
 | `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
 | `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
+| `astrolab:compact` | Moves raw events into Parquet parts and says what it did. Succeeds when there is nothing to do; fails when another compaction is running. On `SIGINT` or `SIGTERM` it stops at a safe point, keeps what it committed and exits 130. |
 
 `astrolab:install` changes the permissions only of a directory it created, of `storage.root`, and of
 an export directory inside it. A `storage.root` that is a link or that the application also uses, and
@@ -92,6 +93,36 @@ let app = Application::configure()
 that shape. To read a format or place of your own, insert a `core::config::SourceConfig::Logs`. `astrolab:doctor` fails when a configured log directory is
 missing.
 
+## Schedule
+
+Nothing is scheduled by default. With `ASTROLAB_SCHEDULE=true` (or `astrolab.schedule = true`) the
+provider adds `astrolab:compact`, daily at 03:00 UTC, without overlapping. That takes a cache lock:
+use a cache store that every scheduler process shares, not the in-memory one. There is no
+`astrolab:aggregate` or `astrolab:prune` yet.
+
+## Export
+
+```rust,no_run
+# use astrolab_laravel::{Astrolab, Error};
+# async fn export() -> Result<(), Error> {
+let written = Astrolab::events()
+    .events("order_paid")
+    .sum("amount")
+    .group_by("city")
+    .last_days(30)
+    .export("revenue.csv")
+    .await?;
+println!("{} rows in {}", written.rows_written, written.filename);
+# Ok(())
+# }
+```
+
+The file goes under `storage.export_dir` (`storage/astrolab/exports`), by the engine's rules: the
+name is a plain file name, never a path; the extension picks `.csv` or `.ndjson`; the file appears
+complete or not at all, with mode 0640; and an existing file is refused with
+`Error::ExportTargetExists` unless `output(..)` set `overwrite`. Parquet and compression return
+`Error::ExportUnsupported`.
+
 ## Configuration
 
 There is no published config file. Set these environment variables, or change `AstrolabConfig` in
@@ -104,6 +135,7 @@ your application's `with_config` through `config.section_mut::<AstrolabConfig>()
 | `ASTROLAB_HASH_KEY` | Secret for hashing, read by the core |
 | `ASTROLAB_TIMEOUT_MS`, `ASTROLAB_MAX_MEMORY_MB` | Query time and memory ceilings |
 | `ASTROLAB_MAX_ROWS_SCANNED`, `ASTROLAB_MAX_RESULT_ROWS` | Query size ceilings |
+| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` (default `false`) |
 
 Relative storage and log directories are resolved against the application's base path
 (`APP_BASE_PATH`, default `.`, which is the working directory). `Astrolab::new`, used by hand,
@@ -207,7 +239,7 @@ fake.assert_queried_count(1);
 ## Not supported yet
 
 - `cached()`: running such a query returns `Error::CacheUnsupported`.
-- File export (`output(..)` other than rows) returns `Error::ExportUnsupported`.
-- `astrolab:compact`, `aggregate` and `prune`, and scheduling them.
+- Parquet and compressed export.
+- `astrolab:aggregate` and `astrolab:prune`.
 - Error-rate division: `error_rate()` returns `requests` and `errors` counts, not a ratio.
 - Retrying or persisting tracked events that could not be written.
