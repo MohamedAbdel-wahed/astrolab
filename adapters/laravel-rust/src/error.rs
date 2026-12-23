@@ -110,6 +110,8 @@ pub enum Error {
         /// Second type registered under it.
         second: &'static str,
     },
+    /// `cache_unsupported`.
+    CacheUnsupported,
     /// `export_unsupported`: file export is not implemented by this adapter yet.
     ExportUnsupported,
     /// `result_type_mismatch`: rows do not fit the requested type.
@@ -129,6 +131,7 @@ impl Error {
         match self {
             Self::UnknownReport { .. } => "report_unknown",
             Self::DuplicateReport { .. } => "report_duplicate",
+            Self::CacheUnsupported => "cache_unsupported",
             Self::ExportUnsupported => "export_unsupported",
             Self::ResultTypeMismatch => "result_type_mismatch",
             Self::NotRegistered => "not_registered",
@@ -217,6 +220,7 @@ impl fmt::Display for Error {
                 "report name {} is used by both {first} and {second}",
                 name.as_str()
             ),
+            Self::CacheUnsupported => f.write_str("caching is not supported yet: remove cached()"),
             Self::ExportUnsupported => f.write_str("file export is not supported yet"),
             Self::ResultTypeMismatch => f.write_str("result rows do not match the requested type"),
             Self::NotRegistered => f.write_str("AstrolabServiceProvider is not registered"),

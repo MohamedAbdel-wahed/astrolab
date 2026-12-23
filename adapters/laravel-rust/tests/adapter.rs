@@ -46,7 +46,7 @@ async fn a_registered_report_is_built_with_the_callers_window(app: Application) 
     );
 
     let result = window(Astrolab::report("daily-revenue"))
-        .cached(600.seconds())
+        .limit(10)
         .get()
         .await
         .unwrap();
@@ -57,7 +57,7 @@ async fn a_registered_report_is_built_with_the_callers_window(app: Application) 
     assert_eq!(spec["report"], "daily_revenue");
     assert_eq!(spec["time"]["from"], FROM);
     assert_eq!(spec["time"]["bucket"], "day");
-    assert_eq!(spec["cache"]["ttl_seconds"], 600);
+    assert_eq!(spec["query"]["limit"], 10);
     fake.assert_queried(|spec| spec.report.as_ref().map(|r| r.as_str()) == Some("daily_revenue"));
 }
 

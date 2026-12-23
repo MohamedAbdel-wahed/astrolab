@@ -122,6 +122,9 @@ impl Astrolab {
         if !matches!(spec.output, None | Some(Output::Rows {})) {
             return Err(Error::ExportUnsupported);
         }
+        if spec.cache.is_some() {
+            return Err(Error::CacheUnsupported);
+        }
         if let Some(fake) = &self.fake {
             return self.record(fake, spec);
         }

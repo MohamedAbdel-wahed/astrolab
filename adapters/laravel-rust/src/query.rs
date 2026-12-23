@@ -649,7 +649,8 @@ impl Query {
         self.set(move |state| state.limits = Some(limits.clone()))
     }
 
-    /// Asks for the answer to be cached for `ttl`.
+    /// Asks for the answer to be cached for `ttl`. **Not supported yet:** nothing caches
+    /// in-process, so running such a query returns [`Error::CacheUnsupported`].
     pub fn cached(self, ttl: impl IntoSeconds) -> Self {
         let ttl = ttl.into_seconds();
         self.step(move |state, _| {
