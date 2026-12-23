@@ -1,0 +1,182 @@
+//! What an events store holds besides its raw files: the compaction manifest and its parts.
+//!
+//! # One query, one snapshot: why no line is counted twice or lost
+//!
+//! A query loads the manifest **once** and reads exactly what that copy says: for every
+//! `(dt, writer_id)` the parts it lists, in its order, then the raw file from the offset it records.
+//! The parts hold the bytes before that offset and the tail holds the bytes from it, so the two
+//! never overlap and nothing lies between them.
+//!
+//! A compaction may commit while the query runs. It only adds parts and moves offsets forward in a
+//! *new* manifest; it never changes or deletes a listed part and never touches a raw file. The
+//! query keeps its own copy, so it does not read the new parts and it reads their lines from the raw
+//! file, once.
+//!
+//! The raw files are listed **before** the manifest is loaded. A raw file that is gone at listing
+//! time was removed only after the commit that consumed it, so the manifest loaded afterwards lists
+//! its parts. A file that is listed and then disappears is an error when it is opened, never a
+//! shorter answer.
+//!
+//! A raw file whose consumed range no longer matches the manifest's fingerprint (rotation,
+//! `copytruncate`) is a new file and is read from the start; the parts taken from the old one stay.
+//!
+//! # What is decided when
+//!
+//! Whether a line is malformed or longer than `max_record_bytes` is decided once, by the
+//! compactor, under the limit configured then. Everything else, the money policy included, is
+//! applied when a part is read, exactly as to a raw line.
+use crate::{
+    Error,
+    compact::{
+        manifest::{Manifest, Part},
+        parquet,
+    },
+    error::IoKind,
+    limits::runtime::Budget,
+    parsers::ndjson::EventRecord,
+    paths::SourceDir,
+    spec::Ident,
+};
+use serde_json::{Map, Value};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+/// The bound a part is written under, so that a damaged row count cannot inflate a reservation.
+const MAX_PART_ROWS: u64 = 65_536;
+
+/// The committed state one query reads.
+pub(super) struct Store {
+    root: PathBuf,
+    pub manifest: Manifest,
+}
+
+impl Store {
+    pub fn load(root: &Path) -> Result<Self, Error> {
+        Ok(Self {
+            root: root.to_owned(),
+            manifest: Manifest::load(root)?,
+        })
+    }
+
+    /// The contained directory holding the parts of one day.
+    pub fn part_dir(&self, dt: &str) -> Result<SourceDir, Error> {
+        SourceDir::open_dir(events()?, &self.root, "*")?
+            .child("events", "*")?
+            .child("parquet", "*")?
+            .child(&format!("dt={dt}"), "*")
+    }
+}
+
+/// The `events` raw directory under `root`, or `None` if nothing has been ingested there.
+///
+/// Only absence counts: of `root` itself (ingest creates it), of `events/` or of `events/raw/`.
+/// A symlink, a non-directory, a refused permission and every other failure stay errors.
+pub(super) fn raw_root(source: &Ident, root: &Path) -> Result<Option<SourceDir>, Error> {
+    let absent = |e: &Error| {
+        matches!(
+            e,
+            Error::IoError {
+                kind: IoKind::NotFound,
+                ..
+            }
+        )
+    };
+    let base = match SourceDir::open_dir(source.clone(), root, "*") {
+        Ok(base) => base,
+        // A dangling symlink also opens as "not found": the entry itself must be absent.
+        Err(e)
+            if absent(&e)
+                && !root.as_os_str().is_empty()
+                && std::fs::symlink_metadata(root)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    match base
+        .child("events", "*")
+        .and_then(|events| events.child("raw", "dt=*"))
+    {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if absent(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn events() -> Result<Ident, Error> {
+    Ident::new("events")
+}
+
+fn failed(kind: IoKind) -> Error {
+    match events() {
+        Ok(source) => Error::IoError { source, kind },
+        Err(e) => e,
+    }
+}
+
+/// Decodes one listed part, with its memory reserved. The caller releases the returned bytes when
+/// it has dropped the rows.
+///
+/// Anything but exactly the listed rows is an error.
+pub(super) fn read_part(
+    dir: &SourceDir,
+    part: &Part,
+    budget: &mut Budget,
+) -> Result<(Vec<EventRecord>, u64), Error> {
+    budget.check()?;
+    let file = dir.open_file(&part.name)?.into_file();
+    let length = file.metadata().map_err(|e| failed(e.kind().into()))?.len();
+    // Before reading: the file, its decompressed columns, and the rows built from them.
+    let mut reserved = length
+        .saturating_mul(5)
+        .saturating_add(part.rows.min(MAX_PART_ROWS).saturating_mul(512));
+    budget.reserve(reserved)?;
+    let mut bytes = Vec::new();
+    file.take(length)
+        .read_to_end(&mut bytes)
+        .map_err(|e| failed(e.kind().into()))?;
+    let rows = parquet::decode(&events()?, &bytes)?;
+    drop(bytes);
+    if rows.len() as u64 != part.rows {
+        return Err(failed(IoKind::InvalidData));
+    }
+    // Compressible data holds far more than its file size suggests: account for what is held.
+    let held = rows.iter().map(held_bytes).sum::<u64>();
+    if held > reserved {
+        budget.reserve(held - reserved)?;
+        reserved = held;
+    }
+    budget.check()?;
+    Ok((rows, reserved))
+}
+
+fn held_bytes(row: &EventRecord) -> u64 {
+    let text = |s: &Option<String>| s.as_ref().map_or(0, |s| s.len() as u64);
+    size_of::<EventRecord>() as u64
+        + row.event.len() as u64
+        + text(&row.user_id)
+        + text(&row.session_id)
+        + text(&row.anon_id)
+        + text(&row.writer_id)
+        + map_bytes(&row.props)
+}
+
+fn map_bytes(map: &Map<String, Value>) -> u64 {
+    map.iter()
+        .map(|(k, v)| 64 + k.len() as u64 + value_bytes(v))
+        .sum()
+}
+
+fn value_bytes(value: &Value) -> u64 {
+    size_of::<Value>() as u64
+        + match value {
+            Value::String(s) => s.len() as u64,
+            Value::Number(_) => 16,
+            Value::Array(a) => a.iter().map(value_bytes).sum(),
+            Value::Object(m) => map_bytes(m),
+            _ => 0,
+        }
+}

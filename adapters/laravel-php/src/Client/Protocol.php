@@ -22,6 +22,9 @@ final class Protocol
 
     public const OPS = ['query', 'export', 'ingest', 'compact', 'aggregate', 'prune', 'ping', 'version'];
 
+    /** Ops that may rightly run for minutes: the client waits `engine.maintenance_timeout_ms`. */
+    public const MAINTENANCE = ['compact', 'aggregate', 'prune'];
+
     /** Ops that are safe to repeat: a retry over another transport cannot double-apply them. */
     public const IDEMPOTENT = ['query', 'ping', 'version'];
 

@@ -27,7 +27,7 @@ that the core validates — which is why all three adapters can be thin.
 | Bucketing | `->daily()`, `->monthly()` | `.daily()`, `.monthly()` | `.Daily()`, `.Monthly()` |
 | Cache | `->cached(600)` | `.cached(600)` | `.Cached(600)` |
 | Run | `->get()` | `.get().await?` | `client.Get(ctx, query)` |
-| Export | `->export('revenue.csv')` | `.export("revenue.csv").await?` | `client.Export(ctx, query, "revenue.csv")` |
+| Export | `->export('revenue.csv')` | not yet | `client.Export(ctx, query, "revenue.csv")` |
 | Test double | `Astrolab::fake()` | `app.swap(Astrolab::fake())` | `astrolabtest.New(t, client)` |
 
 ### Every query needs a time window
@@ -121,11 +121,10 @@ is a hard error at discovery time naming both classes, never a silent last-one-w
 Package crate `astrolab-laravel`, which uses `astrolab` **in-process**.
 
 ```rust
-use astrolab_laravel::{Astrolab, Query, Report, report};
-use laravel::prelude::*;
+use astrolab_laravel::{Query, Report, report};
 
 /// Revenue per city per day.
-#[report("daily-revenue")]
+#[report("daily-revenue")]   // a unit struct
 pub struct DailyRevenue;
 
 impl Report for DailyRevenue {
@@ -143,9 +142,6 @@ result.rows;              // Vec<Row>, or .typed::<RevenueRow>()? for a serde st
 result.meta.rows_scanned;
 result.meta.cache_hit;
 
-Astrolab::report("daily-revenue").last_days(30).cached(600.seconds()).get().await?;
-Astrolab::report("daily-revenue").export("revenue.csv").await?;
-
 Astrolab::funnel(["product_viewed", "added_to_cart", "order_paid"])
     .identity("user_id").within(1.days()).last_days(30).get().await?;
 
@@ -155,38 +151,30 @@ Astrolab::logs("nginx").slowest_endpoints(10).last_hours(24).get().await?;
 Astrolab::security().failed_logins().threshold(20).per_minutes(10).get().await?;
 ```
 
-Registration follows the documented Laravel Rust convention exactly — explicit, in `src/app.rs`:
+`track` returns `()`: it only buffers, never fails and never blocks. A failed write is logged as a
+count and error codes. It panics outside an application context, as `laravel::resolve` does.
+
+Not available in Laravel Rust yet:
+
+- `.cached(600.seconds())` builds, but `get()` returns `cache_unsupported`.
+- There is no `export(path)`, and a file `output` returns `export_unsupported`. The export rules
+  live in the engine and have to move to the core first.
+
+Registration is explicit, in `src/app.rs`:
 
 ```rust
 Application::configure()
     .with_providers(|providers| {
-        providers.add(astrolab_laravel::AstrolabServiceProvider);
+        providers.add(AstrolabServiceProvider::default().with_reports(reports![DailyRevenue]));
     })
 ```
 
-The provider implements the three documented methods and nothing else:
-
-```rust
-impl ServiceProvider for AstrolabServiceProvider {
-    fn config(&self, config: &mut Config, env: &Env) {
-        config.discover(env!("CARGO_CRATE_NAME"), env);   // loads #[derive(Section)] AstrolabConfig
-    }
-
-    fn register(&self, app: &mut Registrar) {
-        app.discover(env!("CARGO_CRATE_NAME"));
-        app.commands().add::<Compact>();
-        app.commands().add::<Aggregate>();
-        app.commands().add::<Prune>();
-        app.commands().add::<Doctor>();
-        app.schedule().command("astrolab:compact").daily_at("03:00");
-        app.schedule().command("astrolab:aggregate").hourly();
-    }
-
-    async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        app.resolve::<Astrolab>().await?.doctor().await   // fail fast on bad config/permissions
-    }
-}
-```
+The provider implements three of the documented methods. `config` discovers the
+`#[derive(Section)] AstrolabConfig`; `register` binds the client and the report list, registers the
+`astrolab:flush` tick and adds `astrolab:install`, `astrolab:doctor` and `astrolab:make-report`;
+`boot` resolves both bindings, so a bad report name or a duplicate stops the application.
+`astrolab:compact`, `aggregate`, `prune` and their schedule are not registered until the core
+functions they call exist.
 
 ### Report discovery in Rust — two paths, and why
 
@@ -201,6 +189,7 @@ Two paths, and the project ships both:
    ```rust
    providers.add(AstrolabServiceProvider::default().with_reports(reports![DailyRevenue, Funnels]));
    ```
+   A report without the attribute implements `ReportName` next to `Report`.
 2. **Link-time self-registration — the ergonomic path, behind the `auto-discover` cargo
    feature.** `#[report(..)]` pushes into a distributed slice (`linkme`), so a report in the
    app crate registers itself with no list to maintain.
@@ -234,8 +223,8 @@ laravel.Options{
 The constructor is `NewPackage`: `astrolab.New()` is the query builder. Settings come from the
 environment first (`ASTROLAB_MODE`, `ASTROLAB_SOCKET`, `ASTROLAB_BINARY`,
 `ASTROLAB_BINARY_SHA256`, `ASTROLAB_ENGINE_VERSION`, `ASTROLAB_STORAGE`, `ASTROLAB_WRITER_ID`,
-`ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_SCHEDULE`) and then from the
-function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
+`ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_MAINTENANCE_TIMEOUT`,
+`ASTROLAB_SCHEDULE`) and then from the function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
 no publishable config file and there are no HTTP routes.
 
 Reports are listed in the settings; Go has no discovery.
@@ -338,6 +327,27 @@ analytics.AssertTrackedCount("order_paid", 1)
 analytics.AssertNotTracked("refund")
 ```
 
+### Maintenance
+
+`astrolab:compact` compacts raw event files into Parquet and prints what it did; with nothing to
+do it says so and succeeds. If another compaction holds the engine's lock it fails with
+`compaction_locked`. Queries give the same answers before and after. `astrolab:aggregate` and
+`astrolab:prune` still fail: the engine answers them with `not_implemented`.
+
+Maintenance has its own timeout, `Settings.MaintenanceTimeout` (`ASTROLAB_MAINTENANCE_TIMEOUT`, a
+Go duration, default `1h`), over the daemon and the binary alike. It is the adapter's setting and
+is not written to `astrolab.toml`. In auto mode a maintenance operation goes to the binary only if
+the daemon certainly did not receive it.
+
+Stopping the command (its `ctx` ends) stops the waiting. **It does not stop a compaction the daemon
+is running**: that goes on, and a second one meanwhile is refused with `compaction_locked`. A
+compaction run by the binary is killed; what it had committed stays, and the next run takes up the
+rest. The same holds when the timeout passes.
+
+With `ASTROLAB_SCHEDULE=true` each maintenance task is scheduled so that it cannot overlap itself.
+The schedule's lock lives in the application's cache; across processes or servers that do not
+share it, the engine's own lock is what refuses a second compaction.
+
 ### Error mapping
 
 Core error codes are stable strings. Each adapter maps code → native type, and never
@@ -363,7 +373,7 @@ In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooB
 
 | Command | PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| `astrolab:install` | publishes `config/astrolab.php`, creates `storage/astrolab/`, verifies the binary | **no config to publish** — creates dirs, writes a `.env` block, verifies toolchain | no config to publish: writes `astrolab.toml` from the settings, creates the directories, verifies the binary |
+| `astrolab:install` | publishes `config/astrolab.php`, creates `storage/astrolab/`, verifies the binary | **no config to publish** — creates dirs, prints a `.env` block | no config to publish: writes `astrolab.toml` from the settings, creates the directories, verifies the binary |
 | `astrolab:make-report` | yes | yes | yes |
 | `astrolab:compact` | yes | yes | yes |
 | `astrolab:aggregate` | yes | yes | yes |
@@ -375,7 +385,10 @@ In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooB
 `vendor:publish` mechanism at all** (verified — see `docs/upstream-versions.md`); package config
 is a `#[derive(Section)]` struct read from the environment and overridden in `with_config`. The
 adapter will not fake a publish step. `astrolab:install` there prints the `.env` keys to set and
-the `with_config` snippet to paste, then verifies directories and permissions.
+the `with_config` snippet to paste, after creating the directories with `storage.dir_mode`. There is
+no toolchain or binary to verify: the core is compiled into the application. Its `astrolab:doctor`
+checks storage, log sources, the hash key, money fields and reports, not the engine's ownership,
+hard-link, containment and limit checks.
 
 ## `Astrolab::fake()`
 

@@ -289,10 +289,21 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 | `astrolab:daemon` | Run the engine daemon in the foreground |
 | `astrolab:doctor` | Check binary, config file, storage, socket, sources, limits, reports and schedule |
 
-`astrolab:compact`, `astrolab:aggregate` and `astrolab:prune` are registered but **do not work**:
-the engine has not implemented them. For that reason `schedule.enabled` is off by default, and
-`astrolab:doctor` warns that they are not scheduled. Turn it on once the engine supports
-compaction.
+`astrolab:compact` compacts the raw event files into Parquet parts and prints what it did: raw
+files, parts, rows, skipped lines and leftover files removed. It exits `0` when there was nothing to
+do and non-zero if another compaction is running. It may take minutes, so the adapter waits
+`engine.maintenance_timeout_ms` (default one hour) instead of the query timeout. Compaction keeps
+the raw files.
+
+`astrolab:aggregate` and `astrolab:prune` are registered but **do not work** yet: the engine answers
+`not_implemented`.
+
+`schedule.enabled` is off by default because it schedules compact daily **and** aggregate hourly.
+To schedule only compaction, add this to `routes/console.php`:
+
+```php
+Schedule::command('astrolab:compact')->daily()->withoutOverlapping();
+```
 
 ## Errors
 
@@ -315,10 +326,6 @@ never by message.
 | `ArithmeticOverflow`, `TooBusy`, `IoError`, `ProtocolVersionUnsupported` | Other engine errors |
 | `ResultDecodeError`, `ProtocolError`, `ConfigurationError` | Bad reply or bad config |
 | `EngineError` | Any other engine code, including `not_implemented` |
-
-**Known gap: typed engine errors only arrive over the daemon socket.** The CLI prints errors on
-stderr, which the adapter does not read. In `cli` mode, or after a fallback in `auto` mode, an
-engine error such as a limit breach arrives as `EngineUnavailable` ("exited with status 1").
 
 ## Testing
 
@@ -375,13 +382,11 @@ with 8 children each.
 
 ## What does not work yet
 
-- `astrolab:compact`, `astrolab:aggregate`, `astrolab:prune`. Raw event files are never compacted
-  or deleted, so watch your disk.
+- `astrolab:aggregate`, `astrolab:prune`. Raw event files are never deleted, so watch your disk.
 - Result caching.
 - Retention queries, `anyOrder()` funnels.
 - Parquet export and export compression.
 - Database sources.
 - The dashboard: `dashboard.*` is accepted, but no route exists.
-- Typed engine errors over the CLI (see [Errors](#errors)).
 
 No performance numbers are given here: nothing has been measured.

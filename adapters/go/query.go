@@ -705,11 +705,14 @@ func (q Query) setOffsets(offsets []int, unit string) Query {
 }
 
 // Threshold turns the query into a threshold analysis and sets the comparison the measure must
-// satisfy to count as a breach. op is one of gte, gt, lte, lt.
+// satisfy to count as a breach. op is one of gte, gt, lte, lt, or the symbols >=, >, <=, <.
 func (q Query) Threshold(value any, op string) Query {
 	c, ok := q.requireKind("Threshold", "aggregate", "threshold")
 	if !ok {
 		return c
+	}
+	if mapped, ok := opSymbols[op]; ok {
+		op = mapped
 	}
 	switch op {
 	case "gte", "gt", "lte", "lt":

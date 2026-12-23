@@ -26,7 +26,7 @@ pub enum Op {
     Export,
     /// Redact, sequence and append a batch of events.
     Ingest,
-    /// Compact raw events into Parquet (phase 2e).
+    /// Compact raw events into Parquet.
     Compact,
     /// Build rollups (phase 2e).
     Aggregate,

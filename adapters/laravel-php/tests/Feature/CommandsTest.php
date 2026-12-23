@@ -243,7 +243,7 @@ it('doctor does not warn about a schedule that is off', function () {
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain('off, the default until the engine supports compaction')
+        ->expectsOutputToContain('which the engine does not implement yet')
         ->doesntExpectOutputToContain('schedule astrolab:compact');
 });
 
@@ -304,10 +304,10 @@ it('ships a config that mirrors every top-level key of docs/configuration.md', f
     foreach (['engine', 'storage', 'limits', 'ingest', 'sources', 'security', 'reports', 'cache', 'dashboard'] as $section) {
         expect($config)->toHaveKey($section);
     }
-    // `config` is the one adapter-only key here: it names the file this adapter WRITES for the
-    // engine and passes as --config. The engine learns it from the flag, never from the file, so
-    // EngineConfig does not emit it (tests/Unit/EngineConfigTest.php).
-    expect(array_keys($config['engine']))->toBe(['binary', 'version', 'sha256', 'signature', 'mode', 'socket', 'connect_timeout_ms', 'config'])
+    // Two adapter-only keys, which EngineConfig does not emit: `config` names the file this adapter
+    // WRITES for the engine and passes as --config, and `maintenance_timeout_ms` bounds how long
+    // this adapter waits for compact, aggregate and prune.
+    expect(array_keys($config['engine']))->toBe(['binary', 'version', 'sha256', 'signature', 'mode', 'socket', 'connect_timeout_ms', 'maintenance_timeout_ms', 'config'])
         ->and($config['engine']['mode'])->toBe('auto')
         ->and($config['limits']['max_spec_bytes'])->toBe(262_144)
         ->and($config['ingest']['on_oversize'])->toBe('truncate_and_warn')

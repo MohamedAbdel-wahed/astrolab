@@ -767,7 +767,7 @@ leak_cases! {
 // ============================================================================ 9. maintenance stubs
 leak_cases! {
     stub_subcommands_report_not_implemented, false => |l| {
-        for sub in ["compact", "aggregate", "prune"] {
+        for sub in ["aggregate", "prune"] {
             Leak::expect(&l.run(&[sub], b""), "not_implemented");
         }
     }
@@ -834,7 +834,7 @@ leak_cases! {
         let r = call(&d.socket, "ingest", &json!({"events": [{"event": "hit", "properties": {"event": "SENTINEL_SECRET_9f3a"}}]}));
         l.record(r.to_string());
         assert_eq!(r["result"]["accepted"], 0);
-        for op in ["compact", "aggregate", "prune"] {
+        for op in ["aggregate", "prune"] {
             l.expect_reply(&call(&d.socket, op, &json!({})), "not_implemented");
         }
         let ok = call(&d.socket, "ping", &json!({}));
@@ -972,7 +972,7 @@ fn every_engine_error() -> Vec<EngineError> {
         EngineError::UnknownOp,
         EngineError::RequestTooLarge { limit: 1 },
         EngineError::ExportTargetExists,
-        EngineError::NotImplemented(Feature::Compact),
+        EngineError::NotImplemented(Feature::Aggregate),
         EngineError::Startup(StartupIssue::SocketInUse),
         EngineError::Usage(UsageIssue::UnknownFlag),
         EngineError::Internal,
@@ -1041,7 +1041,6 @@ fn every_closed_reason_enum_renders_safely() {
         assert_text_is_safe(&EngineError::InvalidRequest(r).to_value().to_string());
     }
     let features = [
-        Feature::Compact,
         Feature::Aggregate,
         Feature::Prune,
         Feature::ExportParquet,
@@ -1049,8 +1048,7 @@ fn every_closed_reason_enum_renders_safely() {
     ];
     for f in features {
         match f {
-            Feature::Compact
-            | Feature::Aggregate
+            Feature::Aggregate
             | Feature::Prune
             | Feature::ExportParquet
             | Feature::ExportCompression => {}

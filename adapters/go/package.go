@@ -3,6 +3,7 @@ package astrolab
 import (
 	"context"
 	"sync"
+	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/schedule"
@@ -75,10 +76,13 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		&maintenanceCommand{"prune", "Delete data older than the configured retention"},
 	)
 	if s.ScheduleMaintenance {
+		// A task runs for at most the maintenance timeout, so its lock outlives it and no more: a
+		// killed process delays the next run by little.
+		lock := s.MaintenanceTimeout + time.Minute
 		app.Schedule(func(_ context.Context, schedule *schedule.Schedule) {
-			schedule.Command("astrolab:compact").DailyAt("03:00")
-			schedule.Command("astrolab:aggregate").Hourly()
-			schedule.Command("astrolab:prune").DailyAt("04:00")
+			schedule.Command("astrolab:compact").DailyAt("03:00").WithoutOverlappingFor(lock)
+			schedule.Command("astrolab:aggregate").Hourly().WithoutOverlappingFor(lock)
+			schedule.Command("astrolab:prune").DailyAt("04:00").WithoutOverlappingFor(lock)
 		})
 	}
 	return nil
@@ -145,6 +149,11 @@ type SwappableTransport struct {
 // Send passes the request to the current transport.
 func (t *SwappableTransport) Send(op string, payload map[string]any) (*Response, error) {
 	return t.Current().Send(op, payload)
+}
+
+// SendContext passes the request to the current transport, to stop waiting when ctx ends.
+func (t *SwappableTransport) SendContext(ctx context.Context, op string, payload map[string]any) (*Response, error) {
+	return sendContext(ctx, t.Current(), op, payload)
 }
 
 // Current returns the transport in use.

@@ -52,8 +52,6 @@ impl RequestIssue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {
-    /// `compact` (phase 2e).
-    Compact,
     /// `aggregate` rollups (phase 2e).
     Aggregate,
     /// `prune` retention (phase 2e).
@@ -66,7 +64,6 @@ pub enum Feature {
 impl Feature {
     fn describe(self) -> &'static str {
         match self {
-            Self::Compact => "compact is implemented in phase 2e",
             Self::Aggregate => "aggregate is implemented in phase 2e",
             Self::Prune => "prune is implemented in phase 2e",
             Self::ExportParquet => "parquet export is not available in this build",

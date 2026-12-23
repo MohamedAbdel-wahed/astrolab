@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Astrolab\Tests\Support\ShippedConfigTestCase;
 use Illuminate\Console\Scheduling\Schedule;
 
-/** compact and aggregate are not implemented by the engine: nothing schedules them unasked. */
+/** The schedule includes aggregate, which the engine does not implement: nothing is scheduled unasked. */
 uses(ShippedConfigTestCase::class);
 
 function astrolabSchedule(): array

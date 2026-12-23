@@ -20,6 +20,7 @@ final class SocketTransport implements Transport
         private readonly int $connectTimeoutMs = 250,
         private readonly int $readTimeoutMs = 6_000,
         private readonly int $maxResponseBytes = 8_388_608,
+        private readonly int $maintenanceTimeoutMs = 3_600_000,
     ) {}
 
     public function send(string $op, array $payload): Response
@@ -45,8 +46,8 @@ final class SocketTransport implements Transport
         }
 
         try {
-            $seconds = intdiv($this->readTimeoutMs, 1000);
-            stream_set_timeout($stream, $seconds, ($this->readTimeoutMs % 1000) * 1000);
+            $timeoutMs = in_array($op, Protocol::MAINTENANCE, true) ? $this->maintenanceTimeoutMs : $this->readTimeoutMs;
+            stream_set_timeout($stream, intdiv($timeoutMs, 1000), ($timeoutMs % 1000) * 1000);
 
             $this->writeAll($stream, $frame);
             $header = $this->readExactly($stream, 4, true);

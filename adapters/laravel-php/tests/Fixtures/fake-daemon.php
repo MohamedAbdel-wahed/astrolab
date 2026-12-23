@@ -1,6 +1,6 @@
 <?php
 // A stand-in for `astrolab daemon`: one connection at a time, u32-BE length-prefixed JSON.
-// usage: fake-daemon.php <socket> <log> <mode>   mode: ok | error | hangup | huge
+// usage: fake-daemon.php <socket> <log> <mode>   mode: ok | error | hangup | huge | slow
 [, $socket, $log, $mode] = $argv;
 
 $server = stream_socket_server('unix://'.$socket, $errno, $errstr);
@@ -37,6 +37,9 @@ while (($conn = @stream_socket_accept($server, 30)) !== false) {
         fclose($conn);
         continue;
     }
+    if ($mode === 'slow') {
+        usleep(1_300_000); // longer than a query timeout the test has lowered to one second
+    }
     if ($mode === 'huge') {
         fwrite($conn, pack('N', 999_999_999));
         fclose($conn);
@@ -63,7 +66,8 @@ while (($conn = @stream_socket_accept($server, 30)) !== false) {
             ],
         ]];
     } else {
-        $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => true, 'result' => (object) []];
+        $report = json_decode(getenv('FAKE_ENGINE_RESULT') ?: '{}');
+        $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => true, 'result' => $report];
     }
 
     $json = json_encode($payload);

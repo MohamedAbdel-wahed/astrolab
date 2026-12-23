@@ -108,6 +108,13 @@ pub enum Error {
         /// Requested name, made safe to print.
         name: SafeName,
     },
+    /// `report_name_invalid`: a registered report's name is not one the core accepts.
+    InvalidReportName {
+        /// The name, sanitised for display.
+        name: SafeName,
+        /// The report's type.
+        report: &'static str,
+    },
     /// `report_duplicate`.
     DuplicateReport {
         /// Shared name, made safe to print.
@@ -137,6 +144,7 @@ impl Error {
         }
         match self {
             Self::UnknownReport { .. } => "report_unknown",
+            Self::InvalidReportName { .. } => "report_name_invalid",
             Self::DuplicateReport { .. } => "report_duplicate",
             Self::CacheUnsupported => "cache_unsupported",
             Self::ExportUnsupported => "export_unsupported",
@@ -222,6 +230,11 @@ impl fmt::Display for Error {
             Self::UnknownReport { name } => {
                 write!(f, "report {} is not registered", name.as_str())
             }
+            Self::InvalidReportName { name, report } => write!(
+                f,
+                "{} is not a valid report name (report {report})",
+                name.as_str()
+            ),
             Self::DuplicateReport {
                 name,
                 first,

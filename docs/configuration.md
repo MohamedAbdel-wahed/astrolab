@@ -21,7 +21,8 @@ signature       = "…"              # cosign or minisign. NOT verified by the e
 mode            = "auto"           # auto = daemon if reachable, else CLI. never silently neither
 socket          = "storage/astrolab/astrolab.sock"   # created 0600, mode set before bind()
 connect_timeout_ms = 250
-# Laravel PHP also has `engine.config`, which is NOT an engine key: see "Laravel PHP" below.
+# Laravel PHP also has `engine.config` and `engine.maintenance_timeout_ms`, which are NOT engine
+# keys: see "Laravel PHP" below.
 
 # ─── Storage ────────────────────────────────────────────────────────────────────
 [storage]
@@ -30,7 +31,8 @@ dir_mode    = "0750"
 file_mode   = "0640"
 export_dir  = "storage/astrolab/exports"
 retention_days_raw      = 14       # raw NDJSON kept this long after compaction. The retention
-                                   # keys have no effect yet: compact and prune are not implemented
+                                   # keys have no effect yet: prune is not implemented, so compaction
+                                   # keeps the raw files and nothing is deleted
 retention_days_parquet  = 400
 retention_days_rollup   = 1100
 
@@ -47,6 +49,9 @@ max_record_bytes        = 1_048_576 # a single log line / event record. A row-co
                                     # does NOT bound bytes: one unterminated multi-GB line would
                                     # OOM before any batch check ran. Over-long records are
                                     # skipped and counted in skipped_lines.
+                                    # Compaction applies the value configured when it runs:
+                                    # raising it later does not bring back lines already
+                                    # compacted as too long.
 max_distinct_states     = 10_000_000 # accumulated aggregation state (count_distinct sets, funnel
                                      # identities, cohort members, live sliding windows)
 max_partitions_scanned  = 5_000      # bounds PLANNING work: an all-time window with
@@ -180,8 +185,9 @@ that contains them:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `engine.config` | `storage/astrolab/astrolab.toml` | Where `astrolab.toml` is written. The CLI transport and `astrolab:daemon` pass it as `--config` when the file exists. Without the file the engine searches its working directory, then uses its built-in defaults. Install refuses a path under `public/` |
+| `engine.maintenance_timeout_ms` | `3600000` | How long the adapter waits for `compact`, `aggregate` and `prune`, on both transports. Queries and ingest keep `limits.timeout_ms` plus one second. In `auto` mode none of these is retried over the CLI once the daemon has received it. Giving up over the socket does not stop the daemon's compaction; on the CLI it kills the engine process |
 | `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
-| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily and `astrolab:aggregate` hourly. Both fail today (not implemented): enable it once the engine supports compaction |
+| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily AND `astrolab:aggregate` hourly. Off because `aggregate` is not implemented yet and would fail every hour. `compact` works: to schedule only that, add `Schedule::command('astrolab:compact')->daily()->withoutOverlapping()` yourself |
 | `schedule.compact_at` | `03:00` | Time of the daily compact |
 | `queue.connection` | `null` | Queue connection for `exportLater()`; `null` = the default |
 | `queue.queue` | `null` | Queue name for `exportLater()` |

@@ -82,7 +82,8 @@ type Settings struct {
 	// ReportsDir is where astrolab:make-report writes.
 	ReportsDir string
 	// ScheduleMaintenance schedules astrolab:compact, aggregate and prune (ASTROLAB_SCHEDULE).
-	// It is off, as the engine does not have those operations yet.
+	// It is off by default. The engine compacts; aggregate and prune still answer
+	// not_implemented, so their scheduled runs fail.
 	ScheduleMaintenance bool
 }
 
@@ -114,9 +115,10 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 	env := app.Env()
 	s := &Settings{
 		Config: Config{
-			Mode:   env.String("ASTROLAB_MODE", ModeAuto),
-			Socket: env.String("ASTROLAB_SOCKET", "storage/astrolab/astrolab.sock"),
-			Binary: env.String("ASTROLAB_BINARY", "storage/astrolab/bin/astrolab"),
+			Mode:               env.String("ASTROLAB_MODE", ModeAuto),
+			Socket:             env.String("ASTROLAB_SOCKET", "storage/astrolab/astrolab.sock"),
+			Binary:             env.String("ASTROLAB_BINARY", "storage/astrolab/bin/astrolab"),
+			MaintenanceTimeout: maintenanceTimeout,
 			Security: SecurityConfig{
 				Source: env.String("ASTROLAB_SECURITY_SOURCE"),
 				FailedLogins: FailedLoginsConfig{
@@ -154,6 +156,13 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		}
 		s.FlushInterval = interval
 	}
+	if text := env.String("ASTROLAB_MAINTENANCE_TIMEOUT"); text != "" {
+		timeout, err := time.ParseDuration(text)
+		if err != nil || timeout <= 0 {
+			return nil, invalid("ASTROLAB_MAINTENANCE_TIMEOUT", "must be a positive duration such as 1h")
+		}
+		s.MaintenanceTimeout = timeout
+	}
 	if text := env.String("ASTROLAB_SCHEDULE"); text != "" {
 		on, err := strconv.ParseBool(text)
 		if err != nil {
@@ -172,6 +181,8 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		return nil, invalid("mode", "must be auto, daemon or cli")
 	case s.FlushInterval <= 0:
 		return nil, invalid("flush_interval", "must be longer than zero")
+	case s.MaintenanceTimeout <= 0:
+		return nil, invalid("maintenance_timeout", "must be longer than zero")
 	case s.Root == "":
 		return nil, invalid("root", "is not set")
 	}

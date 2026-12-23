@@ -1,0 +1,18 @@
+# Helper for scripts/cross_adapter.sh: drives the Laravel Rust adapter through its public builder.
+[package]
+name = "cross-adapter-rust"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[dependencies]
+astrolab-laravel = { path = "../../../adapters/laravel-rust" }
+laravel-rust = { version = "=0.5.0", default-features = false }
+serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
+tokio = { version = "=1.55.0", features = ["rt-multi-thread"] }
+
+[workspace]
+
+[profile.dev]
+debug = false
