@@ -12,7 +12,7 @@ HERE=$ROOT/scripts/release
 # not queued, when none is free. cargo runs one test per CPU, so on more than 4 CPUs the core's
 # conformance tests fail with "the engine is at max_concurrent_queries". Keep this at 4 or less.
 export RUST_TEST_THREADS=4
-# shellcheck source=scripts/go-toolchain.sh
+# shellcheck source=/dev/null
 source "$ROOT/scripts/go-toolchain.sh"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ast-gates.XXXXXX")
