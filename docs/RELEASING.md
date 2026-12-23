@@ -25,7 +25,9 @@ run on a Linux server; signing, provenance and the draft release have not run an
    `examples/laravel-demo/config/astrolab.php` and `adapters/go/settings.go`; change them with it.
 2. Regenerate the three lock files that record that version (`Cargo.lock`,
    `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`), merge to
-   `main`, and wait for CI to be green.
+   `main`, and run `scripts/verify.sh` and the `lint` and
+   `supply-chain` groups of `scripts/release/gates.sh` on a build server. GitHub does not run them
+   on a push; `ci.yml` can be started by hand.
 3. Tag that commit and push the tag:
 
    ```bash

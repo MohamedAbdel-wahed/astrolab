@@ -3,10 +3,9 @@
 # performance (check 10, needs the benchmark machine) and fuzzing (not part of verify.sh).
 name: CI
 
+# Started by hand only: the project's own servers run these checks before every push to main.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
   # release.yml runs the same gates on the tagged commit.
   workflow_call:
 
@@ -15,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
