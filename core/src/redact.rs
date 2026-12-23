@@ -1152,6 +1152,16 @@ mod tests {
         Redactor::new(&config, "events", key).unwrap()
     }
 
+    fn prepared(redactor: &Redactor, incoming: serde_json::Value) -> PreparedEvent {
+        let incoming: IncomingEvent = serde_json::from_value(incoming).unwrap();
+        let clock = crate::clock::FixedClock::parse("2026-12-04T10:00:00Z").unwrap();
+        redactor.prepare(incoming, &clock).unwrap().unwrap()
+    }
+
+    fn warned(of: &[(WarningKind, u64)]) -> BTreeMap<WarningKind, u64> {
+        of.iter().copied().collect()
+    }
+
     #[test]
     fn numbers_and_addresses_are_hidden_exactly_where_they_are() {
         let redactor = redactor("", None);
@@ -1186,5 +1196,30 @@ mod tests {
             let marks = out.matches("[phone]").count() + out.matches("[email]").count();
             assert_eq!(hits, marks as u64, "{text}");
         }
+    }
+
+    #[test]
+    fn a_keyed_token_is_the_mac_of_the_normalised_match() {
+        let key = HashKey::from_bytes(&[5u8; 32]).unwrap();
+        let redactor = redactor("", Some(key.clone()));
+        let phone = format!("[phone:{}]", key.hex(b"+201001234567", 16));
+        let email = format!("[email:{}]", key.hex(b"bob@corp.example", 16));
+        assert_eq!(redactor.scrub("+20 (100) 123-4567").0, phone);
+        assert_eq!(redactor.scrub("Bob@Corp.Example").0, email);
+        let event = prepared(
+            &redactor,
+            serde_json::json!({"event": "e", "user_id": "Bob@Corp.Example",
+                "session_id": "s-1", "anon_id": "call 555 123 4567",
+                "properties": {"n": {"list": ["Bob@Corp.Example"]}}}),
+        );
+        let token = |whole: &str| Some(format!("h:{}", key.hex(whole.as_bytes(), 16)));
+        assert_eq!(event.user_id, token("Bob@Corp.Example"));
+        assert_eq!(event.session_id.as_deref(), Some("s-1"));
+        assert_eq!(event.anon_id, token("call 555 123 4567"));
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"n": {"list": [email]}})
+        );
+        assert_eq!(event.warnings, warned(&[(WarningKind::PiiRedacted, 3)]));
     }
 }
