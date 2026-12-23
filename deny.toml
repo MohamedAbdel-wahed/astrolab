@@ -23,7 +23,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
-# First-party crates carry no licence yet; this skips those marked `publish = false`.
+# Test-only crates carry no licence; this skips crates marked `publish = false`.
 private = { ignore = true }
 
 [sources]

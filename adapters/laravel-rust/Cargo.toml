@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
 description = "Laravel for Rust adapter for the Astrolab analytics core."
+license = "MIT"
 publish = false
 
 [dependencies]

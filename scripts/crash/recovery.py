@@ -46,15 +46,29 @@ def compact_kill9():
     compacted.start_daemon()
     hits = left_orphan = after_commit = misses = 0
     estimate = 0.15  # seconds a compaction takes; follows what is observed
+    manifest = compacted.root / "checkpoints/compact.json"
+
+    def version():
+        return manifest.stat().st_ino if manifest.exists() else None
+
+    attempts = 0
     while hits < KILLS:
-        check(misses < 60, f"only {hits} kills hit a running compaction ({misses} misses)")
+        check(misses < 100, f"only {hits} kills hit a running compaction ({misses} misses)")
+        attempts += 1
         # New lines for every file in turn, so each run has several parts to write and commit.
         for _ in range(3):
             feed(60)
         before_manifest, before_orphans = compacted.manifest(), orphans()
+        before_version = version()
         started = time.monotonic()
         child = compacted.start("compact")
-        if hits % 2:
+        if attempts % 3 == 0:
+            # Kill just after the commit, which a run makes once, near its end: the index it
+            # replaced may still be there, and nothing was reported yet.
+            wait = 0
+            while child.poll() is None and version() == before_version:
+                time.sleep(0.0001)
+        elif attempts % 3 == 1:
             # Kill just after a part (or its temp file) appears: written, not yet committed.
             known = compacted.part_files()
             wait = RANDOM.random() * 0.004

@@ -129,6 +129,8 @@ fn run(root: &Path, m: &Manifest, f: &Fixture) -> Result<bool, String> {
     let clock = FixedClock::parse(now.map(String::as_str).unwrap_or("2027-01-01T00:00:00Z"))
         .map_err(|e| e.to_string())?;
     let mut config = Config::default();
+    // Tests run in parallel and share the process-wide query slots.
+    config.limits.max_concurrent_queries = 1000;
     if f.requires.iter().any(|tag| tag == "day_partitions") {
         let store = Store::new(&dir.join("input/events.ndjson"))?;
         config.storage.root = store.0.to_str().ok_or("store path")?.to_owned();

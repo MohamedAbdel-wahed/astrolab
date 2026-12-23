@@ -74,4 +74,4 @@ published alongside.
 
 ## Licence
 
-TBD — to be chosen before the first release.
+[MIT](LICENSE). The third-party code inside the engine binary keeps its own licences.
