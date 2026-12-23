@@ -1,6 +1,6 @@
 <?php
 // A stand-in for `astrolab daemon`: one connection at a time, u32-BE length-prefixed JSON.
-// usage: fake-daemon.php <socket> <log> <mode>   mode: ok | error | hangup | huge | slow
+// usage: fake-daemon.php <socket> <log> <mode>   mode: ok | error | refuse | hangup | huge | slow
 [, $socket, $log, $mode] = $argv;
 
 $server = stream_socket_server('unix://'.$socket, $errno, $errstr);
@@ -46,7 +46,11 @@ while (($conn = @stream_socket_accept($server, 30)) !== false) {
         continue;
     }
 
-    if ($mode === 'error') {
+    if ($mode === 'refuse') {
+        $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => false, 'error' => [
+            'code' => 'invalid_request', 'message' => 'engine said no', 'details' => (object) [],
+        ]];
+    } elseif ($mode === 'error') {
         $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => false, 'error' => [
             'code' => 'limit_exceeded', 'message' => 'query exceeded max_group_cardinality (100000)',
             'details' => ['limit' => 'max_group_cardinality', 'value' => 100000],

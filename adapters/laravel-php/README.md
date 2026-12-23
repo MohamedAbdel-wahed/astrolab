@@ -305,9 +305,11 @@ changes nothing, over the daemon and the CLI alike. A raw file that is not fully
 changed, or is busy is kept and counted in the output, so run `astrolab:compact` first. It waits
 `engine.maintenance_timeout_ms` too, and fails with `compaction_locked` while a compaction runs.
 
-The engine reads the retention from `astrolab.toml`. After changing it, run
-`php artisan astrolab:install --engine-config`, then check with `--dry-run`. If `astrolab.toml` was
-never written, the engine does not see your PHP config and may apply its own defaults.
+The engine takes the retention from `astrolab.toml`, so `astrolab:prune` also sends the values
+from `config/astrolab.php`, dry run included. If the two differ (the file was not regenerated, or a
+daemon started before the change), the engine refuses and nothing is deleted. Run
+`php artisan astrolab:install --engine-config`, restart the daemon if one runs, and try again. Both
+`storage.retention_days_*` values must be positive integers.
 
 `astrolab:aggregate` is registered but **does not work** yet: the engine answers
 `not_implemented`.

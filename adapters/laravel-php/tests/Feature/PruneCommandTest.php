@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Astrolab\Client\CliTransport;
 use Astrolab\Client\Transport;
+use Astrolab\Exceptions\ProtocolError;
+use Astrolab\Support\EngineConfig;
 use Astrolab\Support\Settings;
 use Astrolab\Tests\Support\Engine;
 use Illuminate\Console\Scheduling\Schedule;
@@ -23,7 +26,10 @@ beforeEach(function () {
         }
     };
     putenv('FAKE_ENGINE_LOG='.$this->dir.'/cli.log');
+    config(['astrolab.storage.retention_days_raw' => 21, 'astrolab.storage.retention_days_parquet' => '500']);
 });
+
+const RETENTION_FLAGS = ['--retention-days-raw', '21', '--retention-days-parquet', '500'];
 
 afterEach(function () {
     foreach (['RESULT', 'ERROR', 'LOG'] as $var) {
@@ -58,7 +64,7 @@ it('passes --dry-run to the CLI', function (string $mode) {
 
     expect(Artisan::call('astrolab:prune', ['--dry-run' => true]))->toBe(0);
 
-    expect(array_column(Engine::readLog($this->dir.'/cli.log'), 'argv'))->toBe([['prune', '--dry-run']]);
+    expect(array_column(Engine::readLog($this->dir.'/cli.log'), 'argv'))->toBe([['prune', '--dry-run', ...RETENTION_FLAGS]]);
 })->with(['cli', 'auto']);
 
 it('keeps the flag after --config', function () {
@@ -67,7 +73,7 @@ it('keeps the flag after --config', function () {
 
     Artisan::call('astrolab:prune', ['--dry-run' => true]);
 
-    expect(Engine::readLog($this->dir.'/cli.log')[0]['argv'])->toBe(['prune', '--config', $this->dir.'/astrolab.toml', '--dry-run']);
+    expect(Engine::readLog($this->dir.'/cli.log')[0]['argv'])->toBe(['prune', '--config', $this->dir.'/astrolab.toml', '--dry-run', ...RETENTION_FLAGS]);
 });
 
 it('passes dry_run to the daemon and never also runs the CLI', function (string $mode) {
@@ -75,18 +81,18 @@ it('passes dry_run to the daemon and never also runs the CLI', function (string 
 
     [, $payloads] = pruneThroughDaemon($this->dir, ['--dry-run' => true]);
 
-    expect($payloads)->toBe([['dry_run' => true]])
+    expect($payloads)->toBe([['dry_run' => true, 'retention_days_raw' => 21, 'retention_days_parquet' => 500]])
         ->and(Engine::readLog($this->dir.'/cli.log'))->toBe([]);
 })->with(['daemon', 'auto']);
 
 it('asks for a real prune only without --dry-run', function () {
     ($this->useMode)('cli');
     Artisan::call('astrolab:prune');
-    expect(Engine::readLog($this->dir.'/cli.log')[0]['argv'])->toBe(['prune']);
+    expect(Engine::readLog($this->dir.'/cli.log')[0]['argv'])->toBe(['prune', ...RETENTION_FLAGS]);
 
     ($this->useMode)('daemon');
     [, $payloads] = pruneThroughDaemon($this->dir, []);
-    expect($payloads)->toBe([[]]);
+    expect($payloads)->toBe([['dry_run' => false, 'retention_days_raw' => 21, 'retention_days_parquet' => 500]]);
 });
 
 it('does not repeat a dry run, or anything, on the CLI once the daemon has the request', function () {
@@ -143,6 +149,67 @@ it('fails on a held lock', function () {
 
     expect(Artisan::call('astrolab:prune', ['--dry-run' => true]))->toBe(1);
     expect(Artisan::output())->toContain('[compaction_locked]')->not->toContain('nothing was deleted');
+});
+
+it('sends the retention astrolab.toml is written with', function () {
+    ($this->useMode)('cli');
+    $toml = EngineConfig::render(app(Settings::class));
+
+    expect($toml)->toContain('retention_days_raw = 21')->toContain('retention_days_parquet = 500');
+});
+
+it('sends the shipped defaults when the config names none', function () {
+    config(['astrolab.storage' => ['root' => $this->dir]]);
+    ($this->useMode)('cli');
+
+    Artisan::call('astrolab:prune');
+
+    expect(Engine::readLog($this->dir.'/cli.log')[0]['argv'])
+        ->toBe(['prune', '--retention-days-raw', '14', '--retention-days-parquet', '400']);
+});
+
+it('sends nothing when a retention is not a positive integer', function (string $key, mixed $value) {
+    config(['astrolab.storage.'.$key => $value]);
+    ($this->useMode)('cli');
+
+    expect(Artisan::call('astrolab:prune'))->toBe(1);
+
+    expect(Artisan::output())->toContain($key)->toContain('positive integer')
+        ->and(Engine::readLog($this->dir.'/cli.log'))->toBe([]);
+})->with(['retention_days_raw', 'retention_days_parquet'])
+    ->with(['zero' => [0], 'negative' => [-1], 'null' => [null], 'empty' => [''], 'fraction' => [1.5], 'words' => ['14 days']]);
+
+it('refuses to send one retention without the other', function () {
+    expect(fn () => (new CliTransport(config('astrolab.engine.binary')))->send('prune', ['retention_days_raw' => 14]))
+        ->toThrow(ProtocolError::class);
+    expect(Engine::readLog($this->dir.'/cli.log'))->toBe([]);
+});
+
+it('says nothing was deleted and what to do when the engine refuses the retention', function (bool $dryRun) {
+    ($this->useMode)('cli');
+    putenv('FAKE_ENGINE_ERROR=invalid_request');
+
+    expect(Artisan::call('astrolab:prune', ['--dry-run' => $dryRun]))->toBe(1);
+
+    expect(Artisan::output())
+        ->toContain('Nothing was deleted')
+        ->toContain("the engine's retention differs from config/astrolab.php")
+        ->toContain('php artisan astrolab:install --engine-config')
+        ->toContain('restart the daemon')
+        ->not->toContain('engine said no');
+})->with(['real' => [false], 'dry run' => [true]]);
+
+it('does not try the CLI when the daemon refuses the retention', function () {
+    ($this->useMode)('auto');
+    [$daemon] = Engine::startDaemon($this->dir.'/a.sock', 'refuse');
+
+    try {
+        expect(Artisan::call('astrolab:prune'))->toBe(1);
+        expect(Artisan::output())->toContain('Nothing was deleted')
+            ->and(Engine::readLog($this->dir.'/cli.log'))->toBe([]);
+    } finally {
+        Engine::stopDaemon($daemon);
+    }
 });
 
 it('schedules compact and prune daily, apart and without overlap, and not aggregate', function () {

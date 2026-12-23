@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Astrolab\Commands;
 
+use Astrolab\Exceptions\AstrolabException;
+use Astrolab\Support\Settings;
 use Illuminate\Support\Str;
 
 final class PruneCommand extends MaintenanceCommand
@@ -19,7 +21,19 @@ final class PruneCommand extends MaintenanceCommand
 
     protected function payload(): array
     {
-        return $this->option('dry-run') ? ['dry_run' => true] : [];
+        // The retention goes with every run, dry or not: a daemon or an astrolab.toml older than
+        // config/astrolab.php must not decide what is deleted.
+        return ['dry_run' => (bool) $this->option('dry-run')]
+            + $this->laravel->make(Settings::class)->retentionDays();
+    }
+
+    protected function explain(AstrolabException $e): ?string
+    {
+        // The rest of this request is fixed by the adapter, so this is the engine's refusal of the
+        // retention (or a daemon too old to know it, which a restart also cures).
+        return $e->errorCode() !== 'invalid_request' ? null
+            : "Nothing was deleted [invalid_request]: the engine's retention differs from config/astrolab.php. "
+                .'Run php artisan astrolab:install --engine-config, and restart the daemon if one runs.';
     }
 
     protected function report(array $result): void

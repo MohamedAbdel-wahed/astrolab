@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Astrolab\Support;
 
+use Astrolab\Exceptions\ConfigurationError;
+
 /**
  * Typed, read-only view of `config/astrolab.php`. Config is the only place a path, a limit or an
  * allowlist is named (docs/configuration.md); callers cannot influence any of it.
@@ -89,6 +91,29 @@ final class Settings
     public function maintenanceTimeoutMs(): int
     {
         return max(1, (int) $this->get('engine.maintenance_timeout_ms', 3_600_000));
+    }
+
+    /**
+     * The retention `prune` sends so the engine can refuse to delete by a different one. The keys
+     * and defaults are those {@see EngineConfig} writes to astrolab.toml.
+     *
+     * @return array{retention_days_raw: int, retention_days_parquet: int}
+     */
+    public function retentionDays(): array
+    {
+        $days = [];
+        foreach (['retention_days_raw' => 14, 'retention_days_parquet' => 400] as $key => $default) {
+            $value = $this->get('storage.'.$key, $default);
+            if (is_string($value) && preg_match('/^[1-9][0-9]*$/D', $value) === 1) {
+                $value = (int) $value;
+            }
+            if (! is_int($value) || $value < 1) {
+                throw new ConfigurationError(sprintf('astrolab.storage.%s must be a positive integer. Nothing was sent and nothing was deleted.', $key));
+            }
+            $days[$key] = $value;
+        }
+
+        return $days;
     }
 
     public function maxResponseBytes(): int

@@ -28,7 +28,7 @@ abstract class MaintenanceCommand extends Command
 
             return self::FAILURE;
         } catch (AstrolabException $e) {
-            $this->components->error(sprintf('%s failed%s: %s', $this->op(), $e->errorCode() !== null ? ' ['.$e->errorCode().']' : '', $e->getMessage()));
+            $this->components->error($this->explain($e) ?? sprintf('%s failed%s: %s', $this->op(), $e->errorCode() !== null ? ' ['.$e->errorCode().']' : '', $e->getMessage()));
 
             return self::FAILURE;
         }
@@ -40,6 +40,12 @@ abstract class MaintenanceCommand extends Command
         $this->report($response->result);
 
         return self::SUCCESS;
+    }
+
+    /** What to say instead of the engine's own message, or null to show that. */
+    protected function explain(AstrolabException $e): ?string
+    {
+        return null;
     }
 
     /**
