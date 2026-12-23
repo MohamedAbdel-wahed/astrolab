@@ -198,8 +198,7 @@ storage/astrolab/            # 0750, outside any web-served directory
 │   ├── hourly/dt=2026-12-04/…parquet
 │   └── daily/…parquet
 ├── checkpoints/compact.json                              # compaction manifest: the commit point
-├── indexes/first_seen.parquet                            # identity -> first-ever event day
-│                                                         # per cohort event (decision D12)
+├── indexes/first_seen-<fingerprint>.parquet              # identity -> first-ever ts (decision D12)
 ├── exports/                                              # export target dir, 0750
 └── astrolab.sock                                         # 0600
 ```
@@ -214,12 +213,14 @@ the flush rather than restarting at 1. Together with the timestamp this gives a 
 `(ts, writer_id, ingest_seq)` that survives compaction and is identical in all three adapters —
 which is what makes funnel step matching deterministic when timestamps tie (decision D9).
 
-Compaction also maintains `indexes/first_seen.parquet`: for each cohort event name, the earliest
-day each identity was seen. Retention cohorts are defined by an identity's **first-ever**
-occurrence (decision D12), and without this index that would require scanning all history on
-every query. The index is append-mostly — an entry is only ever revised to an *earlier* day, so
-it is safe to rebuild from scratch and a partial update can never make a cohort look newer than
-it is.
+Compaction also maintains the first-seen index. Retention cohorts are defined by an identity's
+**first-ever** occurrence (decision D12), and without it that would require reading all history on
+every query. It maps (event name, identity field, value) to the earliest `ts` in microseconds, for
+every event name and for `user_id`, `session_id` and `anon_id`. The file is immutable and named by
+the manifest, so it is committed together with the parts it covers and covers exactly them. A
+compaction commits in batches (256 MiB of raw input, and at the end): an interruption costs at most
+one batch of work. A retention reads the index for the identities it found, then the raw lines not
+yet compacted; an identity field outside the three is looked up in the parts and raw files instead.
 
 **Compaction commit (designed and in progress, not finished).** The manifest
 `checkpoints/compact.json` is the single commit point. It lists every committed Parquet part

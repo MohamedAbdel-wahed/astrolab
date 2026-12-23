@@ -493,15 +493,30 @@ from the **step-1** event is used. Per-step attribution is a v2 item.
 ### Retention
 
 **Cohort (D12).** An identity belongs to the cohort of its **first-ever** occurrence of
-`cohort_event` — not its first occurrence inside the query range. This is served by a `first_seen`
-index maintained during compaction, so it costs a lookup rather than a full history scan. An
-identity whose first-ever occurrence predates `time.from` is therefore **not** a new cohort member
-inside the window.
+`cohort_event` — not its first occurrence inside the query range. An identity whose first-ever
+occurrence predates `time.from` is therefore **not** a new cohort member inside the window.
+
+- First-ever means the earliest `ts` over all stored data: raw files and compacted parts, every
+  writer and every day. A late event with an earlier `ts` moves it earlier.
+- The query's `filter` and the money policy (`on_invalid_money`) do not change it: an occurrence
+  they exclude still happened. An identity is a member only if the earliest of its cohort events
+  that the query matches is its first-ever occurrence and lies in `[time.from, time.to)`.
+- For `user_id`, `session_id` and `anon_id` the engine asks the `first_seen` index that compaction
+  maintains, and reads the raw lines not yet compacted. Any other identity field is not indexed:
+  every stored day up to the window's end is read.
+- Reading history does not add to `meta.rows_scanned`, `skipped_lines`, `partitions_scanned` or
+  `warnings`. It is bound by the query's timeout, cancellation and memory limits.
+- If the manifest names an index that is missing or damaged, the query fails (`io_error`). A plan
+  with no store to search answers `first_seen_unavailable`.
 
 **Offsets (D13).** Offsets are **calendar days in `time.timezone`**, counted from the cohort day.
 An identity is retained on day *N* if it has a qualifying `return_event` at any point during that
 calendar day. Because the days are calendar days in a named zone, a day may be 23 or 25 hours long
 across a DST transition; that is correct.
+
+**Look-ahead.** `time.from` and `time.to` bound the cohorts, not the days they are followed for.
+Events are read past `time.to` up to the end of the day `time.to` falls in (the last instant before
+it) plus the largest offset, capped at now, and `meta.effective_window` reports that range.
 
 **Censoring (D14).** An identity whose day *N* has not **fully elapsed** as of now is excluded
 from day *N*'s denominator — not counted as not-returned. `cohort_size` is therefore per

@@ -221,48 +221,7 @@ pub fn lookup<'a>(
     check: &mut dyn FnMut() -> Result<(), Error>,
 ) -> Result<Lookup<'a>, Error> {
     check()?;
-    let mut reader = Index::open(root, index)?;
-    let mut out = Lookup {
-        found: BTreeMap::new(),
-        row_groups: reader.groups.len(),
-        row_groups_read: 0,
-    };
-    for i in 0..reader.groups.len() {
-        check()?;
-        let group = &reader.groups[i];
-        let target = (event, field);
-        let first = (group.first.event.as_str(), group.first.field);
-        let last = (group.last.event.as_str(), group.last.field);
-        if target < first || target > last {
-            continue;
-        }
-        let low = if first == target {
-            Bound::Included(group.first.value.as_str())
-        } else {
-            Bound::Unbounded
-        };
-        let high = if last == target {
-            Bound::Included(group.last.value.as_str())
-        } else {
-            Bound::Unbounded
-        };
-        if values.range::<str, _>((low, high)).next().is_none() {
-            continue;
-        }
-        out.row_groups_read += 1;
-        let frame = reader.read_group(i)?;
-        each_row(&frame, |e, f, value, ts| {
-            if e == event
-                && f == field.stored()
-                && let Some(asked) = values.get(value)
-            {
-                let ts = Timestamp::from_stored(ts, None).map_err(|_| damaged())?;
-                out.found.insert(asked.as_str(), ts);
-            }
-            Ok(())
-        })?;
-    }
-    Ok(out)
+    Index::open(root, index)?.lookup(event, field, values, check)
 }
 
 fn each_row(
@@ -304,8 +263,9 @@ struct Group {
     sha256: String,
 }
 
-/// An open index whose footer and directory have been verified.
-struct Index {
+/// An open index whose footer and directory have been verified. It keeps its descriptor, so it
+/// stays readable if a compaction removes the file.
+pub(crate) struct Index {
     file: File,
     metadata: Metadata,
     groups: Vec<Group>,
@@ -413,7 +373,7 @@ impl Footer {
 }
 
 impl Index {
-    fn open(root: &Path, entry: &FirstSeen) -> Result<Self, Error> {
+    pub(crate) fn open(root: &Path, entry: &FirstSeen) -> Result<Self, Error> {
         let mut file = open_index_file(root, &entry.name)?;
         let footer = Footer::read(&mut file, None)?;
         let digest = footer.digest();
@@ -474,6 +434,57 @@ impl Index {
         .flatten()
         .filter(|frame| frame.height() == rows)
         .ok_or_else(damaged)
+    }
+
+    /// See [`lookup`].
+    pub(crate) fn lookup<'a>(
+        &mut self,
+        event: &str,
+        field: IdentityField,
+        values: &'a BTreeSet<String>,
+        check: &mut dyn FnMut() -> Result<(), Error>,
+    ) -> Result<Lookup<'a>, Error> {
+        let mut out = Lookup {
+            found: BTreeMap::new(),
+            row_groups: self.groups.len(),
+            row_groups_read: 0,
+        };
+        for i in 0..self.groups.len() {
+            check()?;
+            let group = &self.groups[i];
+            let target = (event, field);
+            let first = (group.first.event.as_str(), group.first.field);
+            let last = (group.last.event.as_str(), group.last.field);
+            if target < first || target > last {
+                continue;
+            }
+            let low = if first == target {
+                Bound::Included(group.first.value.as_str())
+            } else {
+                Bound::Unbounded
+            };
+            let high = if last == target {
+                Bound::Included(group.last.value.as_str())
+            } else {
+                Bound::Unbounded
+            };
+            if values.range::<str, _>((low, high)).next().is_none() {
+                continue;
+            }
+            out.row_groups_read += 1;
+            let frame = self.read_group(i)?;
+            each_row(&frame, |e, f, value, ts| {
+                if e == event
+                    && f == field.stored()
+                    && let Some(asked) = values.get(value)
+                {
+                    let ts = Timestamp::from_stored(ts, None).map_err(|_| damaged())?;
+                    out.found.insert(asked.as_str(), ts);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(out)
     }
 
     fn read_group(&mut self, i: usize) -> Result<DataFrame, Error> {

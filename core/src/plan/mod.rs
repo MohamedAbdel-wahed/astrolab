@@ -8,7 +8,7 @@ pub(crate) use record::json_bytes as record_bytes;
 use crate::{
     Error,
     clock::Clock,
-    compact::manifest::Part,
+    compact::{first_seen::IdentityField, manifest::Part},
     config::{Config, LogParser, SourceConfig},
     error::{IoKind, LimitName},
     limits::{self, Limits},
@@ -24,6 +24,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Seek, SeekFrom},
     path::Path,
+    sync::PoisonError,
 };
 use store::Store;
 
@@ -62,6 +63,39 @@ enum Raw {
     Partitioned(Option<SourceDir>),
 }
 
+/// The raw files of every day a retention must look through for earlier occurrences, listed with
+/// the window's files, before the manifest was loaded.
+struct History {
+    raw: Option<SourceDir>,
+    /// `(dt, raw file names)`.
+    days: Vec<(String, Vec<String>)>,
+    /// The last day that can hold an occurrence inside the window or before it; `None` when the
+    /// query reads another time field, which the day of a line does not bound.
+    last_day: Option<String>,
+}
+impl History {
+    fn list(source: &Ident, root: &Path, last_day: Option<String>) -> Result<Self, Error> {
+        let raw = store::raw_root(source, root)?;
+        let mut days = Vec::new();
+        if let Some(raw) = &raw {
+            for name in raw.list()? {
+                let Some(dt) = name.strip_prefix("dt=") else {
+                    continue;
+                };
+                if last_day.as_deref().is_none_or(|last| dt <= last) {
+                    let files = raw.child(&name, "*.ndjson")?.list()?;
+                    days.push((dt.to_owned(), files));
+                }
+            }
+        }
+        Ok(Self {
+            raw,
+            days,
+            last_day,
+        })
+    }
+}
+
 /// An immutable, validated source plan. No input row is read while constructing it.
 pub struct Plan {
     /// The query whose fields and predicates this plan projects.
@@ -83,6 +117,10 @@ pub struct Plan {
     pub(crate) now: i64,
     partitions: Vec<Partition>,
     store: Option<Store>,
+    /// Present for a retention over the configured store.
+    history: Option<History>,
+    /// The operator's `max_record_bytes`, which decided what compaction kept.
+    stored_record_bytes: u64,
 }
 
 /// Plans the configured source.
@@ -152,10 +190,34 @@ fn plan(
             .ok_or_else(time_error)?;
         effective_window.to = crate::timestamp::Timestamp::from_micros(end.min(now))?;
     }
-    if let Query::Retention(r) = &spec.query
-        && r.offset_unit != RetentionOffsetUnit::Day
-    {
-        return Err(Error::AnalysisUnsupported);
+    if let Query::Retention(r) = &spec.query {
+        if r.offset_unit != RetentionOffsetUnit::Day {
+            return Err(Error::AnalysisUnsupported);
+        }
+        // Returns are read up to the end of the latest day any cohort can be asked about,
+        // capped at now: stopping at `time.to` would count the unread ones as churned.
+        if let Some(&last) = r.offsets.iter().max()
+            && window.from.micros() < window.to.micros()
+        {
+            let tz = spec
+                .time
+                .timezone
+                .parse::<chrono_tz::Tz>()
+                .map_err(|_| Error::AnalysisUnsupported)?;
+            let day = chrono::DateTime::from_timestamp_micros(window.to.micros() - 1)
+                .ok_or_else(time_error)?
+                .with_timezone(&tz)
+                .date_naive();
+            let after = last
+                .checked_add(1)
+                .and_then(|days| day.checked_add_days(chrono::Days::new(days)));
+            let end = match after {
+                Some(after) => crate::window::midnight(Some(after), tz)?.min(now),
+                None => now,
+            };
+            effective_window.to =
+                crate::timestamp::Timestamp::from_micros(end.max(window.to.micros()))?;
+        }
     }
     let limits = limits::clamp(spec.limits.clone(), &config.limits);
     let default_time = match sc {
@@ -208,6 +270,26 @@ fn plan(
         limit: LimitName::MaxPartitionsScanned,
         value: max_partitions,
     };
+    // Before the manifest is loaded, like the window's files: see the `store` module docs.
+    let history = match (&spec.query, root) {
+        (Query::Retention(_), Some(root)) => {
+            let last_day = (time_field.as_str() == default_time)
+                .then(|| {
+                    // Only an occurrence before a cohort event of the window matters.
+                    let last = window.to.micros().saturating_sub(1);
+                    chrono::DateTime::from_timestamp_micros(last)
+                        .map(|t| t.date_naive().to_string())
+                        .ok_or_else(time_error)
+                })
+                .transpose()?;
+            Some(History::list(&name, root, last_day)?)
+        }
+        _ => None,
+    };
+    // The index holds the first `ts` of the three identity columns, nothing else.
+    let indexed = matches!(&spec.query, Query::Retention(r)
+        if IdentityField::from_name(r.identity.as_str()).is_some())
+        && time_field.as_str() == default_time;
     // Keyed by dt, so days iterate in name order; a flat directory is the one key "".
     let mut days = BTreeMap::<String, Option<(SourceDir, Vec<String>)>>::new();
     let mut add = |dt: String, dir: SourceDir| -> Result<(), Error> {
@@ -274,7 +356,7 @@ fn plan(
     }
     // Loaded once, and after the listing: see the `store` module docs.
     between();
-    let store = root.map(Store::load).transpose()?;
+    let store = root.map(|root| Store::load(root, indexed)).transpose()?;
     let mut parts = BTreeMap::<(&str, &str), Vec<Part>>::new();
     if let Some(store) = &store {
         let selected = |dt: &str| {
@@ -356,6 +438,8 @@ fn plan(
         now,
         partitions,
         store,
+        history,
+        stored_record_bytes: config.limits.max_record_bytes,
     })
 }
 fn writer_of(file: &str) -> Option<&str> {
@@ -587,6 +671,77 @@ impl Plan {
             )
             .select(projection))
     }
+    /// Whether this plan reads a store it can search for an identity's earlier occurrences.
+    pub(crate) fn has_history(&self) -> bool {
+        self.history.is_some() && self.store.is_some()
+    }
+    /// What the first-seen index holds for `values`, or `None` if the plan has no index to ask.
+    pub(crate) fn indexed_first_seen<'a>(
+        &self,
+        event: &str,
+        identity: &str,
+        values: &'a BTreeSet<String>,
+        budget: &crate::limits::runtime::Budget,
+    ) -> Result<Option<BTreeMap<&'a str, crate::timestamp::Timestamp>>, Error> {
+        let index = self.store.as_ref().and_then(|s| s.index.as_ref());
+        let (Some(index), Some(field)) = (index, IdentityField::from_name(identity)) else {
+            return Ok(None);
+        };
+        let mut index = index.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = index.lookup(event, field, values, &mut || budget.check())?;
+        Ok(Some(found.found))
+    }
+    /// Hands `visit` the identity and time of every stored occurrence of `event` that the index
+    /// does not cover: the raw tails of all days, and the parts too when there is no index. No
+    /// filter and no money policy applies, and nothing is counted in the result's `meta`.
+    pub(crate) fn history(
+        &self,
+        event: &str,
+        identity: &str,
+        budget: &mut crate::limits::runtime::Budget,
+        visit: &mut dyn FnMut(&Value, i64),
+    ) -> Result<(), Error> {
+        let (Some(store), Some(history)) = (&self.store, &self.history) else {
+            return Err(Error::FirstSeenUnavailable);
+        };
+        let parser = Parser::Events(parsers::ndjson::NdjsonParser::new(MoneyPolicy::none()));
+        let mut into = Occurrences {
+            event,
+            identity,
+            time_field: self.time_field.as_str(),
+            budget,
+            stats: ParseStats::default(),
+            visit,
+        };
+        if store.index.is_none() {
+            let last = history.last_day.as_deref();
+            for part in &store.manifest.parts {
+                if last.is_none_or(|last| part.dt.as_str() <= last) {
+                    read_part(&store.part_dir(&part.dt)?, part, &parser, &mut into)?;
+                }
+            }
+        }
+        let Some(raw) = &history.raw else {
+            return Ok(());
+        };
+        for (dt, names) in &history.days {
+            into.budget.check()?;
+            let dir = raw.child(&format!("dt={dt}"), "*.ndjson")?;
+            for name in names {
+                let consumed = writer_of(name).map(|writer| (store, writer, dt.as_str()));
+                read_raw(
+                    &self.source,
+                    &dir,
+                    name,
+                    consumed,
+                    self.stored_record_bytes,
+                    &parser,
+                    &mut into,
+                )?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn scan(
         &self,
         budget: &mut crate::limits::runtime::Budget,
@@ -619,11 +774,25 @@ impl Plan {
                 let parser = Parser::new(&self.source_config)?;
                 if let Some(dir) = &part_dir {
                     for part in &file.parts {
-                        scan.part(dir, part, &parser)?;
+                        read_part(dir, part, &parser, &mut scan)?;
                     }
                 }
                 if let Some(dir) = partition.dir.as_ref().filter(|_| file.listed) {
-                    scan.file(dir, &partition.dt, file, &parser)?;
+                    let consumed = match (&self.store, &file.writer) {
+                        (Some(store), Some(writer)) => {
+                            Some((store, writer.as_str(), partition.dt.as_str()))
+                        }
+                        _ => None,
+                    };
+                    read_raw(
+                        &self.source,
+                        dir,
+                        &file.name,
+                        consumed,
+                        self.limits.max_record_bytes,
+                        &parser,
+                        &mut scan,
+                    )?;
                 }
             }
         }
@@ -686,64 +855,112 @@ struct Scan<'a, 'b> {
     batch: Vec<Record>,
     batch_bytes: u64,
 }
-impl Scan<'_, '_> {
-    /// Reads one part. Its lines were classified when they were compacted, all but the money
-    /// policy, which is applied here.
-    fn part(&mut self, dir: &SourceDir, part: &Part, parser: &Parser) -> Result<(), Error> {
-        let Parser::Events(parser) = parser else {
-            return Err(Error::AnalysisUnsupported);
-        };
-        let (rows, reserved) = store::read_part(dir, part, self.budget)?;
-        // The lines no row was made of, counted once per part.
-        self.stats.skipped_lines = self.stats.skipped_lines.saturating_add(part.skipped_lines);
-        self.stats.oversize_lines = self
-            .stats
-            .oversize_lines
-            .saturating_add(part.oversize_lines);
-        for row in rows {
-            self.budget.check()?;
-            let row = parser.admit(row, &mut self.stats)?;
-            self.record(row.map(record::event_map))?;
-        }
-        self.budget.release(reserved);
-        Ok(())
+/// Whoever takes the records of the shared readers.
+trait Reading {
+    fn budget(&mut self) -> &mut crate::limits::runtime::Budget;
+    fn stats(&mut self) -> &mut ParseStats;
+    /// Takes one classified record; `None` is a skipped one.
+    fn record(&mut self, map: Option<Map<String, Value>>) -> Result<(), Error>;
+}
+
+/// Reads one part. Its lines were classified when they were compacted, all but the money
+/// policy, which is applied here.
+fn read_part(
+    dir: &SourceDir,
+    part: &Part,
+    parser: &Parser,
+    into: &mut impl Reading,
+) -> Result<(), Error> {
+    let Parser::Events(parser) = parser else {
+        return Err(Error::AnalysisUnsupported);
+    };
+    let (rows, reserved) = store::read_part(dir, part, into.budget())?;
+    // The lines no row was made of, counted once per part.
+    let stats = into.stats();
+    stats.skipped_lines = stats.skipped_lines.saturating_add(part.skipped_lines);
+    stats.oversize_lines = stats.oversize_lines.saturating_add(part.oversize_lines);
+    for row in rows {
+        into.budget().check()?;
+        let row = parser.admit(row, into.stats())?;
+        into.record(row.map(record::event_map))?;
     }
-    /// Reads a raw file from where its parts end.
-    fn file(
-        &mut self,
-        dir: &SourceDir,
-        dt: &str,
-        raw: &RawFile,
-        parser: &Parser,
-    ) -> Result<(), Error> {
-        let source = &self.plan.source;
-        let io = |e: std::io::Error| Error::IoError {
-            source: source.clone(),
-            kind: e.kind().into(),
-        };
-        // One descriptor for the fingerprint and the tail, so both see the same file.
-        let mut file = dir.open_file(&raw.name)?.into_file();
-        if let (Some(store), Some(writer)) = (&self.plan.store, &raw.writer) {
-            let offset = store.manifest.resume_offset_edges(writer, dt, &mut file)?;
-            file.seek(SeekFrom::Start(offset)).map_err(io)?;
-        }
-        let mut lines = LineReader::new(file, self.plan.limits.max_record_bytes);
-        loop {
-            self.budget.check()?;
-            match lines.next_line().map_err(io)? {
-                None => return Ok(()),
-                Some(Line::TooLong) => {
-                    self.stats.skipped_lines += 1;
-                    self.stats.oversize_lines += 1;
-                }
-                Some(Line::Text(line)) => {
-                    let map = parser.parse(line, &mut self.stats)?;
-                    self.record(map)?;
-                }
+    into.budget().release(reserved);
+    Ok(())
+}
+
+/// Reads a raw file; with `consumed` (the store, the writer and the day), from where its parts
+/// end.
+fn read_raw(
+    source: &Ident,
+    dir: &SourceDir,
+    name: &str,
+    consumed: Option<(&Store, &str, &str)>,
+    max_record_bytes: u64,
+    parser: &Parser,
+    into: &mut impl Reading,
+) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::IoError {
+        source: source.clone(),
+        kind: e.kind().into(),
+    };
+    // One descriptor for the fingerprint and the tail, so both see the same file.
+    let mut file = dir.open_file(name)?.into_file();
+    if let Some((store, writer, dt)) = consumed {
+        let offset = store.manifest.resume_offset_edges(writer, dt, &mut file)?;
+        file.seek(SeekFrom::Start(offset)).map_err(io)?;
+    }
+    let mut lines = LineReader::new(file, max_record_bytes);
+    loop {
+        into.budget().check()?;
+        match lines.next_line().map_err(io)? {
+            None => return Ok(()),
+            Some(Line::TooLong) => {
+                into.stats().skipped_lines += 1;
+                into.stats().oversize_lines += 1;
+            }
+            Some(Line::Text(line)) => {
+                let map = parser.parse(line, into.stats())?;
+                into.record(map)?;
             }
         }
     }
-    /// Takes one classified record; `None` is a skipped one.
+}
+
+/// The occurrences of one event, for [`Plan::history`].
+struct Occurrences<'a> {
+    event: &'a str,
+    identity: &'a str,
+    time_field: &'a str,
+    budget: &'a mut crate::limits::runtime::Budget,
+    /// Discarded: history is not part of the result's `meta`.
+    stats: ParseStats,
+    visit: &'a mut dyn FnMut(&Value, i64),
+}
+impl Reading for Occurrences<'_> {
+    fn budget(&mut self) -> &mut crate::limits::runtime::Budget {
+        self.budget
+    }
+    fn stats(&mut self) -> &mut ParseStats {
+        &mut self.stats
+    }
+    fn record(&mut self, map: Option<Map<String, Value>>) -> Result<(), Error> {
+        if let Some(map) = map
+            && record::lookup(&map, "event").as_str() == Some(self.event)
+            && let Some(ts) = record::timestamp(&map, self.time_field)
+        {
+            (self.visit)(record::lookup(&map, self.identity), ts);
+        }
+        Ok(())
+    }
+}
+
+impl Reading for Scan<'_, '_> {
+    fn budget(&mut self) -> &mut crate::limits::runtime::Budget {
+        self.budget
+    }
+    fn stats(&mut self) -> &mut ParseStats {
+        &mut self.stats
+    }
     fn record(&mut self, map: Option<Map<String, Value>>) -> Result<(), Error> {
         let Some(map) = map else {
             self.stats.skipped_lines += 1;
@@ -797,6 +1014,8 @@ impl Scan<'_, '_> {
         }
         Ok(())
     }
+}
+impl Scan<'_, '_> {
     fn flush(&mut self) -> Result<(), Error> {
         self.plan
             .deliver(&mut self.batch, self.budget, self.d, self.sink)?;
