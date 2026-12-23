@@ -42,6 +42,13 @@ func (s *Settings) engineConfig() ([]byte, error) {
 	storage["root"], storage["export_dir"] = s.Root, s.ExportDir
 	storage["dir_mode"] = fmt.Sprintf("%04o", s.DirMode)
 	storage["file_mode"] = fmt.Sprintf("%04o", s.FileMode)
+	days, err := s.retention()
+	if err != nil {
+		return nil, err
+	}
+	for key, n := range days {
+		storage[key] = n
+	}
 
 	ingest := extend(s.Ingest)
 	set(ingest, "writer_id", s.WriterID)

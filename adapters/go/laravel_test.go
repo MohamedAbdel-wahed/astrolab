@@ -377,11 +377,13 @@ func TestMaintenanceIsScheduledOnlyWhenAsked(t *testing.T) {
 
 	client := laraveltest.New(t, options(&wire{}), laraveltest.Env(map[string]string{"ASTROLAB_SCHEDULE": "true"}))
 	result := client.Command("schedule:list").AssertSuccessful()
-	for _, command := range []string{"astrolab:compact", "astrolab:aggregate", "astrolab:prune"} {
+	for _, command := range []string{"astrolab:compact", "astrolab:prune"} {
 		if !strings.Contains(result.Stdout+result.Stderr, command) {
 			t.Errorf("%s is not scheduled:\n%s%s", command, result.Stdout, result.Stderr)
 		}
 	}
+	// The engine does not aggregate yet, so a scheduled run would fail every time.
+	result.AssertOutputMissing("astrolab:aggregate").AssertErrorOutputMissing("astrolab:aggregate")
 }
 
 // Without a goroutine of its own, the tracker must not fill up and drop events in a long run.

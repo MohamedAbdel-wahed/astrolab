@@ -73,7 +73,10 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		&doctorCommand{install: install},
 		&maintenanceCommand{"compact", "Compact raw event files into Parquet partitions"},
 		&maintenanceCommand{"aggregate", "Build hourly and daily rollups"},
-		&maintenanceCommand{"prune", "Delete data older than the configured retention"},
+		&pruneCommand{
+			maintenanceCommand: maintenanceCommand{"prune", "Delete data older than the configured retention"},
+			settings:           s,
+		},
 	)
 	if s.ScheduleMaintenance {
 		// A task runs for at most the maintenance timeout, so its lock outlives it and no more: a
@@ -81,7 +84,6 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		lock := s.MaintenanceTimeout + time.Minute
 		app.Schedule(func(_ context.Context, schedule *schedule.Schedule) {
 			schedule.Command("astrolab:compact").DailyAt("03:00").WithoutOverlappingFor(lock)
-			schedule.Command("astrolab:aggregate").Hourly().WithoutOverlappingFor(lock)
 			schedule.Command("astrolab:prune").DailyAt("04:00").WithoutOverlappingFor(lock)
 		})
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net"
@@ -781,7 +782,7 @@ func TestEngineSaysThatAnotherCompactionIsRunning(t *testing.T) {
 
 	for transport, client := range clients {
 		result := client.Command("astrolab:compact").AssertFailed().
-			AssertErrorOutputContains("Another compaction is running, so this one did nothing")
+			AssertErrorOutputContains("Another compaction or prune is running, so this one did nothing")
 		if !errors.Is(result.Err, &astrolab.EngineError{Code: astrolab.CodeCompactionLocked}) {
 			t.Errorf("%s: %v", transport, result.Err)
 		}
@@ -829,15 +830,116 @@ func TestEngineTwoCompactionsAtOnce(t *testing.T) {
 	}
 }
 
-func TestEngineAggregateAndPruneAreNotImplemented(t *testing.T) {
+func TestEngineAggregateIsNotImplemented(t *testing.T) {
 	i := install(t)
-	clients := i.both(t)
-	for transport, client := range clients {
-		for _, command := range []string{"astrolab:aggregate", "astrolab:prune"} {
-			result := client.Command(command).AssertFailed()
-			if !errors.Is(result.Err, &astrolab.EngineError{Code: "not_implemented"}) {
-				t.Errorf("%s %s: %v", transport, command, result.Err)
+	for transport, client := range i.both(t) {
+		result := client.Command("astrolab:aggregate").AssertFailed()
+		if !errors.Is(result.Err, &astrolab.EngineError{Code: "not_implemented"}) {
+			t.Errorf("%s: %v", transport, result.Err)
+		}
+	}
+}
+
+// files is every file of the installation's event store, with its size.
+func (i *installation) files(t *testing.T) map[string]int64 {
+	t.Helper()
+	files := map[string]int64{}
+	root := filepath.Join(i.base, "storage", "astrolab")
+	err := filepath.WalkDir(filepath.Join(root, "events"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil {
+			files[strings.TrimPrefix(path, root)] = info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func (i *installation) raw(t *testing.T) []string {
+	t.Helper()
+	raw, err := filepath.Glob(filepath.Join(i.base, "storage", "astrolab", "events", "raw", "dt=*", "*.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestEnginePrune(t *testing.T) {
+	// Over the socket, over the binary, and in auto mode with no daemon, which falls back to it.
+	for _, mode := range []string{astrolab.ModeSocket, astrolab.ModeCLI, astrolab.ModeAuto} {
+		t.Run(mode, func(t *testing.T) {
+			i := install(t, func(s *astrolab.Settings) {
+				s.Storage = map[string]any{"retention_days_raw": 30}
+			})
+			via := "cli"
+			if mode == astrolab.ModeSocket {
+				i.startDaemon(t)
+				via = "socket"
+			}
+			client := i.app(t, mode)
+			old := time.Now().UTC().AddDate(0, 0, -100).Format(time.RFC3339)
+			send(t, client, tracked{"signup", astrolab.Props{"ts": old, "user_id": 1}}, tracked{"signup", nil})
+			run := func(line string) *laraveltest.CommandResult {
+				return client.Command(line).AssertSuccessful().
+					AssertErrorOutputContains("prune finished (via " + via + ").")
+			}
+
+			// Nothing is compacted yet, so the old file is kept and said to be.
+			run("astrolab:prune").AssertOutputContains("Nothing was deleted.").
+				AssertOutputContains("Raw files past retention that were kept: 1 (")
+			if raw := i.raw(t); len(raw) != 2 {
+				t.Fatalf("raw files = %v", raw)
+			}
+
+			compact(t, client, via)
+			before := i.files(t)
+			run("astrolab:prune --dry-run").AssertOutputContains("Dry run: nothing was deleted.").
+				AssertOutputContains("Would delete 1 raw file and 0 parts, freeing ")
+			if after := i.files(t); !reflect.DeepEqual(after, before) {
+				t.Fatalf("a dry run changed the store: %v, before %v", after, before)
+			}
+
+			run("astrolab:prune").AssertOutputContains("Deleted 1 raw file and 0 parts, freeing ").
+				AssertOutputMissing("Dry run").AssertOutputMissing("kept")
+			if raw := i.raw(t); len(raw) != 1 {
+				t.Fatalf("raw files = %v", raw)
+			}
+			// The compacted copy of what was deleted still answers, beside today's raw event.
+			both := astrolab.New().Events("signup").Count("n").
+				BetweenTime(time.Now().AddDate(0, 0, -200), time.Now().Add(time.Hour))
+			wantRows(t, ask(t, client, both).Rows, astrolab.Row{"n": int64(2)})
+		})
+	}
+}
+
+// The engine refuses to prune by a retention that is not the application's, and deletes nothing:
+// here the settings changed after astrolab:install, so the configuration and the daemon are stale.
+func TestEnginePruneRefusesAnotherRetention(t *testing.T) {
+	i := install(t)
+	i.startDaemon(t)
+	old := time.Now().UTC().AddDate(0, 0, -100).Format(time.RFC3339)
+	send(t, i.app(t, astrolab.ModeCLI), tracked{"signup", astrolab.Props{"ts": old}})
+	compact(t, i.app(t, astrolab.ModeCLI), "cli")
+	before := i.files(t)
+
+	for _, mode := range []string{astrolab.ModeSocket, astrolab.ModeCLI} {
+		client := i.app(t, mode, func(s *astrolab.Settings) {
+			s.Storage = map[string]any{"retention_days_raw": 200}
+		})
+		for _, line := range []string{"astrolab:prune", "astrolab:prune --dry-run"} {
+			result := client.Command(line).AssertFailed().AssertErrorOutputContains("Nothing was deleted")
+			if !errors.Is(result.Err, &astrolab.EngineError{Code: astrolab.CodeInvalidRequest}) {
+				t.Errorf("%s %s: %v", mode, line, result.Err)
 			}
 		}
+	}
+	if after := i.files(t); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a refused prune changed the store: %v, before %v", after, before)
 	}
 }

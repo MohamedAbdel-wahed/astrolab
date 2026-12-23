@@ -81,9 +81,9 @@ type Settings struct {
 	Reports []Report
 	// ReportsDir is where astrolab:make-report writes.
 	ReportsDir string
-	// ScheduleMaintenance schedules astrolab:compact, aggregate and prune (ASTROLAB_SCHEDULE).
-	// It is off by default. The engine compacts; aggregate and prune still answer
-	// not_implemented, so their scheduled runs fail.
+	// ScheduleMaintenance schedules astrolab:compact and prune daily (ASTROLAB_SCHEDULE). It is
+	// off by default. astrolab:aggregate is not scheduled: the engine still answers it with
+	// not_implemented.
 	ScheduleMaintenance bool
 }
 
@@ -185,6 +185,9 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		return nil, invalid("maintenance_timeout", "must be longer than zero")
 	case s.Root == "":
 		return nil, invalid("root", "is not set")
+	}
+	if _, err := s.retention(); err != nil {
+		return nil, err
 	}
 	s.Mode = mode
 	for _, name := range slices.Sorted(maps.Keys(s.Sources)) {

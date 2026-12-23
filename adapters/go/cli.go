@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -162,8 +163,14 @@ func (t *CLITransport) commandFor(op string, payload map[string]any) ([]string, 
 			return nil, "", err
 		}
 		args, stdin = []string{"ingest"}, lines
-	case "compact", "aggregate", "prune":
+	case "compact", "aggregate":
 		args = []string{op}
+	case "prune":
+		flags, err := pruneFlags(payload)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append([]string{op}, flags...)
 	case "ping", "version":
 		args = []string{"version", "--format", "json"}
 	default:
@@ -171,6 +178,42 @@ func (t *CLITransport) commandFor(op string, payload map[string]any) ([]string, 
 	}
 
 	return t.withConfig(args), stdin, nil
+}
+
+// pruneFlags turns a prune payload into the binary's flags. The payload holds an optional dry_run
+// and, both or neither, the expected retention. Anything else is refused: a key dropped here could
+// turn a dry run into a deletion.
+func pruneFlags(payload map[string]any) ([]string, error) {
+	refused := &ProtocolError{Message: "a prune payload holds dry_run (true or false) and, both or neither, " +
+		keyRetentionRaw + " and " + keyRetentionParquet + " (whole numbers)."}
+	var flags []string
+	read := 0
+	if value, set := payload["dry_run"]; set {
+		dry, ok := value.(bool)
+		if !ok {
+			return nil, refused
+		}
+		if dry {
+			flags = append(flags, "--dry-run")
+		}
+		read++
+	}
+	raw, hasRaw := payload[keyRetentionRaw]
+	parquet, hasParquet := payload[keyRetentionParquet]
+	if hasRaw || hasParquet {
+		r, rawOK := whole(raw)
+		p, parquetOK := whole(parquet)
+		if !rawOK || !parquetOK {
+			return nil, refused
+		}
+		flags = append(flags, "--retention-days-raw", strconv.FormatInt(r, 10),
+			"--retention-days-parquet", strconv.FormatInt(p, 10))
+		read += 2
+	}
+	if read != len(payload) {
+		return nil, refused
+	}
+	return flags, nil
 }
 
 func (t *CLITransport) withConfig(args []string) []string {
