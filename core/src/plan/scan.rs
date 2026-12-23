@@ -40,7 +40,7 @@ use crate::{
     error::IoKind,
     limits::runtime::Budget,
     parsers::{LineParser, ParseStats, ndjson::NdjsonParser, nginx::NarrowNginx, text_line},
-    paths::SourceDir,
+    paths::{RefusalObserver, SourceDir, refusal_observer, with_refusal_observer},
     spec::{Ident, Query},
     timestamp::Timestamp,
 };
@@ -1090,6 +1090,15 @@ fn read_ahead(task: &Task<'_>) {
     }
 }
 
+/// Runs `work` on a thread of the scan's, with the refused names still going where the caller of
+/// the query sends them.
+fn observed(observer: Option<RefusalObserver>, work: impl FnOnce()) {
+    match observer {
+        Some(observer) => with_refusal_observer(observer, work),
+        None => work(),
+    }
+}
+
 /// Makes and takes the chunks on the query's thread.
 fn serial(shape: &Shape<'_>, mut tasks: Tasks<'_>, fold: &mut Fold<'_, '_>) -> Result<(), Error> {
     while let Some((task, mut reserved)) = next(shape, &mut tasks, fold.budget) {
@@ -1113,23 +1122,27 @@ fn parallel<'a>(
     queue: u64,
     fold: &mut Fold<'_, '_>,
 ) -> Result<(), Error> {
+    let observer = refusal_observer();
     std::thread::scope(|scope| {
         // Task `i` goes to thread `i % n`, so reading the threads in turn keeps the order.
         let mut lanes = Vec::new();
         for _ in 0..n {
             let (give, take) = mpsc::sync_channel::<Task<'_>>(2);
             let (made, ready) = mpsc::sync_channel::<Chunk>(2);
+            let observer = observer.clone();
             let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
-                for task in take {
-                    let mut wanted = true;
-                    shape.chunks(task, &mut |chunk| {
-                        wanted = made.send(chunk).is_ok();
-                        wanted
-                    });
-                    if !wanted {
-                        break;
+                observed(observer, || {
+                    for task in take {
+                        let mut wanted = true;
+                        shape.chunks(task, &mut |chunk| {
+                            wanted = made.send(chunk).is_ok();
+                            wanted
+                        });
+                        if !wanted {
+                            break;
+                        }
                     }
-                }
+                });
             });
             match spawned {
                 Ok(_) => lanes.push((give, ready)),
@@ -1139,15 +1152,17 @@ fn parallel<'a>(
         let (read, ready_tasks) = mpsc::sync_channel::<(Task<'a>, u64)>(READ_AHEAD);
         let tasks = &tasks;
         let reader = std::thread::Builder::new().spawn_scoped(scope, move || {
-            let mut tasks = tasks();
-            while let Some(task) = tasks.next() {
-                let bytes = shape.input_bytes(&task);
-                read_ahead(&task);
-                // Fails once the query has ended.
-                if read.send((task, bytes)).is_err() {
-                    break;
+            observed(observer, || {
+                let mut tasks = tasks();
+                while let Some(task) = tasks.next() {
+                    let bytes = shape.input_bytes(&task);
+                    read_ahead(&task);
+                    // Fails once the query has ended.
+                    if read.send((task, bytes)).is_err() {
+                        break;
+                    }
                 }
-            }
+            });
         });
         if lanes.is_empty() || reader.is_err() {
             drop((lanes, ready_tasks));

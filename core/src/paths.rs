@@ -96,6 +96,11 @@ pub fn with_refusal_observer<T>(observer: RefusalObserver, run: impl FnOnce() ->
     run()
 }
 
+/// This thread's observer, for threads that open files on its behalf.
+pub(crate) fn refusal_observer() -> Option<RefusalObserver> {
+    REFUSAL_OBSERVER.with(|slot| slot.borrow().clone())
+}
+
 fn refused(source: &Ident, name: &str, reason: PathRefusal) -> Error {
     let observer = REFUSAL_OBSERVER.with(|slot| slot.borrow().clone());
     if let Some(observer) = observer {
