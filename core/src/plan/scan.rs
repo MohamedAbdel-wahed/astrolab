@@ -151,6 +151,9 @@ struct Work<'e> {
     out: Vec<Value>,
     /// Names that had a value in some row of the task.
     had: Vec<bool>,
+    /// The fields' names, a copy of the task's own: every record holds them, and threads counting
+    /// the holders of one shared copy would slow each other down.
+    names: Arc<[String]>,
     /// Takes a finished piece; `false` when no more are wanted.
     emit: &'e mut dyn FnMut(Chunk) -> bool,
     gone: bool,
@@ -275,7 +278,7 @@ impl<'a> Shape<'a> {
             timestamp: ts,
             writer_id: writer_id.to_owned(),
             ingest_seq: ingest_seq.unwrap_or(0),
-            names: Arc::clone(&self.names),
+            names: Arc::clone(&work.names),
             values,
             bytes,
         };
@@ -409,14 +412,15 @@ impl<'a> Shape<'a> {
             return;
         }
         let mut values = vec![Value::Null; self.names.len()];
-        for (&i, held) in at.iter().zip(&work.out) {
+        // Moved out, not copied: the parser fills the slots again for the next line.
+        for (&i, held) in at.iter().zip(&mut work.out) {
             // A matched rule is not written to its slot.
             values[i] = match rule {
                 Some(rule) if self.names[i] == "endpoint" => narrow
                     .rule_names()
                     .get(rule)
                     .map_or(Value::Null, |r| Value::String(r.as_ref().to_owned())),
-                _ => held.clone(),
+                _ => std::mem::take(held),
             };
         }
         let (ts, time_bytes) = if self.native_time {
@@ -713,6 +717,7 @@ impl<'a> Shape<'a> {
             outside: 0,
             out: Vec::new(),
             had: vec![false; self.names.len()],
+            names: self.names.iter().cloned().collect(),
             emit,
             gone: false,
         };
