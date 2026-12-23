@@ -1,0 +1,4 @@
+name = "retention-dst-cairo"
+description = "Retention offsets are Africa/Cairo calendar days across the end of summer time, where one day is 25 hours long."
+spec_version = "1.0"
+requires = ["retention", "events", "ndjson", "day_partitions", "retention_look_ahead", "timezone_dst", "timezone_offset"]
