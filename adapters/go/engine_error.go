@@ -26,6 +26,8 @@ const (
 	CodeFirstSeenUnavailable       = "first_seen_unavailable"
 	CodeIOError                    = "io_error"
 	CodeCompactionLocked           = "compaction_locked"
+	CodeInvalidRequest             = "invalid_request"
+	CodeUsageError                 = "usage_error"
 	CodeManifestCorrupt            = "manifest_corrupt"
 	CodeInternalError              = "internal_error"
 )

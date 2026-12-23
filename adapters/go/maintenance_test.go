@@ -249,7 +249,7 @@ func TestCompactExplainsThatAnotherOneIsRunning(t *testing.T) {
 	client := laraveltest.New(t, options(&wire{err: locked}))
 
 	result := client.Command("astrolab:compact").AssertFailed().
-		AssertErrorOutputContains("Another compaction is running, so this one did nothing")
+		AssertErrorOutputContains("Another compaction or prune is running, so this one did nothing")
 
 	var engine *astrolab.EngineError
 	if !errors.As(result.Err, &engine) || engine != locked {
