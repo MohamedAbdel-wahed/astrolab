@@ -28,6 +28,7 @@
 use crate::{
     Error,
     compact::{
+        first_seen::Index,
         manifest::{Manifest, Part},
         parquet,
     },
@@ -41,22 +42,50 @@ use serde_json::{Map, Value};
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 /// The bound a part is written under, so that a damaged row count cannot inflate a reservation.
 const MAX_PART_ROWS: u64 = 65_536;
 
+/// Loads of the manifest repeated because a compaction replaced the index it named.
+const INDEX_ATTEMPTS: u32 = 16;
+
 /// The committed state one query reads.
 pub(super) struct Store {
     root: PathBuf,
     pub manifest: Manifest,
+    /// The manifest's first-seen index, opened if the query can use it.
+    pub index: Option<Mutex<Index>>,
 }
 
 impl Store {
-    pub fn load(root: &Path) -> Result<Self, Error> {
+    /// With `indexed`, also opens the index the manifest names. It is opened now and held,
+    /// because a compaction removes the index it replaces.
+    pub fn load(root: &Path, indexed: bool) -> Result<Self, Error> {
+        let mut manifest = Manifest::load(root)?;
+        let mut attempt = 1;
+        let index = loop {
+            let Some(entry) = manifest.first_seen.as_ref().filter(|_| indexed) else {
+                break None;
+            };
+            match Index::open(root, entry) {
+                Ok(index) => break Some(Mutex::new(index)),
+                Err(error) => {
+                    // Replaced since the manifest was read: take the new snapshot whole.
+                    let newer = Manifest::load(root)?;
+                    if newer.first_seen == manifest.first_seen || attempt == INDEX_ATTEMPTS {
+                        return Err(error);
+                    }
+                    attempt += 1;
+                    manifest = newer;
+                }
+            }
+        };
         Ok(Self {
             root: root.to_owned(),
-            manifest: Manifest::load(root)?,
+            manifest,
+            index,
         })
     }
 
