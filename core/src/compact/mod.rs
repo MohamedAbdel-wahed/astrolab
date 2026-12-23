@@ -2,3 +2,5 @@
 
 pub mod manifest;
 pub mod parquet;
+pub mod run;
+pub use run::{CompactReport, run};

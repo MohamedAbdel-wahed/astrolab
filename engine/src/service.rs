@@ -9,6 +9,7 @@ use crate::{
 use astrolab_core::{
     Error as CoreError,
     clock::Clock,
+    compact,
     config::{Config, SourceConfig},
     error::LimitName,
     exec,
@@ -62,7 +63,7 @@ impl Service {
             Op::Query => self.query(payload, token),
             Op::Export => self.export(payload, token),
             Op::Ingest => self.ingest_json(payload),
-            Op::Compact => Err(EngineError::NotImplemented(Feature::Compact)),
+            Op::Compact => self.compact(token),
             Op::Aggregate => Err(EngineError::NotImplemented(Feature::Aggregate)),
             Op::Prune => Err(EngineError::NotImplemented(Feature::Prune)),
             Op::Ping => Ok(json!({"pong": true, "protocol_version": PROTOCOL_VERSION})),
@@ -117,6 +118,12 @@ impl Service {
             ));
         }
         self.run_export(&spec, token)
+    }
+
+    /// No query slot and no `timeout_ms`: only `token` stops it.
+    fn compact(&self, token: &CancellationToken) -> Result<Value, EngineError> {
+        let report = compact::run(&self.config, token)?;
+        serde_json::to_value(report).map_err(|_| EngineError::Internal)
     }
 
     fn run(&self, spec: &Spec, token: &CancellationToken) -> Result<QueryResult, EngineError> {
