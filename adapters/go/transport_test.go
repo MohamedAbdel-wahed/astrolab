@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
 )
@@ -39,6 +40,9 @@ func fakeEngine() {
 			fmt.Fprintln(file, string(entry))
 			file.Close()
 		}
+	}
+	if delay, err := time.ParseDuration(os.Getenv("ASTROLAB_FAKE_ENGINE_DELAY")); err == nil {
+		time.Sleep(delay)
 	}
 	if code := os.Getenv("ASTROLAB_FAKE_ENGINE_ERROR"); code != "" {
 		// As the real engine does (engine/src/cli.rs): the envelope goes to STDERR, stdout stays empty.

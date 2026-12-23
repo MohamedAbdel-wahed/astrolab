@@ -223,8 +223,8 @@ laravel.Options{
 The constructor is `NewPackage`: `astrolab.New()` is the query builder. Settings come from the
 environment first (`ASTROLAB_MODE`, `ASTROLAB_SOCKET`, `ASTROLAB_BINARY`,
 `ASTROLAB_BINARY_SHA256`, `ASTROLAB_ENGINE_VERSION`, `ASTROLAB_STORAGE`, `ASTROLAB_WRITER_ID`,
-`ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_SCHEDULE`) and then from the
-function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
+`ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_MAINTENANCE_TIMEOUT`,
+`ASTROLAB_SCHEDULE`) and then from the function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
 no publishable config file and there are no HTTP routes.
 
 Reports are listed in the settings; Go has no discovery.
@@ -326,6 +326,27 @@ analytics.AssertTracked("order_paid", func(e astrolabtest.Event) bool {
 analytics.AssertTrackedCount("order_paid", 1)
 analytics.AssertNotTracked("refund")
 ```
+
+### Maintenance
+
+`astrolab:compact` compacts raw event files into Parquet and prints what it did; with nothing to
+do it says so and succeeds. If another compaction holds the engine's lock it fails with
+`compaction_locked`. Queries give the same answers before and after. `astrolab:aggregate` and
+`astrolab:prune` still fail: the engine answers them with `not_implemented`.
+
+Maintenance has its own timeout, `Settings.MaintenanceTimeout` (`ASTROLAB_MAINTENANCE_TIMEOUT`, a
+Go duration, default `1h`), over the daemon and the binary alike. It is the adapter's setting and
+is not written to `astrolab.toml`. In auto mode a maintenance operation goes to the binary only if
+the daemon certainly did not receive it.
+
+Stopping the command (its `ctx` ends) stops the waiting. **It does not stop a compaction the daemon
+is running**: that goes on, and a second one meanwhile is refused with `compaction_locked`. A
+compaction run by the binary is killed; what it had committed stays, and the next run takes up the
+rest. The same holds when the timeout passes.
+
+With `ASTROLAB_SCHEDULE=true` each maintenance task is scheduled so that it cannot overlap itself.
+The schedule's lock lives in the application's cache; across processes or servers that do not
+share it, the engine's own lock is what refuses a second compaction.
 
 ### Error mapping
 
