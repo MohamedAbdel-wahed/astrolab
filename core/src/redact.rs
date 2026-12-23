@@ -975,6 +975,29 @@ mod tests {
     }
 
     #[test]
+    fn an_email_ends_before_the_dots_and_hyphens_that_follow_it() {
+        let hidden = |s: &str| {
+            let mut out = s.to_owned();
+            for (a, b) in email_spans(s).into_iter().rev() {
+                out.replace_range(a..b, "*");
+            }
+            out
+        };
+        for (text, expected) in [
+            ("a@b.co", "*"),
+            ("a@b.co.", "*."),
+            ("a@b.co-", "*-"),
+            ("a@b.co..", "*.."),
+            ("to a@b.co-. ok", "to *-. ok"),
+            ("a@b.co, c.d@e-f.org.", "*, *."),
+            ("a@.", "a@."),
+            ("a@-.", "a@-."),
+        ] {
+            assert_eq!(hidden(text), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn phones_found_dates_ips_and_ids_spared() {
         let hit = |s: &str| {
             phone_spans(s)

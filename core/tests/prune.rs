@@ -742,6 +742,34 @@ fn a_day_that_disappears_after_it_was_looked_at_is_counted_as_kept() {
 }
 
 #[test]
+fn a_dry_run_and_a_day_with_nothing_to_remove_reach_no_step_that_writes() {
+    let store = fixture();
+    let clock = FixedClock::parse(NOW).unwrap();
+    let mut steps = Vec::new();
+    let dry = prune::run_with_hook(
+        &store.config,
+        &clock,
+        &CancellationToken::default(),
+        true,
+        &mut |step| {
+            steps.push(step);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(dry.parts_deleted > 0);
+    // It takes the writers' locks, and nothing else.
+    assert!(steps.iter().all(|s| *s == Step::LockWriter), "{steps:?}");
+
+    store.prune();
+    // The old day's directory stays, with nothing in it.
+    assert!(store.dir.join("events/parquet/dt=2026-01-05").is_dir());
+    steps.clear();
+    prune_with(&store, &mut |step| steps.push(step));
+    assert_eq!(steps, []);
+}
+
+#[test]
 fn each_commit_that_precedes_a_deletion_is_counted() {
     let store = fixture();
     assert_eq!(store.manifest().deletions, 0);
