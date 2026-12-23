@@ -1,0 +1,187 @@
+# The gates of scripts/verify.sh that a hosted runner can do, as parallel jobs. Each job runs one
+# group of scripts/release/gates.sh. Not here: mutation testing (check 2, opt-in and takes hours),
+# performance (check 10, needs the benchmark machine) and fuzzing (not part of verify.sh).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # release.yml runs the same gates on the tagged commit.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  lint:
+    name: Workflows and release scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" actionlint shellcheck
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      - run: bash scripts/release/gates.sh lint
+
+  root:
+    name: Rust workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/release/gates.sh root
+
+  laravel-rust:
+    name: Laravel Rust adapter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: adapters/laravel-rust -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/release/gates.sh laravel-rust
+
+  php:
+    name: PHP ${{ matrix.php }}, Laravel 12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.3", "8.4", "8.5"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - run: bash scripts/release/gates.sh php
+
+  go:
+    name: Laravel Go
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: adapters/go/go.mod
+          # The newest patch release: govulncheck reports standard library fixes.
+          check-latest: true
+          cache-dependency-path: adapters/go/go.sum
+      - run: bash scripts/release/gates.sh go
+
+  supply-chain:
+    name: Supply chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: adapters/go/go.mod
+          # The newest patch release: govulncheck reports standard library fixes.
+          check-latest: true
+          cache-dependency-path: adapters/go/go.sum
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.4"
+          coverage: none
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" cargo-audit cargo-deny
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      - run: bash scripts/release/gates.sh supply-chain
+
+  checks:
+    name: Fixtures, attacks and secret leak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" uv
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      - run: bash scripts/release/gates.sh checks
+
+  cross:
+    name: Cross-adapter identity and daemon kill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            adapters/laravel-rust -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: adapters/go/go.mod
+          # The newest patch release: govulncheck reports standard library fixes.
+          check-latest: true
+          cache-dependency-path: adapters/go/go.sum
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.4"
+          coverage: none
+      - run: bash scripts/release/gates.sh cross
+
+  oracle:
+    name: DuckDB oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install pinned tools
+        run: |
+          bash scripts/release/install-tool.sh "$RUNNER_TEMP/tools" uv
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+      - run: bash scripts/release/gates.sh oracle
