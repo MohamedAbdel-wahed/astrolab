@@ -80,6 +80,8 @@ redact_phones  = true
 [sources.events]
 kind      = "events"
 queryable = []          # empty = allow any property; a non-empty list is a strict allowlist
+                        # and must then also name "event" and "ts", or queries that filter
+                        # by event name fail with field_not_allowed
 on_invalid_money = "error"   # error | skip_record | null. default error: a silently nulled
                              # money value understates revenue, the worst available outcome
 

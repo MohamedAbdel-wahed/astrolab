@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,7 +37,8 @@ type TrackerOptions struct {
 }
 
 // A Tracker buffers events in memory and sends them in batches. Nothing is ever written to disk:
-// a batch that cannot be sent is dropped with a warning. `ingest` is not idempotent, so a batch
+// a batch that cannot be sent is dropped with a warning, and events the engine rejects are
+// reported in one. `ingest` is not idempotent, so a batch
 // handed to the Transport is never sent again. All methods are safe for concurrent use.
 type Tracker struct {
 	transport   Transport
@@ -106,6 +109,9 @@ func (t *Tracker) Track(_ context.Context, name string, props Props) error {
 
 // Flush sends what is buffered, in chunks that each fit one request frame, after any flush
 // already running. A failed chunk is dropped and its error returned.
+//
+// Events the engine rejects are not an error: their batch was delivered and the rest of it stored.
+// Each such batch logs one warning with their number and error codes.
 //
 // ctx is honoured while waiting and between chunks; chunks not yet sent stay buffered. It cannot
 // interrupt a send in progress, which the Transport's own timeouts bound.
@@ -244,8 +250,38 @@ func (t *Tracker) send(chunk [][]byte) (err error) {
 			err = errors.New("astrolab: the transport panicked while sending a batch.")
 		}
 	}()
-	_, err = t.transport.Send("ingest", map[string]any{"events": events})
+	response, err := t.transport.Send("ingest", map[string]any{"events": events})
+	if err == nil && response != nil {
+		t.reportRejected(response.Result)
+	}
 	return err
+}
+
+var rejectionCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// reportRejected logs one warning per batch for what the engine refused. Only codes are read from
+// the ingest result: its messages and details are never logged.
+func (t *Tracker) reportRejected(result map[string]any) {
+	rejected, _ := result["rejected"].([]any)
+	if len(rejected) == 0 {
+		return
+	}
+	var codes []string
+	for _, entry := range rejected {
+		object, _ := entry.(map[string]any)
+		failure, _ := object["error"].(map[string]any)
+		code, _ := failure["code"].(string)
+		if !rejectionCode.MatchString(code) {
+			code = "unknown"
+		}
+		if !slices.Contains(codes, code) {
+			codes = append(codes, code)
+		}
+	}
+	if t.log != nil {
+		t.log.Printf("astrolab ingest: events were rejected by the engine (events=%d codes=%s)",
+			len(rejected), strings.Join(codes, ","))
+	}
 }
 
 // errorCode names a failure without its message, which may carry paths or event data.
