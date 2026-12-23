@@ -16,7 +16,11 @@ use astrolab::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 const NOW: &str = "2026-03-20T00:00:00Z";
 const CASES_PER_STORE: usize = 150;
@@ -48,7 +52,13 @@ impl Drop for Dir {
     }
 }
 fn temp(name: &str) -> Dir {
-    let path = std::env::temp_dir().join(format!("astrolab-golden-{}-{name}", std::process::id()));
+    // The tests run side by side.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "astrolab-golden-{}-{}-{name}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir(&path).unwrap();
     Dir(path)
@@ -110,7 +120,10 @@ fn event_line(r: &mut Rng, day: u64, seq: u64, writer: &str, f: Flavour) -> Stri
     }
     let mut line = serde_json::Map::new();
     line.insert("ts".into(), json!(stamp(r, day)));
-    line.insert("event".into(), json!(r.pick(&["view", "cart", "paid", "signup"])));
+    line.insert(
+        "event".into(),
+        json!(r.pick(&["view", "cart", "paid", "signup"])),
+    );
     if r.chance(85) {
         line.insert("user_id".into(), json!(format!("u{}", r.below(40))));
     }
@@ -221,9 +234,9 @@ fn events(name: &str, seed: u64, lines: u64, f: Flavour, compacted: bool) -> Dat
     let write = |r: &mut Rng, lines: u64, seq: &mut u64| {
         for day in 1..=4 {
             for writer in ["a", "a-b", "b"] {
-                let path = dir
-                    .0
-                    .join(format!("root/events/raw/dt=2026-03-{day:02}/events-{writer}.ndjson"));
+                let path = dir.0.join(format!(
+                    "root/events/raw/dt=2026-03-{day:02}/events-{writer}.ndjson"
+                ));
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 let mut text = fs::read_to_string(&path).unwrap_or_default();
                 for _ in 0..lines {
@@ -258,7 +271,11 @@ fn nginx(name: &str, seed: u64, lines: u64, f: Flavour) -> Data {
             .collect();
         fs::write(dir.0.join(file), text).unwrap();
     }
-    match config.sources.get_mut(&Ident::new("nginx").unwrap()).unwrap() {
+    match config
+        .sources
+        .get_mut(&Ident::new("nginx").unwrap())
+        .unwrap()
+    {
         SourceConfig::Logs { base_dir, .. } => *base_dir = dir.0.to_str().unwrap().to_owned(),
         _ => unreachable!(),
     }
@@ -271,12 +288,16 @@ fn nginx(name: &str, seed: u64, lines: u64, f: Flavour) -> Data {
 
 fn scalar(r: &mut Rng, field: &str) -> Value {
     if r.chance(10) {
-        return r.pick(&[json!("Cairo"), json!(3), json!(true), json!(0.1)]).clone();
+        return r
+            .pick(&[json!("Cairo"), json!(3), json!(true), json!(0.1)])
+            .clone();
     }
     match field {
         "city" => json!(r.pick(&["Cairo", "Giza", "A"])),
         "event" => json!(r.pick(&["paid", "view"])),
-        "v" | "amount" => r.pick(&[json!(0), json!(50), json!(0.2), json!(-3)]).clone(),
+        "v" | "amount" => r
+            .pick(&[json!(0), json!(50), json!(0.2), json!(-3)])
+            .clone(),
         "ok" => json!(r.chance(50)),
         "ctx.tag" => json!(r.pick(&["t1", "t3"])),
         "ctx.n" => json!(r.below(4)),
@@ -310,8 +331,19 @@ fn fields(nginx: bool) -> &'static [&'static str] {
         ]
     } else {
         &[
-            "city", "v", "amount", "ok", "ctx.tag", "ctx.n", "user_id", "event", "ts", "paid_at",
-            "session_id", "blob", "nothing",
+            "city",
+            "v",
+            "amount",
+            "ok",
+            "ctx.tag",
+            "ctx.n",
+            "user_id",
+            "event",
+            "ts",
+            "paid_at",
+            "session_id",
+            "blob",
+            "nothing",
         ]
     }
 }
@@ -373,7 +405,15 @@ fn measure(r: &mut Rng, nginx: bool, alias: &str, only_counts: bool) -> Value {
     let function = if only_counts {
         *r.pick(&["count", "sum"])
     } else {
-        *r.pick(&["count", "sum", "avg", "min", "max", "quantile", "count_distinct"])
+        *r.pick(&[
+            "count",
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "quantile",
+            "count_distinct",
+        ])
     };
     let mut m = json!({"fn": function, "as": alias});
     if function != "count" {
@@ -407,7 +447,13 @@ fn dimensions(r: &mut Rng, nginx: bool) -> Vec<Value> {
 fn case(r: &mut Rng, nginx: bool) -> Value {
     let from_day = 1 + r.below(3);
     let to_day = from_day + 1 + r.below(3);
-    let zone = *r.pick(&["UTC", "UTC", "Africa/Cairo", "America/New_York", "Asia/Kolkata"]);
+    let zone = *r.pick(&[
+        "UTC",
+        "UTC",
+        "Africa/Cairo",
+        "America/New_York",
+        "Asia/Kolkata",
+    ]);
     let mut time = json!({
         "from": format!("2026-03-{from_day:02}T00:00:00Z"),
         "to": format!("2026-03-{to_day:02}T{:02}:00:00Z", r.below(24)),
@@ -536,10 +582,7 @@ fn corpus() -> Vec<Data> {
         nginx("nginx", 16, 900, clean),
         nginx("nginx-long", 17, 700, long),
     ];
-    for (data, policy) in [
-        (1, OnInvalidMoney::Null),
-        (3, OnInvalidMoney::SkipRecord),
-    ] {
+    for (data, policy) in [(1, OnInvalidMoney::Null), (3, OnInvalidMoney::SkipRecord)] {
         match out[data]
             .config
             .sources
@@ -593,11 +636,33 @@ fn answers_are_those_of_the_serial_scan() {
         }
     }
     println!("{good} of {at} cases gave rows");
-    assert!(good * 2 > at, "too few cases reach an answer: {good} of {at}");
+    assert!(
+        good * 2 > at,
+        "too few cases reach an answer: {good} of {at}"
+    );
     assert!(
         wrong.is_empty(),
         "{} answers changed, first: {:?}",
         wrong.len(),
         wrong.first()
     );
+}
+
+/// The same queries cut into tiny tasks on several threads, and on one, say the same.
+#[test]
+fn threads_and_task_size_change_nothing() {
+    let mut r = Rng(0xfeed);
+    let mut answered = 0;
+    for data in corpus() {
+        for _ in 0..40 {
+            let wire = case(&mut r, data.nginx);
+            let serial = answer(&data, &wire, &|p| p.set_scan(1, 1 << 20));
+            answered += usize::from(serial.get("error").is_none());
+            for (workers, chunk) in [(2, 700), (3, 4096), (4, 1 << 18)] {
+                let parallel = answer(&data, &wire, &|p| p.set_scan(workers, chunk));
+                assert_eq!(parallel, serial, "{workers} workers, {chunk} bytes: {wire}");
+            }
+        }
+    }
+    assert!(answered > 100, "{answered}");
 }

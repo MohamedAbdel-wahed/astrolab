@@ -80,7 +80,25 @@ fn run(
     first_seen: Option<&dyn FirstSeenIndex>,
     started: std::time::Instant,
 ) -> Result<QueryResult, Error> {
+    let outcome = run_as(plan, token.clone(), first_seen, started, false);
+    match outcome {
+        // The parallel scan holds a queue the serial one does not: the serial one decides.
+        Err(error) if crate::plan::may_be_the_queue(&error) => {
+            run_as(plan, token, first_seen, started, true)
+        }
+        outcome => outcome,
+    }
+}
+
+fn run_as(
+    plan: &Plan,
+    token: CancellationToken,
+    first_seen: Option<&dyn FirstSeenIndex>,
+    started: std::time::Instant,
+    serial: bool,
+) -> Result<QueryResult, Error> {
     let mut b = Budget::new(plan.limits.clone(), token);
+    b.serial = serial;
     b.since(started);
     b.check()?;
     let mut d = Diagnostics::default();

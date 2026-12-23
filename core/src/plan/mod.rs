@@ -1,9 +1,12 @@
-//! Source planning, effective-window pruning, projected batches and Polars lazy predicates.
+//! Source planning, effective-window pruning and the scan of the planned rows.
 pub(crate) mod predicate;
 mod record;
+mod scan;
 mod store;
 pub use record::Record;
 pub(crate) use record::json_bytes as record_bytes;
+pub use scan::BATCH_ROWS;
+pub(crate) use scan::may_be_the_queue;
 
 use crate::{
     Error,
@@ -20,7 +23,6 @@ use crate::{
     result::EffectiveWindow,
     spec::*,
 };
-use polars::prelude::{DataFrame, Expr, IntoLazy, LazyFrame, NamedFrom, Series, col, lit};
 use predicate::Diagnostics;
 use serde_json::{Map, Value};
 use std::{
@@ -30,9 +32,6 @@ use std::{
     sync::PoisonError,
 };
 use store::Store;
-
-/// Maximum rows per lazy scan batch; byte reservations additionally bound wide records.
-pub const BATCH_ROWS: usize = 256;
 
 /// A configured source layout. `Flat` also supports legacy unpartitioned sources and fixtures.
 pub enum Input {
@@ -128,6 +127,9 @@ pub struct Plan {
     deletions: u64,
     /// What a plan over the configured store is made again from.
     config: Option<Box<Config>>,
+    /// Overrides for tests: how many threads scan, and the raw bytes per task.
+    workers: Option<usize>,
+    chunk_bytes: Option<usize>,
 }
 
 /// Plans the configured source.
@@ -461,6 +463,8 @@ fn plan(
         stored_record_bytes: config.limits.max_record_bytes,
         deletions: 0,
         config: None,
+        workers: None,
+        chunk_bytes: None,
     })
 }
 /// The instant a plan was made at, so that making it again resolves the same window.
@@ -612,92 +616,11 @@ fn collect_query_fields(q: &Query, fields: &mut BTreeSet<Ident>) -> Result<(), E
     Ok(())
 }
 impl Plan {
-    /// Builds a lazy filter and projection for a bounded source batch. Leaves preserve exact
-    /// JSON domains in scan kernels; boolean composition and time pushdown are Polars expressions.
-    pub(crate) fn lazy_batch(
-        &self,
-        rows: &[Record],
-        d: &mut Diagnostics,
-    ) -> Result<LazyFrame, Error> {
-        let mut columns: Vec<polars::prelude::Column> = vec![
-            Series::new("_row".into(), (0..rows.len() as u32).collect::<Vec<_>>()).into(),
-            Series::new(
-                "_ts".into(),
-                rows.iter().map(|r| r.timestamp).collect::<Vec<_>>(),
-            )
-            .into(),
-        ];
-        let mut masks = Vec::new();
-        let expr = if let Some(f) = query_filter(&self.spec.query) {
-            compile_filter(f, &mut masks)
-        } else {
-            lit(true)
-        };
-        let mut leaves = vec![Vec::with_capacity(rows.len()); masks.len()];
-        let mut events = Vec::with_capacity(rows.len());
-        for row in rows {
-            d.begin_row();
-            for (idx, l) in masks.iter().enumerate() {
-                leaves[idx].push(predicate::eval_leaf(l, row, d));
-            }
-            let event_matches = match &self.spec.query {
-                Query::Aggregate(a) => a.events.as_ref().is_none_or(|es| {
-                    es.iter()
-                        .any(|e| row.get("event").as_str() == Some(e.as_str()))
-                }),
-                Query::Threshold(t) => t.events.as_ref().is_none_or(|es| {
-                    es.iter()
-                        .any(|e| row.get("event").as_str() == Some(e.as_str()))
-                }),
-                _ => true,
-            };
-            // Collect warnings once per source row across every applicable predicate scope.
-            // Kernels still evaluate their filters, but their diagnostic scratch is discarded.
-            if event_matches
-                && query_filter(&self.spec.query).is_none_or(|f| predicate::eval(f, row, d))
-            {
-                for measure in measures(&self.spec.query) {
-                    if let Some(filter) = measure_filter(measure) {
-                        predicate::eval(filter, row, d);
-                    }
-                }
-                if let Query::Funnel(q) = &self.spec.query {
-                    for step in &q.steps {
-                        if row.get("event").as_str() == Some(step.event.as_str())
-                            && let Some(filter) = &step.filter
-                        {
-                            predicate::eval(filter, row, d);
-                        }
-                    }
-                }
-            }
-            d.end_row();
-            events.push(event_matches);
-        }
-        for (i, mask) in leaves.into_iter().enumerate() {
-            columns.push(Series::new(format!("_p{i}").into(), mask).into());
-        }
-        columns.push(Series::new("_events".into(), events).into());
-        // Project the requested values only. Encoded JSON preserves heterogeneous source types;
-        // custom analysis kernels consume the corresponding exact Record cells.
-        let mut projection = vec![col("_row")];
-        for (i, f) in self.fields.iter().enumerate() {
-            let name = format!("_f{i}");
-            let values: Vec<String> = rows.iter().map(|r| r.get(f.as_str()).to_string()).collect();
-            columns.push(Series::new(name.clone().into(), values).into());
-            projection.push(col(&name));
-        }
-        let df = DataFrame::new(rows.len(), columns).map_err(|_| Error::AnalysisUnsupported)?;
-        Ok(df
-            .lazy()
-            .filter(
-                col("_ts")
-                    .gt_eq(lit(self.effective_window.from.micros()))
-                    .and(col("_ts").lt(lit(self.effective_window.to.micros())))
-                    .and(col("_events"))
-                    .and(expr),
-            )
-            .select(projection))
+    /// Test seam: scans with `workers` threads, cutting raw files every `chunk_bytes`.
+    #[doc(hidden)]
+    pub fn set_scan(&mut self, workers: usize, chunk_bytes: usize) {
+        self.workers = Some(workers);
+        self.chunk_bytes = Some(chunk_bytes.max(1));
     }
     /// Whether a prune has deleted something since this plan was made.
     pub(crate) fn outdated(&self) -> Result<bool, Error> {
@@ -710,7 +633,12 @@ impl Plan {
     pub(crate) fn again(&self) -> Result<Option<Plan>, Error> {
         self.config
             .as_ref()
-            .map(|config| build(&self.spec, config, &At(self.now)))
+            .map(|config| {
+                let mut plan = build(&self.spec, config, &At(self.now))?;
+                plan.workers = self.workers;
+                plan.chunk_bytes = self.chunk_bytes;
+                Ok(plan)
+            })
             .transpose()
     }
     /// Whether parts have been pruned that only the index still remembers, and this query has no
@@ -801,108 +729,10 @@ impl Plan {
             &mut Diagnostics,
         ) -> Result<(), Error>,
     ) -> Result<ParseStats, Error> {
-        d.missing = self.fields.iter().map(|f| f.as_str().to_owned()).collect();
-        let mut scan = Scan {
-            plan: self,
-            budget,
-            d,
-            sink: &mut sink,
-            stats: ParseStats::default(),
-            batch: Vec::new(),
-            batch_bytes: 0,
-        };
-        for partition in &self.partitions {
-            let part_dir = match &self.store {
-                Some(store) if partition.files.iter().any(|f| !f.parts.is_empty()) => {
-                    Some(store.part_dir(&partition.dt)?)
-                }
-                _ => None,
-            };
-            for file in &partition.files {
-                scan.budget.check()?;
-                let parser = Parser::new(&self.source_config)?;
-                if let Some(dir) = &part_dir {
-                    for part in &file.parts {
-                        read_part(dir, part, &parser, &mut scan)?;
-                    }
-                }
-                if let Some(dir) = partition.dir.as_ref().filter(|_| file.listed) {
-                    let consumed = match (&self.store, &file.writer) {
-                        (Some(store), Some(writer)) => {
-                            Some((store, writer.as_str(), partition.dt.as_str()))
-                        }
-                        _ => None,
-                    };
-                    read_raw(
-                        &self.source,
-                        dir,
-                        &file.name,
-                        consumed,
-                        self.limits.max_record_bytes,
-                        &parser,
-                        &mut scan,
-                    )?;
-                }
-            }
-        }
-        scan.finish()
+        let mut read = BTreeSet::new();
+        collect_query_fields(&self.spec.query, &mut read)?;
+        scan::run(self, &read, budget, d, &mut sink)
     }
-    fn deliver(
-        &self,
-        batch: &mut Vec<Record>,
-        budget: &mut crate::limits::runtime::Budget,
-        d: &mut Diagnostics,
-        sink: &mut Sink<'_>,
-    ) -> Result<(), Error> {
-        budget.check()?;
-        let selected = self
-            .lazy_batch(batch, d)?
-            .collect()
-            .map_err(|_| Error::AnalysisUnsupported)?;
-        let ids = selected
-            .column("_row")
-            .and_then(|c| c.u32())
-            .map_err(|_| Error::AnalysisUnsupported)?;
-        let mut keep = ids.into_no_null_iter().peekable();
-        let mut out = Vec::new();
-        for (i, row) in batch.drain(..).enumerate() {
-            if keep.peek() == Some(&(i as u32)) {
-                keep.next();
-                out.push(row);
-            }
-        }
-        // Declare column types from what the analysis actually received, so a result with no
-        // rows (e.g. a threshold with no breach) still types its dimension and measure columns.
-        let typed: Vec<&Ident> = dimensions(&self.spec.query)
-            .iter()
-            .map(|dim| &dim.field)
-            .chain(
-                measures(&self.spec.query)
-                    .into_iter()
-                    .filter_map(measure_field),
-            )
-            .collect();
-        for row in &out {
-            for field in &typed {
-                d.observe(field.as_str(), row.get(field.as_str()));
-            }
-        }
-        sink(out, budget, &mut Diagnostics::default())?;
-        budget.check()
-    }
-}
-type Sink<'a> = dyn FnMut(Vec<Record>, &mut crate::limits::runtime::Budget, &mut Diagnostics) -> Result<(), Error>
-    + 'a;
-/// The state of one pass over a plan: every record, whether it comes from a raw line or from a
-/// part, is counted, filtered by time, projected and batched here.
-struct Scan<'a, 'b> {
-    plan: &'a Plan,
-    budget: &'a mut crate::limits::runtime::Budget,
-    d: &'a mut Diagnostics,
-    sink: &'a mut Sink<'b>,
-    stats: ParseStats,
-    batch: Vec<Record>,
-    batch_bytes: u64,
 }
 /// Whoever takes the records of the shared readers.
 trait Reading {
@@ -1015,99 +845,6 @@ impl Reading for Occurrences<'_> {
     }
 }
 
-impl Reading for Scan<'_, '_> {
-    fn budget(&mut self) -> &mut crate::limits::runtime::Budget {
-        self.budget
-    }
-    fn stats(&mut self) -> &mut ParseStats {
-        &mut self.stats
-    }
-    fn record(&mut self, map: Option<Map<String, Value>>) -> Result<(), Error> {
-        let Some(map) = map else {
-            self.stats.skipped_lines += 1;
-            return Ok(());
-        };
-        let plan = self.plan;
-        self.stats.rows_scanned += 1;
-        self.budget.rows(self.stats.rows_scanned)?;
-        // A missing alternate timestamp cannot satisfy the range.
-        let Some(ts) = record::timestamp(&map, plan.time_field.as_str()) else {
-            return Ok(());
-        };
-        if ts < plan.effective_window.from.micros() || ts >= plan.effective_window.to.micros() {
-            return Ok(());
-        }
-        let fields = plan
-            .fields
-            .iter()
-            .map(|f| {
-                (
-                    f.as_str().to_owned(),
-                    record::lookup(&map, f.as_str()).clone(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        for (f, v) in &fields {
-            if !v.is_null() {
-                self.d.missing.remove(f);
-            }
-        }
-        let row = Record {
-            timestamp: ts,
-            writer_id: map
-                .get("writer_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
-            ingest_seq: map
-                .get("ingest_seq")
-                .and_then(Value::as_u64)
-                .unwrap_or(self.stats.rows_scanned),
-            fields,
-        };
-        // Reserve source batch, its JSON encoding and Arrow representation.
-        let bytes = row.bytes().saturating_mul(4);
-        self.budget.reserve(bytes)?;
-        self.batch_bytes += bytes;
-        self.batch.push(row);
-        if self.batch.len() == BATCH_ROWS || self.batch_bytes >= 1_048_576 {
-            self.flush()?;
-        }
-        Ok(())
-    }
-}
-impl Scan<'_, '_> {
-    fn flush(&mut self) -> Result<(), Error> {
-        self.plan
-            .deliver(&mut self.batch, self.budget, self.d, self.sink)?;
-        self.budget.release(self.batch_bytes);
-        self.batch_bytes = 0;
-        Ok(())
-    }
-    fn finish(mut self) -> Result<ParseStats, Error> {
-        if !self.batch.is_empty() {
-            self.flush()?;
-        }
-        self.budget.check()?;
-        Ok(self.stats)
-    }
-}
-fn compile_filter<'a>(f: &'a Filter, leaves: &mut Vec<&'a FilterLeaf>) -> Expr {
-    match f {
-        Filter::All { all } => all
-            .iter()
-            .fold(lit(true), |e, f| e.and(compile_filter(f, leaves))),
-        Filter::Any { any } => any
-            .iter()
-            .fold(lit(false), |e, f| e.or(compile_filter(f, leaves))),
-        Filter::Not { not } => compile_filter(not, leaves).not(),
-        Filter::Leaf(l) => {
-            let i = leaves.len();
-            leaves.push(l);
-            col(format!("_p{i}"))
-        }
-    }
-}
 enum Parser {
     Events(parsers::ndjson::NdjsonParser),
     // Boxed: the nginx parser (compiled endpoint rules and format) is several times larger than

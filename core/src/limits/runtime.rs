@@ -49,6 +49,8 @@ pub(crate) struct Budget {
     bytes: u64,
     pub peak_bytes: u64,
     distinct: u64,
+    /// Scan on the query's own thread only.
+    pub serial: bool,
 }
 impl Budget {
     pub fn new(limits: Limits, token: CancellationToken) -> Self {
@@ -59,6 +61,7 @@ impl Budget {
             bytes: 0,
             peak_bytes: 0,
             distinct: 0,
+            serial: false,
         }
     }
     /// Counts the timeout from an earlier start.
