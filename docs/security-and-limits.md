@@ -290,8 +290,8 @@ asserts the resulting modes under `umask 077`.
   tampered download never leaves a runnable binary.
 - **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
   the command to run; it is not resolved silently.
-- The signing method (cosign keyless vs minisign) is an open decision recorded in
-  `docs/upstream-versions.md`; neither tool is currently installed locally.
+- Releases are signed with cosign, keyless, through GitHub OIDC (decision D4); `docs/RELEASING.md`
+  shows how to verify a download.
 - If verification fails, the adapter refuses to run and says so. There is no "continue without
   verification" flag, because a flag like that is the only thing an attacker needs.
 

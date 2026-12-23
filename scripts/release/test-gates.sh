@@ -8,8 +8,9 @@ trap 'rm -rf "$TMP"' EXIT
 FAILS=0
 mkdir -p "$TMP/scripts/release" "$TMP/scripts/tests"
 cp "$HERE/gates.sh" "$TMP/scripts/release/"
-printf 'exit 0\n' >"$TMP/scripts/tests/cross_adapter_can_fail.sh"
-printf 'exit 0\n' >"$TMP/scripts/tests/daemon_kill_can_fail.sh"
+for suite in cross_adapter daemon_kill crash_recovery concurrency; do
+  printf 'exit 0\n' >"$TMP/scripts/tests/${suite}_can_fail.sh"
+done
 
 run() { # description, want status, last lines of the stub, its exit code
   printf '#!/usr/bin/env bash\nprintf "%%b" "%s"\nexit %s\n' "$3" "$4" >"$TMP/scripts/verify.sh"

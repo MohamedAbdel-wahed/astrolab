@@ -89,14 +89,15 @@ case ${1-} in
     ;;
   checks)
     python_tools
-    # 8 and 9 have no script yet; they start running by themselves when one is added.
-    verify 0,4,6,7,8,9 '^(8 crash recovery|9 concurrency) '
+    verify 0,4,6,7
     ;;
   cross)
-    verify 0,5,11
-    # Both suites must still be able to fail.
+    verify 0,5,8,9,11
+    # Each suite must still be able to fail.
     bash scripts/tests/cross_adapter_can_fail.sh
     bash scripts/tests/daemon_kill_can_fail.sh
+    bash scripts/tests/crash_recovery_can_fail.sh
+    bash scripts/tests/concurrency_can_fail.sh
     ;;
   oracle)
     python_tools
