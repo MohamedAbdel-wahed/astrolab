@@ -15,9 +15,10 @@ use crate::{
     Error,
     error::{IoKind, LimitName},
     limits::runtime::Budget,
-    parsers::{LineParser, ParseStats},
+    parsers::{LineParser, ParseStats, nginx::NarrowNginx, text_line},
     paths::SourceDir,
     spec::{Ident, Query},
+    timestamp::Timestamp,
 };
 use predicate::Diagnostics;
 use serde_json::Value;
@@ -45,6 +46,8 @@ struct Shape<'a> {
     read: Vec<bool>,
     /// Whether the query's time field is the source's own timestamp.
     native_time: bool,
+    /// For an nginx source: the parser of the read fields, and the position of each among all.
+    nginx: Option<(NarrowNginx, Vec<usize>)>,
 }
 
 enum Task<'a> {
@@ -95,6 +98,8 @@ struct Work {
     d: Diagnostics,
     /// Records outside the window since the last row.
     outside: u64,
+    /// Where the narrow nginx parser writes, from line to line.
+    out: Vec<Value>,
 }
 
 impl<'a> Shape<'a> {
@@ -107,15 +112,31 @@ impl<'a> Shape<'a> {
             _ => "ts",
         };
         let native_time = plan.time_field.as_str() == native;
+        let read: Vec<bool> = plan
+            .fields
+            .iter()
+            .map(|f| !(native_time && *f == plan.time_field) || read_by_query.contains(f))
+            .collect();
+        // A source that cannot be parsed is reported by the task that opens its first file.
+        let nginx = match Parser::new(&plan.source_config) {
+            Ok(Parser::Nginx(parser)) => {
+                let (at, wanted): (Vec<usize>, Vec<Ident>) = plan
+                    .fields
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .filter(|(i, _)| read[*i])
+                    .unzip();
+                Some((parser.narrow(&wanted), at))
+            }
+            _ => None,
+        };
         Self {
             plan,
             names: plan.fields.iter().map(|f| f.as_str().to_owned()).collect(),
-            read: plan
-                .fields
-                .iter()
-                .map(|f| !(native_time && *f == plan.time_field) || read_by_query.contains(f))
-                .collect(),
+            read,
             native_time,
+            nginx,
         }
     }
 
@@ -240,7 +261,7 @@ impl<'a> Shape<'a> {
             let value = record::event_value(event, self.plan.time_field.as_str());
             let text = value.as_str();
             (
-                text.and_then(|s| crate::timestamp::Timestamp::parse(s).ok())
+                text.and_then(|s| Timestamp::parse(s).ok())
                     .map(|t| t.micros()),
                 text.map_or(0, |s| s.len() as u64),
             )
@@ -270,7 +291,54 @@ impl<'a> Shape<'a> {
         );
     }
 
+    fn nginx_line(&self, narrow: &NarrowNginx, at: &[usize], line: &[u8], work: &mut Work) {
+        work.out.resize(at.len(), Value::Null);
+        let parsed = text_line(line).and_then(|text| narrow.parse_indexed(text, &mut work.out));
+        let Some((time_local, rule)) = parsed else {
+            work.chunk.stats.skipped_lines += 1;
+            return;
+        };
+        if self.native_time && !self.inside(time_local.micros()) {
+            work.outside += 1;
+            return;
+        }
+        let mut values = vec![Value::Null; self.names.len()];
+        for (&i, held) in at.iter().zip(&work.out) {
+            // A matched rule is not written to its slot.
+            values[i] = match rule {
+                Some(rule) if self.names[i] == "endpoint" => narrow
+                    .rule_names()
+                    .get(rule)
+                    .map_or(Value::Null, |r| Value::String(r.as_ref().to_owned())),
+                _ => held.clone(),
+            };
+        }
+        let (ts, time_bytes) = if self.native_time {
+            (Some(time_local.micros()), record::text_len(&time_local))
+        } else {
+            let time = self.plan.time_field.as_str();
+            let text = self
+                .names
+                .iter()
+                .position(|n| n == time)
+                .and_then(|i| values[i].as_str());
+            (
+                text.and_then(|s| Timestamp::parse(s).ok())
+                    .map(|t| t.micros()),
+                text.map_or(0, |s| s.len() as u64),
+            )
+        };
+        match ts.filter(|ts| self.inside(*ts)) {
+            Some(ts) => self.row(work, ts, time_bytes, ("", None), values),
+            None => work.outside += 1,
+        }
+    }
+
     fn line(&self, parser: &Parser, line: &[u8], work: &mut Work) -> Result<(), Error> {
+        if let Some((narrow, at)) = &self.nginx {
+            self.nginx_line(narrow, at, line, work);
+            return Ok(());
+        }
         match parser {
             Parser::Events(p) => match p.parse_line(line, &mut work.chunk.stats)? {
                 Some(event) => self.event_row(&event, work),
