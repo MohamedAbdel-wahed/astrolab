@@ -1049,4 +1049,75 @@ mod tests {
             assert!(case(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn a_set_key_variable_is_never_read_as_unset_and_debug_hides_the_key() {
+        // `PATH` is set wherever tests run: whatever its length, it is not "no key".
+        assert!(!matches!(HashKey::from_env("PATH"), Ok(None)));
+        assert!(matches!(
+            HashKey::from_env("ASTROLAB_NO_SUCH_VARIABLE"),
+            Ok(None)
+        ));
+        let key = HashKey::from_bytes(&[b'k'; 32]).unwrap();
+        assert_eq!(format!("{key:?}"), "HashKey(<redacted>)");
+    }
+
+    #[test]
+    fn a_value_under_an_ip_name_is_dropped_even_if_it_does_not_parse_as_one() {
+        let config = Config::from_toml("[sources.events]\nkind = \"events\"\n").unwrap();
+        let redactor = Redactor::new(&config, "events", None).unwrap();
+        // An address with a port, and a `Forwarded` element: no list of `IpAddr`s.
+        for value in ["203.0.113.7:443", "for=203.0.113.7"] {
+            for name in [
+                "ip",
+                "IP_Address",
+                "ipaddress",
+                "client_ip",
+                "remote_ip",
+                "remote_addr",
+                "user_ip",
+                "ipv4",
+                "ipv6",
+                "x_forwarded_for",
+                "forwarded_for",
+            ] {
+                let incoming = IncomingEvent {
+                    event: "e".into(),
+                    ts: Some("2026-12-04T09:00:00Z".into()),
+                    properties: serde_json::from_value(serde_json::json!(
+                        {name: value, "net": {name: value}, "note": "kept"}
+                    ))
+                    .unwrap(),
+                    ..IncomingEvent::default()
+                };
+                let clock = crate::clock::FixedClock::parse("2026-12-04T10:00:00Z").unwrap();
+                let event = redactor.prepare(incoming, &clock).unwrap().unwrap();
+                assert_eq!(
+                    Value::Object(event.properties),
+                    serde_json::json!({"net": {}, "note": "kept"}),
+                    "{name} = {value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_jsonl_record_keeps_its_fields_when_no_money_is_declared() {
+        use crate::parsers::{
+            LineParser, ParseStats,
+            jsonl::{JsonlFieldMap, JsonlParser},
+        };
+        let map = JsonlFieldMap::new("ts", "level", "channel", "message", "meta").unwrap();
+        let parser = JsonlParser::new(map, MoneyPolicy::none());
+        let line = br#"{"ts":"2026-12-04T09:00:00Z","context":{"a":1}}"#;
+        let record = parser
+            .parse_line(line, &mut ParseStats::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.context, None);
+        assert_eq!(
+            record.fields.get("context"),
+            Some(&serde_json::json!({"a": 1}))
+        );
+    }
 }

@@ -676,6 +676,93 @@ fn an_inode_that_is_not_the_one_verified_is_kept() {
     assert_ne!(fs::metadata(&path).unwrap().ino(), ino);
 }
 
+/// Runs a prune of `store`, calling `before` ahead of each step.
+fn prune_with(store: &Store, before: &mut dyn FnMut(Step)) -> PruneReport {
+    let clock = FixedClock::parse(NOW).unwrap();
+    prune::run_with_hook(
+        &store.config,
+        &clock,
+        &CancellationToken::default(),
+        false,
+        &mut |step| {
+            before(step);
+            Ok(())
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_file_changed_or_removed_after_it_was_looked_at_is_counted_as_kept() {
+    let store = fixture();
+    let mut done = false;
+    let report = prune_with(&store, &mut |step| {
+        if step == Step::LockWriter && !done {
+            done = true;
+            fs::remove_file(store.raw(OLD, "a")).unwrap();
+            store.append(&store.raw(OLD, "b"), b"{}\n");
+        }
+    });
+    assert_eq!((report.raw_deleted, report.raw_kept), (1, 2));
+}
+
+/// Same inode and same length, with the modification time put back: only the change time tells.
+#[test]
+fn a_file_rewritten_in_place_after_it_was_looked_at_is_kept() {
+    let store = fixture();
+    let path = store.raw(OLD, "a");
+    let mut rewritten = Vec::new();
+    let report = prune_with(&store, &mut |step| {
+        if step == Step::LockWriter && rewritten.is_empty() {
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            rewritten = fs::read(&path).unwrap();
+            rewritten.reverse();
+            // Past the granularity of file times.
+            std::thread::sleep(Duration::from_millis(50));
+            let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.write_all(&rewritten).unwrap();
+            file.set_modified(modified).unwrap();
+        }
+    });
+    assert_eq!((report.raw_deleted, report.raw_kept), (2, 1));
+    assert_eq!(fs::read(&path).unwrap(), rewritten);
+}
+
+#[test]
+fn a_day_that_disappears_after_it_was_looked_at_is_counted_as_kept() {
+    let store = fixture();
+    let day = store.raw(OLD, "a").parent().unwrap().to_owned();
+    let moved = store.dir.join("moved");
+    let report = prune_with(&store, &mut |step| {
+        if matches!(step, Step::Commit(_)) && day.exists() {
+            fs::rename(&day, &moved).unwrap();
+        }
+    });
+    assert_eq!((report.raw_deleted, report.raw_kept), (1, 2));
+}
+
+#[test]
+fn each_commit_that_precedes_a_deletion_is_counted() {
+    let store = fixture();
+    assert_eq!(store.manifest().deletions, 0);
+    assert_eq!(store.prune().days_expired, 1);
+    // One before the raw files and one before the parts.
+    assert_eq!(store.manifest().deletions, 2);
+}
+
+#[test]
+fn a_root_that_does_not_exist_has_nothing_to_prune_and_is_not_made() {
+    let store = Store::new();
+    let root = store.dir.join("absent");
+    let config = config(&root, 5, 10);
+    let clock = FixedClock::parse(NOW).unwrap();
+    for dry_run in [true, false] {
+        let report = prune::run(&config, &clock, &CancellationToken::default(), dry_run);
+        assert_eq!(report, Ok(PruneReport::default()));
+        assert!(!root.exists());
+    }
+}
+
 /// Listed before the unlink, planned on the manifest that announces it, read afterwards: there
 /// is no newer state to plan against, and the file held nothing that is not in the parts.
 #[test]
