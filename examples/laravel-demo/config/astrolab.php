@@ -143,7 +143,9 @@ return [
 
     // ─── Scheduler and queue ────────────────────────────────────────────────────────────────
     'schedule' => [
-        'enabled' => true,                    // registers astrolab:compact daily, :aggregate hourly
+        // Off until the engine supports compaction: it answers compact and aggregate with
+        // not_implemented. Enable it then, to run compact daily and aggregate hourly.
+        'enabled' => false,
         'compact_at' => '03:00',
     ],
 

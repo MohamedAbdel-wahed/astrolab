@@ -44,14 +44,12 @@ class SeedCommandTest extends TestCase
 
         foreach ($events as $event) {
             $this->assertMatchesRegularExpression('/^cust_\d+$/', $event['user_id']);
-            // An empty property map encodes as [] which the engine rejects.
             $this->assertNotEmpty($event['properties']);
             $days[substr($event['ts'], 0, 10)] = true;
 
             if ($event['event'] === 'order_paid') {
                 $this->assertIsInt($event['properties']['amount']);
                 $this->assertGreaterThan(0, $event['properties']['amount']);
-                // The engine's default allowlist keeps only these on order_paid.
                 $this->assertSame([], array_diff(array_keys($event['properties']), ['amount', 'city']));
             } else {
                 $this->assertArrayNotHasKey('amount', $event['properties']);

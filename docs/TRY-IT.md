@@ -46,7 +46,7 @@ No database is needed.
 ```bash
 mkdir -p storage/astrolab/bin
 cp ../../target/release/astrolab storage/astrolab/bin/astrolab
-php artisan astrolab:install --no-publish --force
+php artisan astrolab:install --engine-config
 php artisan astrolab:doctor
 ```
 
@@ -111,7 +111,7 @@ guests in only when `APP_ENV=local`; anywhere else the page answers 403.
 
 Set `ASTROLAB_MODE=auto` in `.env`, run `php artisan astrolab:daemon` in a second terminal, and
 reload. The socket path must stay under about 100 characters; if the daemon cannot start, set
-`ASTROLAB_SOCKET` to a short path and run `php artisan astrolab:install --no-publish --force`.
+`ASTROLAB_SOCKET` to a short path and run `php artisan astrolab:install --engine-config`.
 
 ### Tests
 
@@ -134,8 +134,8 @@ php artisan astrolab:install
 
 Without the engine binary the last command publishes `config/astrolab.php`, creates
 `storage/astrolab/` and then exits with "Engine binary not found". Copy the binary to
-`storage/astrolab/bin/astrolab` (or set `ASTROLAB_BINARY`) and run it again with
-`--no-publish --force` (NOT YET VERIFIED).
+`storage/astrolab/bin/astrolab` (or set `ASTROLAB_BINARY`) and run
+`php artisan astrolab:install` again (NOT YET VERIFIED).
 
 The package keeps its list of reports in your app's default cache store. On a fresh Laravel app
 that store is the database, so run `php artisan migrate` first.
@@ -165,15 +165,14 @@ Then:
 4. The package ships no dashboard page or route. If you build one, protect it with a
    `viewAstrolab` gate, as the demo does.
 
-Things that will surprise you (the first two come from reading the code and were not run):
+Things that will surprise you:
 
-- With no `ingest.allowlist` in your config, the engine's built-in one applies to `order_paid` and
-  keeps only `amount`, `city` and `user_id`. Other properties on that event are dropped.
-- An event with **no properties** (identity fields such as `user_id` do not count) is rejected by
-  the engine, and the app is not told. Always send at least one property.
+- `lastDays(30)` and the other relative windows end at the last full minute, so an event you just
+  tracked can take up to a minute to show.
+- After changing `config/astrolab.php`, run `php artisan astrolab:install --engine-config`: the
+  engine reads its own `astrolab.toml`. Do not use `--force`; it also overwrites your config.
 - Ingest never throws into your request. Failures are in your log as `Astrolab ingest: ...`.
-- `compact`, `aggregate` and `prune` are not implemented yet, so set
-  `astrolab.schedule.enabled` to `false`.
+- `compact`, `aggregate` and `prune` are not implemented yet, so the schedule is off by default.
 
 ## Troubleshooting
 
@@ -185,5 +184,5 @@ Things that will surprise you (the first two come from reading the code and were
 | `io_error` or `path_refused` on a panel | Run `php artisan demo:seed` and `php artisan demo:nginx`. |
 | Panels are empty | The data is older than the panel's window: delete `storage/astrolab/events` and run both `demo:` commands again. |
 | 403 Forbidden | `APP_ENV` must be `local`. |
-| A config change has no effect | `php artisan astrolab:install --no-publish --force` rewrites `astrolab.toml`. |
+| A config change has no effect | `php artisan astrolab:install --engine-config` rewrites `astrolab.toml`. |
 | "Vite manifest not found" | `npm run build`. |
