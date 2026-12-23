@@ -17,7 +17,7 @@ By hand:
 ```toml
 [dependencies]
 laravel-astrolab = "0.1"
-laravel = { package = "laravel-rust", version = "=0.5.0" }
+laravel = { package = "laravel-rust", version = "0.5" }
 ```
 
 The package is `laravel-astrolab`; in code it is `astrolab_laravel`.

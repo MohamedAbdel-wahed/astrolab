@@ -17,5 +17,5 @@ name = "astrolab_laravel_macros"
 proc-macro = true
 
 [dependencies]
-quote = "=1.0.47"
-syn = { version = "=2.0.119", features = ["full"] }
+quote = "1.0.47"
+syn = { version = "2.0.119", features = ["full"] }

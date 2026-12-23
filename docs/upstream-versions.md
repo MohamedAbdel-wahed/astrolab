@@ -13,7 +13,7 @@ is from model memory.
 | --- | --- | --- |
 | Documentation version | `0.x` (beta) | <https://laravel.com/rust/docs> |
 | Stability warning (verbatim) | "Laravel for Rust is currently in beta. Releases before 1.0 may include breaking changes to APIs and configuration." | `/rust/docs/0.x/installation.md` |
-| Cargo dependency | `laravel-rust = { version = "=0.5.0", default-features = false }` (the docs' dev-dependency example still shows `"0.1"`) | `/rust/docs/0.x/packages/full.md`, crates.io |
+| Cargo dependency | `laravel-rust = { version = "0.5.0", default-features = false }` (a caret range, so an application may be on a later 0.5.x; the lock files hold 0.5.0, the tested one) (the docs' dev-dependency example still shows `"0.1"`) | `/rust/docs/0.x/packages/full.md`, crates.io |
 | Pinned version | **0.5.0**, published 2026-12-22; 0.1.0 was published 2026-11-29 | crates.io API |
 | Rust import root | `laravel::` (the crate is `laravel-rust`, imported as `laravel`) | `/rust/docs/0.x/packages.md` |
 | Minimum Rust | **1.99** ("Laravel needs Rust 1.99 or later.") | `/rust/docs/0.x/installation.md` |
