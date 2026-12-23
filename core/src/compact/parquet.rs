@@ -989,10 +989,10 @@ mod tests {
         let per_row = |from: std::time::Instant| from.elapsed().as_nanos() as f64 / ROWS as f64;
         println!("part: {} bytes, {ROWS} rows", bytes.len());
         for _ in 0..3 {
-            let t = std::time::Instant::now();
+            let t = crate::clock::monotonic_start();
             assert!(intact(&bytes));
             println!("digest           {:8.1} ns/row", per_row(t));
-            let t = std::time::Instant::now();
+            let t = crate::clock::monotonic_start();
             let want = Wanted {
                 event: true,
                 props: true,
@@ -1000,21 +1000,21 @@ mod tests {
             };
             let columns = decode_columns(&source(), &bytes, want).unwrap();
             println!("columns (+digest){:8.1} ns/row", per_row(t));
-            let t = std::time::Instant::now();
+            let t = crate::clock::monotonic_start();
             let with_offset = Wanted {
                 ts_offset: true,
                 ..want
             };
             assert!(decode_columns(&source(), &bytes, with_offset).is_ok());
             println!("  + ts_offset    {:8.1} ns/row", per_row(t));
-            let t = std::time::Instant::now();
+            let t = crate::clock::monotonic_start();
             let mut out = [Value::Null];
             for i in 0..columns.len() {
                 assert!(props_pick(columns.props(i).unwrap(), &["amount"], &mut out));
                 std::hint::black_box((columns.ts(i), columns.event(i), &out));
             }
             println!("props_pick       {:8.1} ns/row", per_row(t));
-            let t = std::time::Instant::now();
+            let t = crate::clock::monotonic_start();
             assert_eq!(decode(&source(), &bytes).unwrap().len(), ROWS);
             println!("decode (all)     {:8.1} ns/row", per_row(t));
         }
