@@ -36,7 +36,15 @@ check "a changed provider is seen" differs "$TMP/changed.json"
 
 # The archive of the working files, made as GitHub makes one of a tag.
 mkdir "$TMP/repo"
-(cd "$ROOT" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
+# A build server may hold a copy without .git: then every file but the build and package caches.
+list() {
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git ls-files -z --cached --others --exclude-standard
+  else
+    find . \( -name .git -o -name target -o -name tools -o -name vendor -o -name node_modules \) -prune -o -type f -printf '%P\0'
+  fi
+}
+(cd "$ROOT" && list | while IFS= read -r -d '' f; do
   [ ! -e "$f" ] || printf '%s\0' "$f"
 done | xargs -0 cp --parents -t "$TMP/repo")
 git init -q "$TMP/repo" && git -C "$TMP/repo" add -A && git -C "$TMP/repo" commit -qm x
