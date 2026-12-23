@@ -1,5 +1,5 @@
 //! Safe error codes and messages containing only checked names and closed classifications.
-use crate::spec::Ident;
+use crate::{compact::manifest::ManifestError, spec::Ident};
 use serde::{Serialize, Serializer};
 use std::fmt;
 
@@ -278,6 +278,18 @@ impl LimitName {
     }
 }
 
+/// Why a stored compaction manifest cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManifestIssue {
+    /// It does not parse or validate.
+    Corrupt,
+    /// It was written in a format this build does not know.
+    VersionUnsupported,
+    /// It exceeds the size ceiling.
+    TooLarge,
+}
+
 /// Short, closed IO classifications. No path or OS error can be stored here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -440,6 +452,13 @@ pub enum Error {
         /// Closed reason.
         reason: PathRefusal,
     },
+    /// Another compaction holds the lock.
+    CompactionLocked,
+    /// The compaction manifest cannot be used.
+    ManifestCorrupt {
+        /// Closed reason.
+        reason: ManifestIssue,
+    },
     /// IO failure with no original OS error or path retained.
     IoError {
         /// Checked source name, never its path.
@@ -468,6 +487,8 @@ impl Error {
             Self::NumericFieldRequired { .. } => "numeric_field_required",
             Self::FirstSeenUnavailable => "first_seen_unavailable",
             Self::PathRefused { .. } => "path_refused",
+            Self::CompactionLocked => "compaction_locked",
+            Self::ManifestCorrupt { .. } => "manifest_corrupt",
             Self::IoError { .. } => "io_error",
         }
     }
@@ -485,6 +506,7 @@ impl Error {
             Self::ResultTooLarge { value } => json!({"limit":"max_response_bytes","value":value}),
             Self::ProtocolVersionUnsupported => json!({"supported_versions":[1]}),
             Self::PathRefused { source, reason } => json!({"source":source,"reason":reason}),
+            Self::ManifestCorrupt { reason } => json!({"reason":reason}),
             Self::IoError { source, kind } => json!({"source":source,"kind":kind}),
             _ => json!({}),
         }
@@ -532,11 +554,37 @@ impl fmt::Display for Error {
                 source.as_str(),
                 reason.describe()
             ),
+            Self::CompactionLocked => f.write_str("another compaction is running"),
+            Self::ManifestCorrupt { .. } => f.write_str("compaction manifest cannot be used"),
             Self::IoError { source, .. } => write!(f, "IO failure for source {}", source.as_str()),
         }
     }
 }
 impl std::error::Error for Error {}
+impl From<ManifestError> for Error {
+    fn from(error: ManifestError) -> Self {
+        // Paths and IO belong to the events store. `Ident::new` cannot refuse this literal.
+        let events = |build: &dyn Fn(Ident) -> Self| Ident::new("events").map_or_else(|e| e, build);
+        let corrupt = |reason| Self::ManifestCorrupt { reason };
+        match error {
+            ManifestError::Locked => Self::CompactionLocked,
+            ManifestError::Corrupt => corrupt(ManifestIssue::Corrupt),
+            ManifestError::VersionUnsupported => corrupt(ManifestIssue::VersionUnsupported),
+            ManifestError::TooLarge => corrupt(ManifestIssue::TooLarge),
+            ManifestError::Refused(reason) => {
+                events(&|source| Self::PathRefused { source, reason })
+            }
+            ManifestError::Io(kind) => events(&|source| Self::IoError { source, kind }),
+            // The compactor offered something that cannot be committed: its data is at fault.
+            ManifestError::Invalid | ManifestError::NotLineBoundary => {
+                events(&|source| Self::IoError {
+                    source,
+                    kind: IoKind::InvalidData,
+                })
+            }
+        }
+    }
+}
 impl Serialize for Error {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;

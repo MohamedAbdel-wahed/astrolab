@@ -2,7 +2,7 @@
 use std::fmt;
 
 use astrolab::{
-    error::{IoKind, LimitName, PathRefusal, SafeName, SpecIssue},
+    error::{IoKind, LimitName, ManifestIssue, PathRefusal, SafeName, SpecIssue},
     spec::Ident,
 };
 
@@ -72,6 +72,13 @@ pub enum Error {
         source: Ident,
         /// Closed reason.
         reason: PathRefusal,
+    },
+    /// `compaction_locked`.
+    CompactionLocked,
+    /// `manifest_corrupt`.
+    ManifestCorrupt {
+        /// Closed reason.
+        reason: ManifestIssue,
     },
     /// `io_error`.
     Io {
@@ -160,6 +167,8 @@ impl Error {
             Self::FirstSeenUnavailable => Core::FirstSeenUnavailable,
             Self::EngineUnavailable => Core::EngineUnavailable,
             Self::PathRefused { source, reason } => Core::PathRefused { source, reason },
+            Self::CompactionLocked => Core::CompactionLocked,
+            Self::ManifestCorrupt { reason } => Core::ManifestCorrupt { reason },
             Self::Io { source, kind } => Core::IoError { source, kind },
             _ => return None,
         })
@@ -186,6 +195,8 @@ impl From<astrolab::Error> for Error {
             Core::FirstSeenUnavailable => Self::FirstSeenUnavailable,
             Core::EngineUnavailable => Self::EngineUnavailable,
             Core::PathRefused { source, reason } => Self::PathRefused { source, reason },
+            Core::CompactionLocked => Self::CompactionLocked,
+            Core::ManifestCorrupt { reason } => Self::ManifestCorrupt { reason },
             Core::IoError { source, kind } => Self::Io { source, kind },
         }
     }
