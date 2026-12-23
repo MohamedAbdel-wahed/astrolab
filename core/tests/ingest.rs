@@ -492,3 +492,76 @@ fn an_email_straddling_the_truncation_point_is_not_left_half_exposed() {
     assert!(!on_disk.contains("smith"), "{on_disk}");
     assert!(!on_disk.contains("@exa"), "{on_disk}");
 }
+
+/// The whole stored line, byte for byte: what each strategy leaves of private data, and where
+/// `max_event_bytes` starts to cut.
+#[test]
+fn the_stored_line_is_exactly_what_the_privacy_and_size_settings_leave() {
+    let key = [3u8; 32];
+    let mac = |text: &str| HashKey::from_bytes(&key).unwrap().hex(text.as_bytes(), 16);
+    let ip_mac = HashKey::from_bytes(&key).unwrap().hex(b"203.0.113.77", 32);
+    let incoming = || IncomingEvent {
+        user_id: Some("jane@example.com".into()),
+        session_id: Some("s-1".into()),
+        ..ev(
+            "signup",
+            json!({"ip": "203.0.113.77",
+                   "nested": {"to": "jane@example.com", "tel": "+20 100 123 4567"}}),
+        )
+    };
+    let line = |strategy: &str, keyed: bool| {
+        let tmp = Tmp::new("line");
+        let cfg = config(
+            tmp.path(),
+            &format!("[ingest.privacy]\nip_strategy = \"{strategy}\"\n"),
+        );
+        let key = keyed.then(|| HashKey::from_bytes(&key).unwrap());
+        ingestor(&cfg, "w", key)
+            .ingest(vec![incoming()], &clock())
+            .unwrap();
+        fs::read_to_string(raw_file(tmp.path(), "w")).unwrap()
+    };
+    let stored = |mut extra: Value| {
+        let base = json!({"ts": "2026-12-04T09:30:17Z", "event": "signup", "session_id": "s-1",
+                          "writer_id": "w", "ingest_seq": 1});
+        extra
+            .as_object_mut()
+            .unwrap()
+            .extend(base.as_object().unwrap().clone());
+        format!("{extra}\n")
+    };
+    let hidden = json!({"to": "[email]", "tel": "[phone]"});
+    assert_eq!(line("redact", false), stored(json!({"nested": hidden})));
+    assert_eq!(
+        line("truncate", false),
+        stored(json!({"ip": "203.0.113.0", "nested": hidden}))
+    );
+    assert_eq!(
+        line("hash", true),
+        stored(json!({
+            "ip": ip_mac,
+            "user_id": format!("h:{}", mac("jane@example.com")),
+            "nested": {"to": format!("[email:{}]", mac("jane@example.com")),
+                       "tel": format!("[phone:{}]", mac("+201001234567"))},
+        }))
+    );
+
+    // Around the limit: a property is there in full or not at all, and no line is too long.
+    let mut kept = Vec::new();
+    for max in 512..=560 {
+        let tmp = Tmp::new("limit");
+        let cfg = config(tmp.path(), &format!("[ingest]\nmax_event_bytes = {max}\n"));
+        let props = json!({"a": "x".repeat(200), "b": "y".repeat(100)});
+        ingestor(&cfg, "w", None)
+            .ingest(vec![ev("e", props)], &clock())
+            .unwrap();
+        let text = fs::read_to_string(raw_file(tmp.path(), "w")).unwrap();
+        assert!(text.trim_end().len() <= max, "{max}: {}", text.len());
+        let stored: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(stored["a"], "x".repeat(200));
+        kept.push((max, stored.get("b").is_some()));
+    }
+    // 104, 1 for `e`, 209 for `a`, 109 for `b` and 128 reserved: `b` needs 551.
+    let expected: Vec<_> = (512..=560).map(|max| (max, max >= 551)).collect();
+    assert_eq!(kept, expected);
+}

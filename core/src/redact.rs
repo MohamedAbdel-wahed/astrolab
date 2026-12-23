@@ -1222,4 +1222,125 @@ mod tests {
         );
         assert_eq!(event.warnings, warned(&[(WarningKind::PiiRedacted, 3)]));
     }
+
+    #[test]
+    fn each_value_is_kept_at_its_limit_and_cut_or_dropped_one_past_it() {
+        let small = redactor("max_value_bytes = 8", None);
+        let event = prepared(
+            &small,
+            serde_json::json!({"event": "e", "properties": {
+                "fits": "abcdefgh", "long": "abcdefghi",
+                // A three-byte character across the cut.
+                "wide": "abcdefg€", "wider": "€€€€",
+                "list": ["abcd"], "longlist": ["abcde"],
+                "map": {"a": ""}, "longmap": {"a": "b"},
+            }}),
+        );
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"fits": "abcdefgh", "long": "abcdefgh", "wide": "abcdefg",
+                "wider": "€€", "list": ["abcd"], "map": {"a": ""}})
+        );
+        assert_eq!(
+            event.warnings,
+            warned(&[
+                (WarningKind::ValueTruncated, 3),
+                (WarningKind::ValueDropped, 2)
+            ])
+        );
+
+        // Identities are cut at 256 bytes.
+        let plain = redactor("", None);
+        for (id, kept, cuts) in [
+            ("u".repeat(256), "u".repeat(256), 0),
+            ("u".repeat(257), "u".repeat(256), 1),
+            ("u".repeat(255) + "é", "u".repeat(255), 1),
+        ] {
+            let event = prepared(&plain, serde_json::json!({"event": "e", "user_id": id}));
+            assert_eq!(event.user_id, Some(kept));
+            let expected: &[_] = if cuts == 0 {
+                &[]
+            } else {
+                &[(WarningKind::ValueTruncated, 1)]
+            };
+            assert_eq!(event.warnings, warned(expected));
+        }
+
+        // Eight containers around a value are kept; in a ninth it is dropped.
+        for wrap in [
+            (|v| serde_json::json!([v])) as fn(Value) -> Value,
+            |v| serde_json::json!({"a": v}),
+        ] {
+            let nest = |levels, core: Value| (0..levels).fold(core, |v, _| wrap(v));
+            let event = prepared(
+                &plain,
+                serde_json::json!({"event": "e", "properties": {"d": nest(8, "x".into())}}),
+            );
+            assert_eq!(event.properties["d"], nest(8, "x".into()));
+            assert_eq!(event.warnings, warned(&[]));
+            let event = prepared(
+                &plain,
+                serde_json::json!({"event": "e", "properties": {"d": nest(9, "x".into())}}),
+            );
+            let mut empty = wrap(Value::Null);
+            match &mut empty {
+                Value::Array(a) => a.clear(),
+                Value::Object(o) => o.clear(),
+                _ => {}
+            }
+            assert_eq!(event.properties["d"], nest(8, empty));
+            assert_eq!(event.warnings, warned(&[(WarningKind::ValueDropped, 1)]));
+        }
+
+        let event = prepared(
+            &plain,
+            serde_json::json!({"event": "e", "properties": {"bad name": 1, "also!": 2, "ok": 3}}),
+        );
+        assert_eq!(
+            event.warnings,
+            warned(&[(WarningKind::PropertyNameInvalid, 2)])
+        );
+    }
+
+    /// `max_event_bytes` less the 128 reserved for `writer_id` and `ingest_seq` is compared with:
+    /// 104 and the event name, each identity as JSON and 16, each property's name, JSON and 6.
+    #[test]
+    fn an_event_is_trimmed_exactly_when_it_passes_max_event_bytes() {
+        let run = |max: usize, incoming: serde_json::Value| {
+            let event = prepared(
+                &redactor(&format!("max_event_bytes = {max}"), None),
+                incoming,
+            );
+            let ids = [&event.session_id, &event.anon_id, &event.user_id].map(|id| id.is_some());
+            let names: Vec<String> = event.properties.keys().cloned().collect();
+            let dropped = event.warnings.get(&WarningKind::EventTruncated).copied();
+            (ids, names.join(","), dropped.unwrap_or(0))
+        };
+        let id = |n: usize| "i".repeat(n);
+        let all = |n: usize| {
+            serde_json::json!({"event": "pay", "session_id": id(n), "anon_id": id(n),
+                "user_id": id(n)})
+        };
+        // Three identities of 100: 107 + 3 * 118 = 461. Properties of 50: 60 each.
+        let mut full = all(100);
+        full["properties"] = serde_json::json!({"p1": id(50), "p2": id(50), "p3": id(50)});
+        let ids = [true; 3];
+        assert_eq!(run(641 + 128, full.clone()), (ids, "p1,p2,p3".into(), 0));
+        assert_eq!(run(640 + 128, full.clone()), (ids, "p1,p2".into(), 1));
+        assert_eq!(run(581 + 128, full.clone()), (ids, "p1,p2".into(), 1));
+        assert_eq!(run(580 + 128, full), (ids, "p1".into(), 2));
+
+        // Identities go only when they alone are too much: session, then anonymous, then user.
+        let none = String::new();
+        assert_eq!(run(461 + 128, all(100)), (ids, none.clone(), 0));
+        assert_eq!(
+            run(460 + 128, all(100)),
+            ([false, true, true], none.clone(), 1)
+        );
+        assert_eq!(run(512, all(200)), ([false, false, true], none.clone(), 2));
+        let two = serde_json::json!({"event": "pay", "anon_id": id(150), "user_id": id(150)});
+        assert_eq!(run(442 + 128, two), ([false, false, true], none.clone(), 1));
+        let one = serde_json::json!({"event": "e".repeat(30), "user_id": id(256)});
+        assert_eq!(run(512, one), ([false; 3], none, 1));
+    }
 }
