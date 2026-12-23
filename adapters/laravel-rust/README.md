@@ -16,16 +16,13 @@ laravel = { package = "laravel-rust", version = "=0.5.0" }
 ## Register the provider
 
 ```rust,no_run
-use astrolab_laravel::{AstrolabServiceProvider, Query, Report, reports};
+use astrolab_laravel::{AstrolabServiceProvider, Query, Report, report, reports};
 use laravel::foundation::Application;
 
+#[report("daily-revenue")]
 struct DailyRevenue;
 
 impl Report for DailyRevenue {
-    fn name(&self) -> &'static str {
-        "daily-revenue"
-    }
-
     fn query(&self, q: Query) -> Query {
         q.events("order_paid").sum("amount").group_by("city").daily()
     }
@@ -34,6 +31,52 @@ impl Report for DailyRevenue {
 let app = Application::configure()
     .with_providers(|providers| {
         providers.add(AstrolabServiceProvider::default().with_reports(reports![DailyRevenue]));
+    })
+    .create();
+```
+
+A report is a unit struct with a `#[report("name")]` and an `impl Report`. A name is letters,
+digits, `-` and `_`, and starts with a letter; a bad name, or two reports with one name, stops the
+boot. Without the attribute, implement `ReportName` yourself.
+
+### Without a list: `auto-discover`
+
+```toml
+astrolab-laravel = { path = "../astrolab/adapters/laravel-rust", features = ["auto-discover"] }
+```
+
+Every `#[report]` linked into the program then registers itself, and `with_reports` is only needed
+for reports without the attribute. It is off by default: it relies on a linker section (`linkme`),
+which some `--gc-sections` and LTO setups drop, and a report in a library crate that nothing else
+references may not be linked at all. Run `astrolab:doctor` to see what was found.
+
+## Commands
+
+The provider registers these:
+
+| Command | What it does |
+|---|---|
+| `astrolab:install` | Creates the storage and export directories with `storage.dir_mode`, prints the `.env` keys and a `with_config` snippet. Publishes nothing. |
+| `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
+| `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
+
+`astrolab:install` changes the permissions only of a directory it created, of `storage.root`, and of
+an export directory inside it. A `storage.root` that is a link or that the application also uses, and
+an export directory elsewhere, are left as they are.
+
+`astrolab:doctor` does not repeat the engine's checks of ownership, hard links, containment and
+limits. It fails when a configured log directory is missing, so remove the sources you do not have,
+such as the default `nginx` one:
+
+```rust,no_run
+use astrolab_laravel::{AstrolabConfig, Ident};
+use laravel::foundation::Application;
+
+let app = Application::configure()
+    .with_config(|config, _| {
+        let astrolab = config.section_mut::<AstrolabConfig>();
+        astrolab.core.storage.root = "storage/astrolab".to_owned();
+        astrolab.core.sources.remove(&Ident::new("nginx").unwrap());
     })
     .create();
 ```
@@ -154,6 +197,6 @@ fake.assert_queried_count(1);
 
 - `cached()`: running such a query returns `Error::CacheUnsupported`.
 - File export (`output(..)` other than rows) returns `Error::ExportUnsupported`.
-- The `#[report]` attribute: implement `Report` and register it on the provider.
+- `astrolab:compact`, `aggregate` and `prune`, and scheduling them.
 - Error-rate division: `error_rate()` returns `requests` and `errors` counts, not a ratio.
 - Retrying or persisting tracked events that could not be written.
