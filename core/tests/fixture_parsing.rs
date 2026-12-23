@@ -28,9 +28,28 @@ fn every_fixture_input_yields_the_pinned_counts() {
             meta["skipped_lines"].as_u64().unwrap(),
         );
         let source = Ident::new("fixture").unwrap();
-        let stats = if let Ok(file) = fs::File::open(dir.join("input/events.ndjson")) {
+        let stats = if let Ok(mut text) = fs::read_to_string(dir.join("input/events.ndjson")) {
             let parser = NdjsonParser::new(MoneyPolicy::none());
-            parse_reader(&source, file, &parser, 1 << 20, |_| {}).unwrap()
+            // Stored by day (tag `day_partitions`), only the days the query reads are scanned.
+            let settings = fs::read_to_string(dir.join("fixture.toml")).unwrap();
+            if settings.contains("\"day_partitions\"") {
+                let window = &meta["effective_window"];
+                let (from, to) = (
+                    window["from"].as_str().unwrap(),
+                    window["to"].as_str().unwrap(),
+                );
+                text = text
+                    .lines()
+                    .filter(|line| {
+                        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+                        let day = &event["ts"].as_str().unwrap()[..10];
+                        day >= &from[..10]
+                            && (day < &to[..10] || day == &to[..10] && !to.ends_with("T00:00:00Z"))
+                    })
+                    .map(|line| format!("{line}\n"))
+                    .collect();
+            }
+            parse_reader(&source, text.as_bytes(), &parser, 1 << 20, |_| {}).unwrap()
         } else if let Ok(file) = fs::File::open(dir.join("input/nginx.log")) {
             let parser =
                 NginxParser::from_source(&config.sources[&Ident::new("nginx").unwrap()]).unwrap();
@@ -47,7 +66,7 @@ fn every_fixture_input_yields_the_pinned_counts() {
         checked += 1;
     }
     assert_eq!(
-        checked, 11,
+        checked, 14,
         "a fixture was added or removed; update this check deliberately"
     );
 }

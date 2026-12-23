@@ -4,11 +4,10 @@ use astrolab::{
     clock::FixedClock,
     compact::manifest::{Compaction, Manifest, Part},
     config::{Config, OnInvalidMoney, SourceConfig},
-    exec::{self, FirstSeenIndex},
+    exec,
     limits::CancellationToken,
     plan,
     spec::{self, Ident},
-    timestamp::Timestamp,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -119,16 +118,9 @@ impl Store {
     }
 }
 
-pub struct Index;
-impl FirstSeenIndex for Index {
-    fn first_seen(&self, _: &Ident, _: &Ident, _: &Value) -> Option<Timestamp> {
-        Timestamp::parse("2026-01-01T00:00:00Z").ok()
-    }
-}
-
 /// The whole answer but its duration, or the whole error.
 pub fn answer(plan: Result<plan::Plan, astrolab::Error>) -> Value {
-    let result = plan.and_then(|p| exec::execute(&p, CancellationToken::default(), Some(&Index)));
+    let result = plan.and_then(|p| exec::execute(&p, CancellationToken::default(), None));
     match result {
         Ok(result) => {
             let mut out = serde_json::to_value(result).unwrap();
