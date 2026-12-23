@@ -4,21 +4,9 @@ A high-performance analytics engine that aggregates app events and server logs i
 metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Laravel Rust**, and
 **Laravel Go** (<https://go.laravel.com>). These three are the only targets.
 
-> **Status, 2026-12-22: in development.** Work resumed after the 2026-12-05 pause. State and open
-> findings: [`docs/RESUME.md`](docs/RESUME.md); task list:
+> **Status: in development, nothing published yet.** State and open findings:
+> [`docs/RESUME.md`](docs/RESUME.md); task list:
 > [`tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md).
->
-> **Done on `main`:** the contract (Phase 1), the core library (2a–2c: spec validation, parsers,
-> path containment, redaction, ingest, planner, the four analyses, conformance runner) and the
-> Laravel PHP adapter (Phase 3). The DuckDB oracle agrees with the engine on 20 of 20 comparisons.
->
-> **On branch `phase-2d`, not yet on `main`:** the engine binary (CLI + Unix-socket daemon) and the
-> Laravel Go adapter (not yet run against the real engine).
->
-> **On other branches:** the first slice of the Laravel Rust adapter (`laravel-rust`), the demo app
-> and `TRY-IT.md` (`demo`), and part of compaction and rollups (`phase-2e`).
->
-> **Not started:** measured benchmarks and the dashboard (6).
 >
 > Performance targets below are the brief's targets and remain **unverified**; per Constitution
 > Principle VII this README will publish measured numbers, including misses.
@@ -36,6 +24,26 @@ Astrolab::security()->failedLogins()->threshold(20)->perMinutes(10)->get();
 
 The same report, defined once, returns the same numbers from PHP, Rust and Go — because all three
 send the same strict spec document to the same core, and all three run the same conformance suite.
+
+## Install
+
+**Not published yet:** none of the packages or downloads below exists until the first release.
+
+| You use | Add | Engine binary |
+| --- | --- | --- |
+| Laravel (PHP) | `composer require mohamedabdel-wahed/astrolab` | Needed, see below |
+| Laravel Rust | `cargo add astrolab-laravel` | Not needed: the core runs inside your application |
+| Laravel Go | `go get github.com/MohamedAbdel-wahed/astrolab/adapters/go@v0.1.0` | Needed, see below |
+
+The engine is one static binary for Linux x86_64 or aarch64. Download it from the
+[releases page](https://github.com/MohamedAbdel-wahed/astrolab/releases) with `SHA256SUMS`, check it
+([how, and what that proves](docs/RELEASING.md#verifying-a-download)) and put it where your
+configuration's `engine.binary` points. Each adapter's README has the details:
+[PHP](adapters/laravel-php/README.md), [Rust](adapters/laravel-rust/README.md).
+
+Until the first release, use a checkout: a Composer path repository for PHP, a path dependency for
+Rust, a `replace` line in `go.mod` for Go, and `cargo build --release -p astrolab-engine` for the
+engine.
 
 ## Design documents
 
@@ -63,8 +71,8 @@ size-capped, dual-validated spec document; identifiers must match
 containment-checked with a TOCTOU recheck; database access is read-only, parameterised and
 allowlisted; six resource limits are enforced in the engine and a breach returns a typed error
 rather than an OOM or a hang; no shell string is ever built and the spec travels on stdin; the
-daemon socket is 0600; release binaries are pinned, hash- and signature-verified, and never
-auto-updated. Details and the per-attack test matrix: [`docs/security-and-limits.md`](docs/security-and-limits.md).
+daemon socket is 0600; the engine binary's version and SHA256 are
+pinned in configuration, and it is never auto-updated. Details and the per-attack test matrix: [`docs/security-and-limits.md`](docs/security-and-limits.md).
 
 ## Targets (unverified — Phase 6 will replace these with measurements)
 

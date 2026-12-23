@@ -1,56 +1,167 @@
-# Releasing the engine
+# Releasing
 
-A release is the engine binary for Linux x86_64 and aarch64, with the project's MIT `LICENSE` and the
-notices of the third-party code inside the binary. Pushing a tag `vX.Y.Z` runs
-`.github/workflows/release.yml`, which ends in a **draft** GitHub release. Nothing is public until
-a person publishes the draft.
+A release is four things, all from one commit on `main` and one version number:
 
-**Not yet run:** neither workflow has run on GitHub. The build, smoke and packaging scripts have
-run on a Linux server; signing, provenance and the draft release have not run anywhere.
+| What | Where it goes | Can it be undone? |
+| --- | --- | --- |
+| Engine binaries (Linux x86_64 and aarch64), `LICENSE`, third-party notices, `SHA256SUMS` | GitHub release | A release can be deleted; downloaded copies stay. Never move a published tag. |
+| PHP adapter | A repository of its own, read by Packagist | A version can be deleted, but copies and mirrors stay. Never reuse its number. |
+| Rust crates `astrolab`, `astrolab-laravel-macros`, `astrolab-laravel` | crates.io | **No.** A version can only be yanked; the name and number are used for good. |
+| Go adapter | A tag in this repository, served by the Go module proxy | **No.** The proxy keeps what it has served. |
+
+GitHub Actions is locked for this account, so the steps below build and upload by hand. Nothing
+here has been published yet.
+
+## What you need
+
+- Your GitHub account, with push access, and the [GitHub CLI](https://cli.github.com) signed in
+  (`gh auth login`), or the web page.
+- A Packagist account: sign in with GitHub at <https://packagist.org/login/>.
+- A crates.io account: sign in with GitHub at <https://crates.io>, then confirm an email address at
+  <https://crates.io/settings/profile>.
+- An x86_64 Linux build server with `rustup`, `git`, `curl`, `jq` and `python3`.
+
+Type every token and password at the program's own prompt. Never put one in a file or on a command
+line.
 
 ## Before the first release
 
 - Read `scripts/release/licenses/polars-parquet-format-0.1.0.txt` (see "Third-party notices").
-- Keep the repository public, as it is now. GitHub offers artifact attestations for private
-  repositories only on Enterprise Cloud, so the `sign` job would fail there. Keyless signing also
-  writes the repository and workflow name to the public Rekor log.
-- In the repository settings, add a rule that limits who can create `v*` tags. A tag runs the
-  workflow as it is in the tagged commit.
+- In the repository settings, add a rule that limits who can create `v*` and `adapters/go/v*` tags.
 
 ## Steps
 
-1. Set the new version in `engine/Cargo.toml`. The same number is the default `engine.version` in
-   `core/src/config.rs`, `adapters/laravel-php/config/astrolab.php`,
-   `adapters/laravel-php/src/Support/EngineConfig.php`,
-   `examples/laravel-demo/config/astrolab.php` and `adapters/go/settings.go`; change them with it.
-2. Regenerate the three lock files that record that version (`Cargo.lock`,
-   `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`), merge to
-   `main`, and run `scripts/verify.sh` and the `lint` and
-   `supply-chain` groups of `scripts/release/gates.sh` on a build server. GitHub does not run them
-   on a push; `ci.yml` can be started by hand.
-3. Tag that commit and push the tag:
+The examples use `0.1.0`.
 
-   ```bash
-   git tag -a v0.1.0 -m "Astrolab 0.1.0"
-   git push origin v0.1.0
-   ```
+### 1. Prepare the commit
 
-4. The workflow stops unless the tag equals the version in `engine/Cargo.toml` and the commit is on
-   `main`. It then runs the CI gates, builds, smoke-tests both binaries on their own architecture,
-   writes `SHA256SUMS`, signs, attests and creates the draft.
-5. Open the draft release, check that it has these ten files, verify one download as below, and
-   publish it:
+For a new version, set it in `engine/Cargo.toml`. The same number is in `core/Cargo.toml`,
+`adapters/laravel-rust/Cargo.toml` (its own version and the two `version = "=…"` of its
+dependencies), `adapters/laravel-rust/macros/Cargo.toml`, `core/src/config.rs`,
+`adapters/laravel-php/config/astrolab.php`, `adapters/laravel-php/src/Support/EngineConfig.php`,
+`examples/laravel-demo/config/astrolab.php` and `adapters/go/settings.go`. Then regenerate
+`Cargo.lock`, `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`.
 
-   ```
-   astrolab-X.Y.Z-linux-x86_64     astrolab-X.Y.Z-linux-x86_64.sigstore.json
-   astrolab-X.Y.Z-linux-aarch64    astrolab-X.Y.Z-linux-aarch64.sigstore.json
-   LICENSE                         LICENSE.sigstore.json
-   THIRD-PARTY-NOTICES.txt         THIRD-PARTY-NOTICES.txt.sigstore.json
-   SHA256SUMS                      SHA256SUMS.sigstore.json
-   ```
+To allow publishing to crates.io, delete the line `publish = false` from `core/Cargo.toml`,
+`adapters/laravel-rust/Cargo.toml` and `adapters/laravel-rust/macros/Cargo.toml`.
 
-If a run fails after the draft was created, delete the draft before running it again. Never move a
-published tag; release a new version.
+Merge to `main` and push. On the build server run `scripts/verify.sh` and the `lint` and
+`supply-chain` groups of `scripts/release/gates.sh`. Everything must pass.
+
+### 2. Build the release files (build server)
+
+```bash
+git clone https://github.com/MohamedAbdel-wahed/astrolab.git && cd astrolab
+git checkout main
+bash scripts/release/build-release.sh 0.1.0
+```
+
+The files are left in `target/release-files/0.1.0`. The script stops if the tree is not clean or the
+version differs from `engine/Cargo.toml`. The aarch64 binary is tested under emulation only, or, if
+no emulator can be had, not at all: the last lines of the output say which. Note the commit it
+prints. Copy the directory to your own computer.
+
+### 3. Sign (optional, on your own computer)
+
+Without GitHub Actions there is no keyless signature. **`SHA256SUMS` alone proves only that a file
+matches the list beside it**: whoever can replace the file on the release page can replace the list
+too. It does not show who built the file. A signature with a key that only you hold does show that
+you signed that list; it does not show how the files were built.
+
+Once, make the key pair. cosign asks you for a password:
+
+```bash
+bash scripts/release/install-tool.sh ~/astrolab-tools cosign
+export PATH="$HOME/astrolab-tools/bin:$PATH"
+mkdir -m 700 ~/astrolab-key && cd ~/astrolab-key && cosign generate-key-pair
+```
+
+Keep `cosign.key` and its password to yourself: never commit or upload it, and keep a backup.
+Publish `cosign.pub` by committing it as `docs/cosign.pub`, and add to the release notes that the
+list is signed with it. Then, from the repository:
+
+```bash
+bash scripts/release/sign-key.sh /path/to/0.1.0 ~/astrolab-key/cosign.key
+```
+
+cosign also records the signature in the public Rekor log, after asking. **That record cannot be
+removed.** This step was tried with a throwaway key and without the log, never with it.
+
+### 4. Tag (this publishes the Go module)
+
+On your computer, on the commit step 2 printed:
+
+```bash
+git tag -a v0.1.0 -m "Astrolab 0.1.0" <commit>
+git tag -a adapters/go/v0.1.0 -m "Astrolab for Laravel Go 0.1.0" <commit>
+bash scripts/release/check-go-module.sh
+git push origin v0.1.0 adapters/go/v0.1.0
+```
+
+`check-go-module.sh` must print `OK`; run it with that commit checked out. **Once anyone, or the
+proxy, has fetched `adapters/go/v0.1.0`, it cannot be changed or withdrawn.** To make the proxy
+fetch it now, from any empty directory:
+
+```bash
+GOPROXY=https://proxy.golang.org go list -m github.com/MohamedAbdel-wahed/astrolab/adapters/go@v0.1.0
+```
+
+### 5. GitHub release
+
+```bash
+gh release create v0.1.0 --draft --verify-tag --title "Astrolab 0.1.0" \
+  --notes "Engine binaries for Linux. See docs/RELEASING.md to check a download." /path/to/0.1.0/*
+```
+
+Or upload the same files at <https://github.com/MohamedAbdel-wahed/astrolab/releases/new>. Check that the draft has `LICENSE`, `SHA256SUMS`,
+`THIRD-PARTY-NOTICES.txt` and the two binaries (and `SHA256SUMS.sigstore.json` if you signed),
+verify one download as below, then press **Publish release**.
+
+### 6. PHP: Packagist
+
+Once, create an empty public repository at <https://github.com/new>, named `astrolab-laravel-php`.
+Then, in a checkout of the tagged commit:
+
+```bash
+bash scripts/release/split-php.sh /tmp/astrolab-laravel-php
+cd /tmp/astrolab-laravel-php
+git tag -a v0.1.0 -m "0.1.0"
+git push git@github.com:MohamedAbdel-wahed/astrolab-laravel-php.git main v0.1.0
+```
+
+The first time only, paste that repository's address at <https://packagist.org/packages/submit>.
+Allow Packagist's GitHub hook when it asks, so that later tags appear by themselves. The package is
+`mohamedabdel-wahed/astrolab`. Changes are made here and split again, never in that repository.
+
+### 7. Rust: crates.io
+
+Once, make a token at <https://crates.io/settings/tokens> with the scopes `publish-new` and
+`publish-update`. On a machine with Rust, in a clean checkout of the tag:
+
+```bash
+cargo login                       # paste the token at the prompt
+cargo publish -p astrolab
+cd adapters/laravel-rust
+cargo publish -p astrolab-laravel-macros
+cargo publish -p astrolab-laravel
+cargo logout
+```
+
+In this order: the adapter needs the other two to be on crates.io. **None of this can be undone.**
+The three names were free on 2026-12-23; try `cargo publish --dry-run -p astrolab` first.
+
+### 8. Afterwards
+
+Remove the "not published yet" notes in `README.md`, `adapters/laravel-php/README.md` and
+`adapters/laravel-rust/README.md`.
+
+## When GitHub Actions works
+
+Pushing a tag `vX.Y.Z` then runs `.github/workflows/release.yml`, which builds, smoke-tests both
+binaries on their own architecture, signs without a key, attests provenance and creates a **draft**
+release with each file and its `.sigstore.json`. It replaces steps 2, 3 and 5. It stops unless the
+tag equals the version in `engine/Cargo.toml` and the commit is on `main`. Attestations need the
+repository to stay public. **Not yet run:** neither workflow has run on GitHub.
 
 ## Third-party notices
 
@@ -67,46 +178,44 @@ release. After an upgrade, check upstream again before renaming a file to the ne
 
 ## Verifying a download
 
-You need the binary, `SHA256SUMS`, the matching `.sigstore.json` file and
-[cosign](https://github.com/sigstore/cosign) (3.x). Set the version and architecture you
-downloaded:
+Set the version and architecture you downloaded, and check the file against the list:
 
 ```bash
 V=0.1.0
 FILE=astrolab-$V-linux-x86_64
-
 sha256sum --check --ignore-missing SHA256SUMS
+```
 
+`OK` means only that the file matches that list. It does not show who made either.
+
+**If the release has `SHA256SUMS.sigstore.json` alone** (built by hand), check the list with the
+project's public key, `docs/cosign.pub`, taken from the repository and not from the release page,
+using [cosign](https://github.com/sigstore/cosign) 3.x:
+
+```bash
+cosign verify-blob --key cosign.pub --bundle SHA256SUMS.sigstore.json SHA256SUMS
+```
+
+`Verified OK` means the holder of the key signed this list.
+
+**If each file has its own `.sigstore.json`** (built by `release.yml`), check the binary itself:
+
+```bash
 cosign verify-blob \
   --bundle "$FILE.sigstore.json" \
   --certificate-identity "https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/v$V" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$FILE"
-```
-
-Both must succeed (`OK` and `Verified OK`) before you make the file executable. The checksum alone
-only shows that the file arrived whole; the signature shows that this repository's release
-workflow, run for that tag, produced it. Keep the identity exact: a pattern that matches any
-workflow or any tag proves much less.
-
-The build provenance can be checked as well, with the GitHub CLI:
-
-```bash
 gh attestation verify "$FILE" --repo MohamedAbdel-wahed/astrolab \
   --signer-workflow MohamedAbdel-wahed/astrolab/.github/workflows/release.yml
 ```
 
+This shows that this repository's release workflow, run for that tag, produced the file. Keep the
+identity exact: a pattern that matches any workflow or tag proves much less.
+
 The binary is statically linked against musl, so it does not depend on the distribution's C
 library. Install it where `engine.binary` points and set `engine.sha256` to its line in
 `SHA256SUMS`.
-
-## Still the owner's choice
-
-| Choice | State today | What it involves |
-| --- | --- | --- |
-| Packagist | Not published. | Packagist reads `composer.json` from a repository's root, so `adapters/laravel-php` needs a repository of its own, filled by a subtree split. |
-| crates.io | Not published; every crate has `publish = false`. | Publishing `core` before the Laravel Rust adapter, versions on the path dependencies, and checking that the names are free. Publication cannot be undone. |
-| Go proxy | Not published. | The module lives in a subdirectory, so its tags are `adapters/go/vX.Y.Z`. The repository is public, so the proxy serves a pushed tag and keeps it for good. |
 
 ## Changing the pinned tools
 

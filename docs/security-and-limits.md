@@ -283,17 +283,16 @@ asserts the resulting modes under `umask 077`.
 
 ## 8. Binary distribution
 
-- HTTPS only, from `https://github.com/MohamedAbdel-wahed/astrolab/releases`, at a **pinned**
-  version recorded in config. No "latest" resolution at runtime.
-- **SHA256 + signature**, both verified before the binary is made executable. Download goes to a
-  temp file in the same directory, is verified, then `rename`d into place — so a failed or
-  tampered download never leaves a runnable binary.
+- Binaries come from `https://github.com/MohamedAbdel-wahed/astrolab/releases`. Nothing downloads them at run
+  time: a person puts the file in place and records its version and SHA256 in config.
 - **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
   the command to run; it is not resolved silently.
-- Releases are signed with cosign, keyless, through GitHub OIDC (decision D4); `docs/RELEASING.md`
-  shows how to verify a download.
-- If verification fails, the adapter refuses to run and says so. There is no "continue without
-  verification" flag, because a flag like that is the only thing an attacker needs.
+- `engine.sha256` is checked by install and doctor. It proves that the file is the one you
+  recorded, not who built it. Unset means unverified.
+- No signature is checked by any part of Astrolab. A release may carry a cosign signature, which a
+  person checks by hand (`docs/RELEASING.md`): keyless through GitHub Actions (decision D4), or,
+  while Actions is unavailable, with a key the owner holds, or none. A `SHA256SUMS` file alone
+  does not protect against someone who can replace files on the release page.
 
 ## 9. Privacy at ingest
 
@@ -404,4 +403,4 @@ accepted for any of these.
 | `track()` with 10 000 properties | truncated to 64, warning, no throw |
 | unknown `protocol_version` on the socket | `protocol_version_unsupported`, connection closed |
 | non-app-user connecting to the socket | refused by 0600 mode |
-| tampered release binary | signature failure, refuses to run |
+| tampered release binary | SHA256 differs from `engine.sha256`: install and doctor fail |

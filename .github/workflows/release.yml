@@ -1,5 +1,6 @@
 # A pushed tag vX.Y.Z builds the engine and prepares a DRAFT release, which a person publishes.
-# See docs/RELEASING.md. The build has no write token and no signing identity: only `sign` can ask
+# The path for when GitHub Actions works for this account; until then docs/RELEASING.md gives the
+# steps by hand. See it. The build has no write token and no signing identity: only `sign` can ask
 # for one, and only `publish` can write to the repository.
 name: Release
 

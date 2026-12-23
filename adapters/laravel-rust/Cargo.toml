@@ -5,11 +5,16 @@ edition = "2024"
 rust-version = "1.100.1"
 description = "Laravel for Rust adapter for the Astrolab analytics core."
 license = "MIT"
+repository = "https://github.com/MohamedAbdel-wahed/astrolab"
+readme = "README.md"
+keywords = ["analytics", "events", "logs", "laravel"]
+categories = ["web-programming"]
+include = ["/src/**/*", "/README.md", "/LICENSE"]
 publish = false
 
 [dependencies]
-astrolab = { path = "../../core" }
-astrolab-laravel-macros = { path = "macros" }
+astrolab = { version = "=0.1.0", path = "../../core" }
+astrolab-laravel-macros = { version = "=0.1.0", path = "macros" }
 # Laravel for Rust, imported as `laravel`. Read and pinned on 2026-12-22.
 laravel-rust = { version = "=0.5.0", default-features = false }
 # Only for `auto-discover`: reports register themselves in a link-time slice.

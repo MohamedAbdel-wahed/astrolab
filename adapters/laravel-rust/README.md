@@ -5,12 +5,18 @@ analytics core runs inside your application; there is no separate service.
 
 ## Install
 
-The crate is not published. Depend on it by path (Rust 1.100.1 or newer):
+Rust 1.100.1 or newer. **Not on crates.io yet**; from the first release:
 
 ```toml
 [dependencies]
-astrolab-laravel = { path = "../astrolab/adapters/laravel-rust" }
+astrolab-laravel = "0.1"
 laravel = { package = "laravel-rust", version = "=0.5.0" }
+```
+
+Until then, depend on a checkout of the repository by path:
+
+```toml
+astrolab-laravel = { path = "../astrolab/adapters/laravel-rust" }
 ```
 
 ## Register the provider
