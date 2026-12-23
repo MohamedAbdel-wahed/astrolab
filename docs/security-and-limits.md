@@ -244,6 +244,10 @@ weaker there, and the project states this rather than claiming parity:
   exceeding it aborts the query at the next batch check, but a single batch's peak is not
   prevented.
 
+On every transport, `max_memory_mb` counts what the core reserves, not the process's resident size:
+decoding one full compacted part with many properties per event grew the process by about 222 MiB
+while 174 MiB was reserved. Leave headroom in a container.
+
 Operators needing hard enforcement run the daemon and point the Rust adapter at it via the same
 socket client the PHP and Go adapters use — supported, and documented as the hard-limit
 deployment. This is an honest trade of the brief's "no subprocess, no socket" requirement

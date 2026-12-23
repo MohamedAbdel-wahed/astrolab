@@ -230,9 +230,14 @@ a part and before committing leaves an orphan nobody reads, never a duplicate. T
 committed by temp file, `fsync`, rename and directory `fsync`; one compactor runs at a time under
 an exclusive lock.
 
-**Rotation (designed and in progress, not finished).** The SHA-256 content fingerprint replaces
+**Rotation.** The SHA-256 content fingerprint replaces
 inode+size, which a `copytruncate` rotation defeats. A raw file whose consumed prefix no longer
 matches is a new file, read from offset 0; parts already committed stay.
+
+**Do not shorten a raw event file by hand.** Cutting lines off the end of a file that was already
+compacted leaves a file that looks new, while its remaining lines are also in committed parts, so
+they would count twice. Astrolab only ever appends to these files. Rotating one (moving it away and
+starting an empty file) is safe.
 
 Query-time partition pruning: the planner converts the **effective** window into the exact set of
 `dt=` partitions to open. For a funnel that window extends `within_seconds` past `time.to`
