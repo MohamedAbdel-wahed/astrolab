@@ -1,0 +1,13 @@
+# Packagist reads composer.json here, and Composer downloads this repository as `git archive` makes
+# it: the PHP package and nothing else. The Go module proxy ignores these rules.
+/* export-ignore
+/composer.json -export-ignore
+/LICENSE -export-ignore
+/adapters -export-ignore
+/adapters/* export-ignore
+/adapters/laravel-php -export-ignore
+/adapters/laravel-php/* export-ignore
+/adapters/laravel-php/README.md -export-ignore
+/adapters/laravel-php/config -export-ignore
+/adapters/laravel-php/src -export-ignore
+/adapters/laravel-php/stubs -export-ignore

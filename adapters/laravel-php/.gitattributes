@@ -1,6 +1,0 @@
-# What a Composer download does not need. The tests read the contract in the main repository.
-/tests export-ignore
-/phpunit.xml export-ignore
-/composer.lock export-ignore
-/.gitattributes export-ignore
-/.gitignore export-ignore
