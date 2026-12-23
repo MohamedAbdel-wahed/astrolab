@@ -27,7 +27,7 @@ that the core validates — which is why all three adapters can be thin.
 | Bucketing | `->daily()`, `->monthly()` | `.daily()`, `.monthly()` | `.Daily()`, `.Monthly()` |
 | Cache | `->cached(600)` | `.cached(600)` | `.Cached(600)` |
 | Run | `->get()` | `.get().await?` | `client.Get(ctx, query)` |
-| Export | `->export('revenue.csv')` | not yet | `client.Export(ctx, query, "revenue.csv")` |
+| Export | `->export('revenue.csv')` | `.export("revenue.csv").await?` | `client.Export(ctx, query, "revenue.csv")` |
 | Test double | `Astrolab::fake()` | `app.swap(Astrolab::fake())` | `astrolabtest.New(t, client)` |
 
 ### Every query needs a time window
@@ -157,8 +157,11 @@ count and error codes. It panics outside an application context, as `laravel::re
 Not available in Laravel Rust yet:
 
 - `.cached(600.seconds())` builds, but `get()` returns `cache_unsupported`.
-- There is no `export(path)`, and a file `output` returns `export_unsupported`. The export rules
-  live in the engine and have to move to the core first.
+- Parquet and compressed export: `export_unsupported`.
+- `astrolab:aggregate` and `astrolab:prune`.
+
+`export(filename)` writes under `storage.export_dir` by the same core rules as the engine. A file
+`output` is run with `export`; `get()` refuses it (`spec_invalid`).
 
 Registration is explicit, in `src/app.rs`:
 
@@ -171,10 +174,10 @@ Application::configure()
 
 The provider implements three of the documented methods. `config` discovers the
 `#[derive(Section)] AstrolabConfig`; `register` binds the client and the report list, registers the
-`astrolab:flush` tick and adds `astrolab:install`, `astrolab:doctor` and `astrolab:make-report`;
-`boot` resolves both bindings, so a bad report name or a duplicate stops the application.
-`astrolab:compact`, `aggregate`, `prune` and their schedule are not registered until the core
-functions they call exist.
+`astrolab:flush` tick and adds `astrolab:install`, `astrolab:doctor`, `astrolab:make-report` and
+`astrolab:compact`; `boot` resolves both bindings, so a bad report name or a duplicate stops the
+application. With `ASTROLAB_SCHEDULE=true`, `register` also schedules `astrolab:compact` daily at
+03:00 without overlapping.
 
 ### Report discovery in Rust — two paths, and why
 
@@ -354,9 +357,9 @@ In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooB
 | --- | --- | --- | --- |
 | `astrolab:install` | publishes `config/astrolab.php`, creates `storage/astrolab/`, verifies the binary | **no config to publish** — creates dirs, prints a `.env` block | no config to publish: writes `astrolab.toml` from the settings, creates the directories, verifies the binary |
 | `astrolab:make-report` | yes | yes | yes |
-| `astrolab:compact` | yes | yes | yes |
-| `astrolab:aggregate` | yes | yes | yes |
-| `astrolab:prune` | yes | yes | yes |
+| `astrolab:compact` | yes | yes; scheduled only with `ASTROLAB_SCHEDULE=true` | yes |
+| `astrolab:aggregate` | yes | **not yet** | yes |
+| `astrolab:prune` | yes | **not yet** | yes |
 | `astrolab:daemon` | yes | **not applicable** (in-process) | yes |
 | `astrolab:doctor` | yes | yes | yes |
 
@@ -366,8 +369,9 @@ is a `#[derive(Section)]` struct read from the environment and overridden in `wi
 adapter will not fake a publish step. `astrolab:install` there prints the `.env` keys to set and
 the `with_config` snippet to paste, after creating the directories with `storage.dir_mode`. There is
 no toolchain or binary to verify: the core is compiled into the application. Its `astrolab:doctor`
-checks storage, log sources, the hash key, money fields and reports, not the engine's ownership,
-hard-link, containment and limit checks.
+runs the engine's storage, ownership, hard-link, containment, database and limit checks (they live
+in the core), and checks the public directory, log sources, the hash key, money fields and reports.
+It has no binary, socket or scheduler check. No log source is configured by default.
 
 ## `Astrolab::fake()`
 
