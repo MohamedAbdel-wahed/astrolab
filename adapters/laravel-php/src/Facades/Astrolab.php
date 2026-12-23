@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void track(string $name, array $properties = [])
- * @method static Query events()
+ * @method static Query events(string ...$names)
  * @method static Query logs(string $source)
  * @method static Query funnel(array $steps)
  * @method static Query retention(string $cohortEvent)

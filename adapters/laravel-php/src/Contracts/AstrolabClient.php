@@ -20,8 +20,8 @@ interface AstrolabClient extends QueryRunner
      */
     public function track(string $name, array $properties = []): void;
 
-    /** Ad-hoc aggregate over the default event store. */
-    public function events(): Query;
+    /** Ad-hoc aggregate over the default event store: these event names, or every event when none is given. */
+    public function events(string ...$names): Query;
 
     /** Aggregate over a named log source. */
     public function logs(string $source): Query;
