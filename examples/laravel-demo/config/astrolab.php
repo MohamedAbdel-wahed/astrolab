@@ -1,0 +1,163 @@
+<?php
+
+/*
+ * The demo's copy of the published package config. Changed from the defaults: the `nginx` source
+ * (base_dir, endpoint_rules), no `app_log` source, and `dashboard.enabled`.
+ *
+ * Astrolab configuration. Mirrors docs/configuration.md key for key; the engine itself reads the
+ * same keys from astrolab.toml. Config is the ONLY place a path, a credential, a limit or an
+ * allowlist is named: a caller can influence none of it. Every default is the secure default.
+ *
+ * Relative paths resolve against base_path().
+ */
+
+return [
+
+    // ─── Engine binary ──────────────────────────────────────────────────────────────────────
+    'engine' => [
+        'binary' => env('ASTROLAB_BINARY', 'storage/astrolab/bin/astrolab'),
+        'version' => env('ASTROLAB_ENGINE_VERSION', '0.1.0'),   // pinned; never "latest"
+        'sha256' => env('ASTROLAB_BINARY_SHA256'),              // verified by `astrolab:doctor`
+        'signature' => env('ASTROLAB_BINARY_SIGNATURE'),        // cosign or minisign
+        // auto   = daemon if reachable, else the CLI (the fallback is reported in meta)
+        // daemon = socket only; cli = child process only. Never silently neither.
+        'mode' => env('ASTROLAB_MODE', 'auto'),
+        'socket' => env('ASTROLAB_SOCKET', 'storage/astrolab/astrolab.sock'),
+        'connect_timeout_ms' => 250,
+        // The engine's own config file, written from THIS file by `astrolab:install` and passed
+        // to the binary as `--config`. Without it the engine would search its working directory,
+        // which for a web request is the document root, and fall back to its built-in defaults:
+        // two different sets of limits for the same application.
+        'config' => 'storage/astrolab/astrolab.toml',
+    ],
+
+    // ─── Storage ────────────────────────────────────────────────────────────────────────────
+    'storage' => [
+        'root' => 'storage/astrolab',        // doctor FAILS if this resolves under a web-served root
+        'dir_mode' => '0750',
+        'file_mode' => '0640',
+        'export_dir' => 'storage/astrolab/exports',
+        'retention_days_raw' => 14,
+        'retention_days_parquet' => 400,
+        'retention_days_rollup' => 1100,
+    ],
+
+    // ─── Resource limits (the authority; a caller may only lower these) ─────────────────────
+    'limits' => [
+        'timeout_ms' => 5_000,
+        'max_memory_mb' => 1_024,
+        'max_rows_scanned' => 50_000_000,
+        'max_result_rows' => 10_000,
+        'max_group_cardinality' => 100_000,
+        'max_concurrent_queries' => 4,
+        'max_spec_bytes' => 262_144,
+        'max_record_bytes' => 1_048_576,
+        'max_distinct_states' => 10_000_000,
+        'max_partitions_scanned' => 5_000,
+        'max_response_bytes' => 8_388_608,
+    ],
+
+    // ─── Ingest ─────────────────────────────────────────────────────────────────────────────
+    'ingest' => [
+        'flush' => 'request_end',            // terminable middleware, queue job events, process exit
+        'max_properties' => 64,
+        'max_value_bytes' => 1_024,
+        'max_event_bytes' => 8_192,
+        'on_oversize' => 'truncate_and_warn', // never "throw": analytics must not break checkout
+        'writer_id' => env('ASTROLAB_WRITER_ID', 'web-1'),
+
+        // Optional per-event property allowlist. Omit an event name to allow any property.
+        // Enforced by the core, not here.
+        'allowlist' => [
+            // 'order_paid' => ['amount', 'city', 'user_id'],
+        ],
+
+        'privacy' => [
+            'ip_strategy' => 'truncate',      // redact | truncate | hash
+            'hash_key_env' => 'ASTROLAB_HASH_KEY',
+            'redact_emails' => true,
+            'redact_phones' => true,
+        ],
+    ],
+
+    // ─── Sources: named, path-resolved here and nowhere else ────────────────────────────────
+    'sources' => [
+        'events' => [
+            'kind' => 'events',
+            'queryable' => [],                // empty = any property; non-empty = strict allowlist
+            'on_invalid_money' => 'error',    // error | skip_record | null
+            // Money fields are declared here and NOWHERE else. Values are ALWAYS integer minor
+            // units: 45075 = 450.75 EGP. track() rejects a float for these fields locally.
+            'money' => [
+                'amount' => ['currency' => 'EGP', 'scale' => 2],
+            ],
+        ],
+
+        'nginx' => [
+            'kind' => 'logs',
+            'parser' => 'nginx_combined_request_time',
+            'log_format' => '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time',
+            'base_dir' => 'storage/app/nginx',   // written by `php artisan demo:nginx`
+            'glob' => 'access.log*',
+            'timezone' => 'UTC',
+            'unmatched_endpoint' => '(other)', // or "path" to keep the raw path
+            'endpoint_rules' => [
+                // path templates, NOT regexes
+                ['match' => '/'],
+                ['match' => '/products'],
+                ['match' => '/products/:id'],
+                ['match' => '/search'],
+                ['match' => '/cart'],
+                ['match' => '/checkout'],
+                ['match' => '/orders/:id'],
+                ['match' => '/account'],
+                ['match' => '/api/payments/callback'],
+            ],
+        ],
+    ],
+
+    // ─── security() presets: without these, security() has no defined meaning ───────────────
+    'security' => [
+        'source' => env('ASTROLAB_SECURITY_SOURCE'),   // unset => security_not_configured (never a guess)
+        'failed_logins' => [
+            'outcome_field' => 'outcome',
+            'failed_value' => 'failed',
+            'actor_field' => 'remote_addr',
+            'window_mode' => 'sliding',
+        ],
+    ],
+
+    // ─── Reports and cache ──────────────────────────────────────────────────────────────────
+    'reports' => [
+        'path' => 'app/Reports',
+        'namespace' => 'App\\Reports',        // used by astrolab:make-report
+        'auto_discover' => true,
+    ],
+
+    'cache' => [
+        'store' => 'default',                 // the host framework's cache; holds the report map
+        'default_ttl' => 0,                   // 0 = no engine-side caching unless cached(n) asks
+        'key_prefix' => 'astrolab',
+        'resolution' => 60,                   // engine: floors a relative window's `to` (A8)
+    ],
+
+    // ─── Scheduler and queue ────────────────────────────────────────────────────────────────
+    'schedule' => [
+        // Off until the engine supports compaction: it answers compact and aggregate with
+        // not_implemented. Enable it then, to run compact daily and aggregate hourly.
+        'enabled' => false,
+        'compact_at' => '03:00',
+    ],
+
+    'queue' => [
+        'connection' => null,                 // for ExportReport jobs; null = the default
+        'queue' => null,
+    ],
+
+    // ─── Dashboard: on in the demo, always behind the gate ───────────────────────────────────────────
+    'dashboard' => [
+        'enabled' => true,
+        'path' => '/astrolab',
+        'gate' => 'viewAstrolab',
+    ],
+];

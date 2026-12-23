@@ -1,0 +1,387 @@
+# Astrolab for Laravel
+
+The Laravel adapter for the Astrolab analytics engine. It builds a strict query document, sends it
+to the engine binary, and returns typed results. It contains no query engine of its own.
+
+The package is not finished. Read [What does not work yet](#what-does-not-work-yet) first.
+
+## Requirements
+
+- PHP 8.2 or newer, 64-bit, with `json` and `mbstring` and `tokenizer`.
+- Laravel 12.
+- The `astrolab` engine binary. It has only been run on Linux.
+
+## Install
+
+The package and the engine have no published release yet. Install the package from a local
+checkout:
+
+```bash
+composer config repositories.astrolab path /path/to/astrolab/adapters/laravel-php
+composer require mohamedabdel-wahed/astrolab:@dev
+php artisan astrolab:install
+```
+
+`astrolab:install` publishes `config/astrolab.php`, creates `storage/astrolab/`, writes
+`storage/astrolab/astrolab.toml` and checks the engine binary. The first run fails on the last
+step if the binary is missing. Build it from the repository root and copy it into place:
+
+```bash
+cargo build --release -p astrolab-engine
+cp target/release/astrolab /path/to/app/storage/astrolab/bin/astrolab
+```
+
+Then check the setup with `php artisan astrolab:doctor`.
+
+## Configuration and the engine binary
+
+`config/astrolab.php` is the only place for paths, limits, sources and allowlists. Every key is
+described in [`docs/configuration.md`](../../docs/configuration.md). Relative paths start at
+`base_path()`.
+
+The engine does not read PHP. It reads `astrolab.toml`, which `astrolab:install` writes from your
+config. After you change the config, write it again:
+
+```bash
+php artisan astrolab:install --engine-config
+```
+
+This rewrites only `astrolab.toml`. Do not use `--force` for this: it also overwrites your
+`config/astrolab.php`.
+
+Useful environment variables: `ASTROLAB_BINARY`, `ASTROLAB_BINARY_SHA256`, `ASTROLAB_MODE`,
+`ASTROLAB_SOCKET`, `ASTROLAB_WRITER_ID`, `ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_HASH_KEY`.
+
+## Tracking events
+
+```php
+use Astrolab\Facades\Astrolab;
+
+Astrolab::track('order_paid', [
+    'amount'  => 45075,        // money: integer minor units, 450.75
+    'city'    => 'Cairo',
+    'user_id' => 42,
+]);
+```
+
+- `track()` only adds to an in-memory buffer. The batch is sent after the response, after a queue
+  job, or when a console command ends. You can also call `Astrolab::flush()`.
+- `user_id`, `session_id` and `anon_id` are identity columns. `ts` (an RFC 3339 string or a
+  `DateTimeInterface`) sets the event time; the default is now.
+- `event`, `ingest_seq` and `writer_id` are reserved and refused.
+- Names must match `^[a-zA-Z_][a-zA-Z0-9_.]{0,63}$`.
+- The engine does the redaction, truncation and allowlisting, not PHP.
+- `flush()` never throws. A batch that cannot be sent is dropped and logged as a warning. The
+  adapter does not read the engine's ingest reply, so an event the engine rejects is not reported.
+- The buffer holds at most 5000 events. Events over that are dropped and logged.
+
+## Reports
+
+A report is a named query in `app/Reports`. The caller chooses the time window.
+
+```bash
+php artisan astrolab:make-report DailyRevenue
+```
+
+```php
+namespace App\Reports;
+
+use Astrolab\Query;
+use Astrolab\Report;
+
+class DailyRevenue extends Report
+{
+    public function query(Query $q): Query
+    {
+        return $q->events('order_paid')->sum('amount')->groupBy('city')->daily();
+    }
+}
+```
+
+```php
+$result = Astrolab::report('daily-revenue')->lastDays(30)->get();
+```
+
+The name is the class name in kebab case. Two classes with one name throw
+`ReportNameCollision`. With `reports.auto_discover` off, register classes yourself:
+
+```php
+app(\Astrolab\Reports\ReportRegistry::class)->register(\App\Reports\DailyRevenue::class);
+```
+
+## Queries
+
+Queries are immutable: every method returns a new one. Every query needs a time window:
+`lastMinutes()`, `lastHours()`, `lastDays()`, `lastWeeks()`, `lastMonths()`, or
+`between($from, $to)` (`$from` included, `$to` excluded; strings need an explicit offset).
+
+### Aggregate
+
+```php
+Astrolab::events('order_paid')
+    ->where('city', 'in', ['Cairo', 'Giza'])
+    ->count('orders')
+    ->sum('amount', 'revenue')
+    ->countDistinct('user_id', 'buyers')
+    ->groupBy('city')
+    ->orderBy('revenue', 'desc')
+    ->limit(10)
+    ->daily()
+    ->timezone('Africa/Cairo')
+    ->lastDays(30)
+    ->get();
+```
+
+- Measures: `count`, `sum`, `avg`, `min`, `max`, `countDistinct`, `quantile($field, 0.95)`.
+  Each takes an optional output name and a `Filter` for that measure only.
+- Filters: `where($field, $value)`, `where($field, $op, $value)`, `whereIn`, `whereNotIn`,
+  `whereBetween`, `whereNull`, `whereNotNull`, `whereAny(Filter ...)`. Combine with
+  `Filter::all()`, `Filter::any()`, `Filter::not()`.
+- Buckets: `minutely`, `hourly`, `daily`, `weekly`, `monthly`, `quarterly`, `yearly`, or
+  `bucket('five_minutes')`. Also `timezone()`, `weekStart()`, `timeField()`, `offset()`.
+
+### Logs
+
+```php
+Astrolab::logs('nginx')->slowestEndpoints(10)->lastHours(24)->get();
+
+$result = Astrolab::logs('nginx')->errorRate()->byEndpoint()->lastHours(24)->get();
+$rows = $result->withErrorRate();   // errors / requests, as error_rate
+```
+
+`errorRate()` returns the two counts, `requests` and `errors` (status 400 and above).
+`withErrorRate()` divides them in PHP. A log source has no event names, so `events()` is refused
+there. A report can switch to a log source with `$q->logs('nginx')`.
+
+### Funnel
+
+```php
+use Astrolab\Filter;
+
+Astrolab::funnel([
+        'product_viewed',
+        ['event' => 'added_to_cart', 'where' => Filter::where('city', 'Cairo')],
+        'order_paid',
+    ])
+    ->identity('user_id')
+    ->within('1 day')
+    ->lastDays(30)
+    ->get();
+```
+
+2 to 10 steps. `identity()` and `within()` are required. `within()` takes
+`"<n> second|minute|hour|day|week(s)"`, up to 30 days. Only ordered funnels work: the engine
+refuses `anyOrder()`.
+
+### Retention
+
+```php
+Astrolab::retention('user_signed_up')
+    ->returnEvent('order_paid')
+    ->identity('user_id')
+    ->weekly()
+    ->days([1, 7, 30])
+    ->between('2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z')
+    ->get();
+```
+
+The query builds, but **the engine cannot run it yet**: it answers `first_seen_unavailable`,
+because it has no first-seen index. `weeks()` and `months()` offsets are also not supported.
+
+### Threshold
+
+```php
+Astrolab::events('login_failed')
+    ->count('attempts')
+    ->groupBy('user_id')
+    ->threshold(20)
+    ->perMinutes(10)
+    ->sliding()
+    ->lastHours(24)
+    ->get();
+```
+
+A threshold has exactly one measure and a window (`perSeconds`, `perMinutes`, `perHours`, at most
+24 hours). Windows are `tumbling()` by default. `sliding()` works with `count` and `sum` only.
+
+### Failed logins
+
+```php
+Astrolab::security()->failedLogins()->threshold(20)->perMinutes(10)->lastHours(24)->get();
+```
+
+Set `security.source` (or `ASTROLAB_SECURITY_SOURCE`) to a declared event or log source. The field
+names come from `security.failed_logins`. Without a source you get `SecurityNotConfigured`.
+
+## Money
+
+A money value is an integer count of minor units: `45075` is 450.75 at scale 2. Declare money
+fields under `sources.events.money`. `track()` throws `InvalidMoney` for a float or a string.
+
+In results, a `money` column is an `int`. `rawRows` keeps the wire string. To print it:
+
+```php
+$column = $result->meta->column('amount_sum');
+$text = $column->formatMinor($result->rows[0]['amount_sum']);   // "450.75"
+```
+
+`avg` and `quantile` of money are floats in minor units.
+
+## Results and meta
+
+`get()` returns an `Astrolab\Result`:
+
+- `rows`: a `Collection` of associative arrays.
+- `rawRows`: the same rows as received.
+- `meta`: an `Astrolab\Meta`.
+- `withRatio($numerator, $denominator, $as)`: rows with one column divided by another, `null`
+  when the denominator is zero or null.
+
+`Meta` has `columns` (name, type, currency, scale), `rowsScanned`, `skippedLines`,
+`skippedNullIdentity`, `durationMs`, `effectiveWindow` (`from`, `to`), `effectiveLimits`,
+`warnings`, `partitionsScanned`, `engineVersion`, `specVersion`, `tzdataVersion`, `transport`
+(`socket`, `cli` or `fake`), `fallbackReason`, `cacheHit`, `rollupUsed` and `truncated`.
+
+Read `warnings`, `skippedLines` and `effectiveWindow` before you trust a number.
+
+**Caching does not work yet.** `cached($seconds)` and `cache.default_ttl` are sent to the engine,
+which ignores them. `cacheHit` is always `false`.
+
+## Exports
+
+The engine writes the file into `storage.export_dir`. PHP never gets its path.
+
+```php
+$export = Astrolab::events()->count('orders')->daily()->lastDays(30)->export('orders.csv');
+$export->filename;   // "orders.csv"
+
+// Queued:
+Astrolab::report('daily-revenue')->lastDays(30)->exportLater('revenue.ndjson');
+```
+
+- Formats: `csv` and `ndjson`. The engine refuses `parquet` and `gzip`/`zstd` compression.
+- An existing file is not replaced unless you pass `overwrite: true`.
+- The file name is one path component, not a path.
+- `exportLater()` dispatches `Astrolab\Jobs\ExportReport` on `queue.connection` / `queue.queue`
+  and does not retry. Listen for `Astrolab\Events\ExportFinished`; its `result` is an
+  `ExportResult`.
+
+## Transports
+
+`engine.mode` picks how PHP reaches the engine:
+
+- `daemon`: the Unix socket only. Start it with `php artisan astrolab:daemon` under a supervisor.
+- `cli`: one child process per call. The payload goes over stdin, never the command line.
+- `auto` (default): the socket, else the CLI.
+
+A fallback is reported, not hidden: `meta.fallbackReason` is set, `meta.warnings` gets a
+`transport_fallback:` entry, and a warning is logged. Ingest and export are not retried over the
+CLI once any byte reached the daemon, so events are not written twice.
+
+The mode must be spelled exactly. A typo is treated as `auto`.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config, create storage, write `astrolab.toml`, check the binary |
+| `astrolab:make-report Name` `[--force]` | Create a report class |
+| `astrolab:daemon` | Run the engine daemon in the foreground |
+| `astrolab:doctor` | Check binary, config file, storage, socket, sources, limits, reports and schedule |
+
+`astrolab:compact`, `astrolab:aggregate` and `astrolab:prune` are registered but **do not work**:
+the engine has not implemented them. For that reason `schedule.enabled` is off by default, and
+`astrolab:doctor` warns that they are not scheduled. Turn it on once the engine supports
+compaction.
+
+## Errors
+
+Every exception extends `Astrolab\Exceptions\AstrolabException`. `errorCode()` is the engine's
+stable code, or `null` for most local failures. `details()` holds safe extra data. Catch by class,
+never by message.
+
+| Exception | When |
+| --- | --- |
+| `InvalidSpec`, `InvalidQuery`, `InvalidFieldName`, `InvalidDuration` | The query or event is invalid (all extend `InvalidSpec`) |
+| `InvalidMoney` (`field()`) | Money not given as integer minor units |
+| `SecurityNotConfigured` | `security()` without a source |
+| `UnknownReport`, `ReportNameCollision` | Report lookup |
+| `EngineUnavailable` | No socket, no binary, or a failed CLI run |
+| `QueryTimeout` | The query or the engine process took too long |
+| `LimitExceeded` (`limit()`, `value()`) | An engine limit was hit |
+| `ResultTooLarge`, `RequestTooLarge` | Response or request over the size cap |
+| `UnknownSource`, `FieldNotAllowed`, `PathRefused`, `NumericFieldRequired` | Source and field problems |
+| `AnalysisUnsupported`, `FirstSeenUnavailable` | The engine cannot run this analysis |
+| `ArithmeticOverflow`, `TooBusy`, `IoError`, `ProtocolVersionUnsupported` | Other engine errors |
+| `ResultDecodeError`, `ProtocolError`, `ConfigurationError` | Bad reply or bad config |
+| `EngineError` | Any other engine code, including `not_implemented` |
+
+**Known gap: typed engine errors only arrive over the daemon socket.** The CLI prints errors on
+stderr, which the adapter does not read. In `cli` mode, or after a fallback in `auto` mode, an
+engine error such as a limit breach arrives as `EngineUnavailable` ("exited with status 1").
+
+## Testing
+
+`Astrolab::fake()` swaps in an in-memory client. It touches no disk and no engine, and it applies
+the same checks to `track()` as the real one.
+
+```php
+$fake = Astrolab::fake();
+
+Astrolab::track('order_paid', ['amount' => 45075, 'city' => 'Cairo']);
+
+Astrolab::assertTracked('order_paid', fn (array $p) => $p['amount'] === 45075);
+Astrolab::assertNotTracked('refund');
+Astrolab::assertTrackedCount(1, 'order_paid');
+
+Astrolab::fakeReport('daily-revenue', [['city' => 'Cairo', 'amount_sum' => 45075]]);
+$rows = Astrolab::report('daily-revenue')->lastDays(30)->get()->rows;
+
+Astrolab::fakeResult([['orders' => 3]]);          // any other query
+Astrolab::events()->count('orders')->lastDays(1)->get();
+
+$fake->executedSpecs();   // the query documents that were run
+$fake->tracked();         // the recorded events
+```
+
+A query with no stubbed result throws. There is also `assertNothingTracked()`. A faked export
+records the query and writes nothing.
+
+## Limits
+
+The engine enforces `limits.*`. A query can only lower them:
+
+```php
+Astrolab::events()->count()->lastDays(1)->withLimits(['max_result_rows' => 100])->get();
+```
+
+| Limit | Default | Per query |
+| --- | --- | --- |
+| `timeout_ms` | 5000 | yes |
+| `max_memory_mb` | 1024 | yes |
+| `max_rows_scanned` | 50000000 | yes |
+| `max_result_rows` | 10000 | yes |
+| `max_group_cardinality` | 100000 | yes |
+| `max_distinct_states` | 10000000 | yes |
+| `max_partitions_scanned` | 5000 | yes |
+| `max_concurrent_queries` | 4 | no |
+| `max_spec_bytes` | 262144 | no |
+| `max_record_bytes` | 1048576 | no |
+| `max_response_bytes` | 8388608 | no |
+
+A request to the daemon is also capped at 256 KiB. The builder has its own bounds: 16 measures,
+8 group columns, 4 order keys, 64 event names, 100 values in `in`, 3 nested filter combinators
+with 8 children each.
+
+## What does not work yet
+
+- `astrolab:compact`, `astrolab:aggregate`, `astrolab:prune`. Raw event files are never compacted
+  or deleted, so watch your disk.
+- Result caching.
+- Retention queries, `anyOrder()` funnels.
+- Parquet export and export compression.
+- Database sources.
+- The dashboard: `dashboard.*` is accepted, but no route exists.
+- Typed engine errors over the CLI (see [Errors](#errors)).
+
+No performance numbers are given here: nothing has been measured.

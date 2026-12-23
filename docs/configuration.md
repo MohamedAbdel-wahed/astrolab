@@ -15,11 +15,13 @@ config file — see `docs/upstream-versions.md`), and for Laravel Go the environ
 [engine]
 binary          = "storage/astrolab/bin/astrolab"
 version         = "0.1.0"          # pinned; never "latest"
-sha256          = "…"              # verified before the binary is made executable
-signature       = "…"              # cosign or minisign; verification cannot be disabled
+sha256          = "…"              # checked by install and doctor; unset = unverified
+signature       = "…"              # cosign or minisign. NOT verified by the engine or the PHP
+                                   # adapter; doctor only reports whether it is set
 mode            = "auto"           # auto = daemon if reachable, else CLI. never silently neither
 socket          = "storage/astrolab/astrolab.sock"   # created 0600, mode set before bind()
 connect_timeout_ms = 250
+# Laravel PHP also has `engine.config`, which is NOT an engine key: see "Laravel PHP" below.
 
 # ─── Storage ────────────────────────────────────────────────────────────────────
 [storage]
@@ -27,7 +29,8 @@ root        = "storage/astrolab"   # doctor FAILS if this resolves under a web-s
 dir_mode    = "0750"
 file_mode   = "0640"
 export_dir  = "storage/astrolab/exports"
-retention_days_raw      = 14       # raw NDJSON kept this long after compaction
+retention_days_raw      = 14       # raw NDJSON kept this long after compaction. The retention
+                                   # keys have no effect yet: compact and prune are not implemented
 retention_days_parquet  = 400
 retention_days_rollup   = 1100
 
@@ -61,9 +64,11 @@ writer_id              = "web-1"   # identifies this writer in `ingest_seq` orde
                                    # names its raw file. NOT host+pid: pid reuse in containers
                                    # would break monotonicity across a restart.
 
-[ingest.allowlist]                 # optional per-event property allowlist. Omit an event name
-order_paid = ["amount", "city", "user_id"]   # to allow any property for it. Non-allowlisted
-                                   # properties are dropped and COUNTED in meta.warnings.
+[ingest.allowlist]                 # optional per-event property allowlist, EMPTY by default.
+                                   # Omit an event name to allow any property for it. For a named
+                                   # event, other properties are dropped and COUNTED in
+                                   # meta.warnings. The next line is an example, not a default:
+# order_paid = ["amount", "city", "user_id"]
 
 [ingest.privacy]
 ip_strategy    = "truncate"   # redact | truncate | hash
@@ -143,7 +148,9 @@ auto_discover = true
 
 [cache]
 store       = "default"            # the host framework's cache
-default_ttl = 0                    # 0 = no caching unless a call asks with cached(n)
+default_ttl = 0                    # 0 = no caching unless a call asks with cached(n). The engine
+                                   # does not cache results yet: these settings and cached(n) are
+                                   # accepted and have no effect (resolution below does apply)
 key_prefix  = "astrolab"
 resolution  = 60                   # seconds. A relative window's `to` is floored to this, so
                                    # repeated lastDays(30) calls share a key (decision A8).
@@ -151,10 +158,42 @@ resolution  = 60                   # seconds. A relative window's `to` is floore
 
 # ─── Dashboard: off by default, gated when on ───────────────────────────────────
 [dashboard]
-enabled    = false
+enabled    = false                 # no dashboard exists yet; no adapter route reads these
 path       = "/astrolab"
 gate       = "viewAstrolab"        # no token-in-query-string mode exists
 ```
+
+## Laravel PHP
+
+`config/astrolab.php` is the one file a Laravel app edits. `astrolab:install` writes
+`astrolab.toml` from it and the engine reads that file. After a change, run
+`php artisan astrolab:install --engine-config`, which rewrites only that file (`--force` also
+overwrites `config/astrolab.php`). The written file holds only keys the engine accepts, with `storage.root`,
+`storage.export_dir`, `engine.binary`, `engine.socket`, `reports.path` and each source `base_dir`
+made absolute against `base_path()`.
+
+Keys that exist only in PHP. They are never written to `astrolab.toml`; the engine rejects a file
+that contains them:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `engine.config` | `storage/astrolab/astrolab.toml` | Where `astrolab.toml` is written. The CLI transport and `astrolab:daemon` pass it as `--config` when the file exists. Without the file the engine searches its working directory, then uses its built-in defaults. Install refuses a path under `public/` |
+| `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
+| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily and `astrolab:aggregate` hourly. Both fail today (not implemented): enable it once the engine supports compaction |
+| `schedule.compact_at` | `03:00` | Time of the daily compact |
+| `queue.connection` | `null` | Queue connection for `exportLater()`; `null` = the default |
+| `queue.queue` | `null` | Queue name for `exportLater()` |
+
+Environment variables read by the PHP config: `ASTROLAB_BINARY`, `ASTROLAB_ENGINE_VERSION`,
+`ASTROLAB_BINARY_SHA256`, `ASTROLAB_BINARY_SIGNATURE`, `ASTROLAB_MODE`, `ASTROLAB_SOCKET`,
+`ASTROLAB_WRITER_ID` (`ingest.writer_id`), `ASTROLAB_SECURITY_SOURCE` (`security.source`).
+
+Where the PHP defaults differ from the TOML above:
+
+- The shipped config declares `events`, `nginx` and `app_log`. It has no `app_log_json` or
+  `reporting` source; add them yourself. The engine does not run database sources yet.
+- `engine.mode` set to anything other than `auto`, `daemon` or `cli` is treated, and written, as
+  `auto`.
 
 ## The currency minor-unit convention
 
@@ -201,7 +240,8 @@ source configuration fingerprint, and the engine version. Three consequences wor
 
 Each is a real check that fails loudly, not a printed reminder:
 
-1. Binary present, executable, version matches `engine.version`, SHA256 and signature verify.
+1. Binary present, executable, version matches `engine.version`, SHA256 matches. The signature is
+   not verified.
 2. `storage.root` exists, has the configured modes, and does **not** resolve under a web root.
 3. Socket, when daemon mode is active: exists, is mode 0600, owned by the app user, and answers
    a `ping` with a compatible `protocol_version`.

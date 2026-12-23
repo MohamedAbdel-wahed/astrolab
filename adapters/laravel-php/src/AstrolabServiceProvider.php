@@ -139,7 +139,7 @@ final class AstrolabServiceProvider extends ServiceProvider
 
     private function registerSchedule(): void
     {
-        if (! $this->app['config']->get('astrolab.schedule.enabled', true) || ! $this->app->runningInConsole()) {
+        if (! $this->app['config']->get('astrolab.schedule.enabled', false) || ! $this->app->runningInConsole()) {
             return;
         }
 

@@ -14,7 +14,7 @@ that the core validates — which is why all three adapters can be thin.
 | --- | --- | --- | --- |
 | Record an event | `Astrolab::track($name, $props)` | `Astrolab::track(name, props)` | `astrolab.Track(ctx, name, props)` |
 | Named report | `Astrolab::report('daily-revenue')` | `Astrolab::report("daily-revenue")` | `astrolab.From(ctx).Report("daily-revenue")` |
-| Ad-hoc events | `Astrolab::events()` | `Astrolab::events()` | `astrolab.New()` |
+| Ad-hoc events | `Astrolab::events()`, or `Astrolab::events('order_paid')` for named events | `Astrolab::events()` | `astrolab.New()` |
 | Log source | `Astrolab::logs('nginx')` | `Astrolab::logs("nginx")` | `astrolab.OnLogs("nginx")` |
 | Funnel | `Astrolab::funnel([...])` | `Astrolab::funnel([...])` | `astrolab.Funnel(...)` |
 | Retention | `Astrolab::retention('e')` | `Astrolab::retention("e")` | `astrolab.Retention("e")` |

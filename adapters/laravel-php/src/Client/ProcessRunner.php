@@ -15,12 +15,16 @@ use Astrolab\Support\Quiet;
  */
 final class ProcessRunner
 {
+    /** How much of the END of stderr is kept, for the engine's error envelope. */
+    private const STDERR_TAIL_BYTES = 65_536;
+
     /**
      * Run one child to completion with a deadline, feeding stdin and draining both output pipes
      * without ever blocking on one while the other fills.
      *
      * @param  list<string>  $command  An ARGUMENT ARRAY. Never a string.
-     * @return array{0: int, 1: string}  Exit status and stdout.
+     * @return array{0: int, 1: string, 2: string}  Exit status, stdout and the tail of stderr. Stderr may
+     *                                              hold paths: never quote it in a message.
      */
     public static function run(array $command, string $stdin, int $timeoutMs, int $maxBytes): array
     {
@@ -38,6 +42,7 @@ final class ProcessRunner
 
         $deadline = microtime(true) + $timeoutMs / 1000;
         $stdout = '';
+        $stderr = '';
         $toWrite = $stdin;
         $stdinOpen = true;
         if ($toWrite === '') {
@@ -98,9 +103,11 @@ final class ProcessRunner
                             proc_terminate($process, 9);
                             throw new ResultTooLarge('Engine output exceeded the configured max_response_bytes.', 'result_too_large');
                         }
+                    } else {
+                        // Always drained, so the child never blocks on a full pipe; only the tail
+                        // is kept, because the engine writes its error envelope last.
+                        $stderr = substr($stderr.$chunk, -self::STDERR_TAIL_BYTES);
                     }
-                    // stderr is drained so the child never blocks on a full pipe, but never
-                    // surfaced: it may carry paths, which error messages must not.
                 }
             }
 
@@ -126,6 +133,6 @@ final class ProcessRunner
             proc_close($process);
         }
 
-        return [(int) $exit, $stdout];
+        return [(int) $exit, $stdout, $stderr];
     }
 }
