@@ -105,6 +105,26 @@ func TestInstallWritesTheEngineConfigurationAndStorage(t *testing.T) {
 	}
 }
 
+// A binary kept outside the storage root is in a directory other programs use, such as
+// /usr/local/bin: installing must not change it.
+func TestInstallLeavesTheDirectoryOfAnOutsideBinaryAlone(t *testing.T) {
+	base, shared := t.TempDir(), t.TempDir()
+	if err := os.Chmod(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(shared, "astrolab")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	appIn(t, base, &wire{}, map[string]string{"ASTROLAB_BINARY": binary}).
+		Command("astrolab:install").AssertSuccessful()
+
+	if got := mode(t, shared); got != 0o755 {
+		t.Fatalf("the binary's directory is now %04o", got)
+	}
+}
+
 func TestInstallKeepsAnExistingEngineConfigurationUnlessForced(t *testing.T) {
 	base := t.TempDir()
 	engineScript(t, base, "exit 0")

@@ -44,7 +44,13 @@ func (c *installCommand) Run(_ context.Context, out *console.Console) error {
 		failed = true
 	}
 
-	for _, dir := range []string{s.Root, s.ExportDir, filepath.Dir(s.Binary)} {
+	dirs := []string{s.Root, s.ExportDir}
+	// The binary's directory is Astrolab's own only under the root. Elsewhere it may be one like
+	// /usr/local/bin, whose permissions are not ours to change.
+	if within(s.Root, filepath.Dir(s.Binary)) {
+		dirs = append(dirs, filepath.Dir(s.Binary))
+	}
+	for _, dir := range dirs {
 		// MkdirAll is narrowed by the umask, so the mode is set again.
 		if os.MkdirAll(dir, s.DirMode) != nil || os.Chmod(dir, s.DirMode) != nil {
 			fail("Could not create a storage directory.")
@@ -134,6 +140,12 @@ func verifyBinary(path, expected string) error {
 		return errors.New("Engine binary SHA-256 does not match ASTROLAB_BINARY_SHA256. Refusing to trust it.")
 	}
 	return nil
+}
+
+// within reports whether path is root or inside it, as written: neither has to exist.
+func within(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relative)
 }
 
 // isUnder reports whether path resolves to root or inside it. Either missing means no.
