@@ -311,7 +311,7 @@ final class Doctor
     private function scheduler(): array
     {
         if (! $this->settings->get('schedule.enabled', false)) {
-            return [new Check(Check::PASS, 'scheduler', 'off by default: it also schedules aggregate, which the engine does not implement yet (astrolab.schedule.enabled)')];
+            return [new Check(Check::PASS, 'scheduler', 'off, the default: nothing is compacted or pruned unless you run it (astrolab.schedule.enabled)')];
         }
 
         if ($this->schedule === null) {
@@ -320,7 +320,7 @@ final class Doctor
 
         $registered = array_map(static fn ($event): string => (string) ($event->command ?? ''), $this->schedule->events());
         $checks = [];
-        foreach (['astrolab:compact', 'astrolab:aggregate'] as $command) {
+        foreach (['astrolab:compact', 'astrolab:prune'] as $command) {
             $found = false;
             foreach ($registered as $entry) {
                 $found = $found || str_contains($entry, $command);

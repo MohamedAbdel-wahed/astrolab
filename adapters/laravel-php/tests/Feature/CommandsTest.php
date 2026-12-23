@@ -64,16 +64,16 @@ it('make-report refuses to overwrite without --force and rejects non-class names
 
 // ---- maintenance ------------------------------------------------------------------------------
 
-it('compact, aggregate and prune call the engine and report success', function (string $command, string $op) {
+it('compact, aggregate and prune call the engine and report success', function (string $command, string $op, array $flags = []) {
     putenv('FAKE_ENGINE_LOG='.$this->storage.'/log');
 
     $this->artisan($command)->expectsOutputToContain($op)->assertSuccessful();
 
-    expect(Engine::readLog($this->storage.'/log')[0]['argv'])->toBe([$op]);
+    expect(Engine::readLog($this->storage.'/log')[0]['argv'])->toBe([$op, ...$flags]);
 })->with([
     ['astrolab:compact', 'compact'],
     ['astrolab:aggregate', 'aggregate'],
-    ['astrolab:prune', 'prune'],
+    ['astrolab:prune', 'prune', ['--retention-days-raw', '14', '--retention-days-parquet', '400']],
 ]);
 
 it('exits non-zero and shows the CODE when the engine fails', function () {
@@ -243,7 +243,7 @@ it('doctor does not warn about a schedule that is off', function () {
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain('which the engine does not implement yet')
+        ->expectsOutputToContain('nothing is compacted or pruned')
         ->doesntExpectOutputToContain('schedule astrolab:compact');
 });
 
@@ -288,7 +288,7 @@ it('registers the commands and the schedule', function () {
     }
 
     $scheduled = array_map(fn ($e) => $e->command, app(Schedule::class)->events());
-    expect(implode(' ', $scheduled))->toContain('astrolab:compact')->toContain('astrolab:aggregate');
+    expect(implode(' ', $scheduled))->toContain('astrolab:compact')->toContain('astrolab:prune')->not->toContain('astrolab:aggregate');
 });
 
 it('publishes config/astrolab.php under the astrolab-config tag', function () {

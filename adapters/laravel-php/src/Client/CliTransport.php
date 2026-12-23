@@ -111,10 +111,34 @@ final class CliTransport implements Transport
             'query', 'export' => [['query', '--format', 'json'], Json::encode($payload)],
             // One NDJSON line per event; one process per FLUSH, never per event.
             'ingest' => [['ingest'], $this->ndjson($payload)],
-            'compact', 'aggregate', 'prune' => [[$op], ''],
+            'compact', 'aggregate' => [[$op], ''],
+            'prune' => [$this->pruneArgs($payload), ''],
             'ping', 'version' => [['version', '--format', 'json'], ''],
             default => throw new ProtocolError(sprintf('Unknown op "%s".', $op)),
         };
+    }
+
+    /**
+     * Anything but an absent or false `dry_run` asks for a dry run: the doubt never deletes. The
+     * two retention flags go together or not at all.
+     *
+     * @param  array<mixed>  $payload
+     * @return list<string>
+     */
+    private function pruneArgs(array $payload): array
+    {
+        $args = empty($payload['dry_run']) ? ['prune'] : ['prune', '--dry-run'];
+
+        $raw = $payload['retention_days_raw'] ?? null;
+        $parquet = $payload['retention_days_parquet'] ?? null;
+        if ($raw === null && $parquet === null) {
+            return $args;
+        }
+        if (! is_int($raw) || ! is_int($parquet)) {
+            throw new ProtocolError('prune needs both retention values, as integers, or neither.');
+        }
+
+        return [...$args, '--retention-days-raw', (string) $raw, '--retention-days-parquet', (string) $parquet];
     }
 
     /**

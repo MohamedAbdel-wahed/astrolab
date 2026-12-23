@@ -11,7 +11,7 @@ $fail = static function (string $code, string $message): never {
     fwrite(STDERR, (string) getenv('FAKE_ENGINE_STDERR_BEFORE'));
     fwrite(STDERR, json_encode(['protocol_version' => 1, 'ok' => false, 'error' => [
         'code' => $code, 'message' => $message,
-        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'reason' => 'symlink', 'field' => 'amount'],
+        'details' => ['limit' => 'max_group_cardinality', 'value' => 100000, 'source' => 'nginx', 'reason' => getenv('FAKE_ENGINE_ERROR_REASON') ?: 'symlink', 'field' => 'amount'],
     ]])."\n");
     fwrite(STDERR, (string) getenv('FAKE_ENGINE_STDERR_AFTER'));
     exit($code === 'usage_error' ? 2 : 1);
