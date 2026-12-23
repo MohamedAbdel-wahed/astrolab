@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Walks docs/TRY-IT.md with the REAL engine: install, doctor, seed, dashboard, failure, recovery,
-# daemon. Usage: scripts/demo_e2e.sh path/to/astrolab   (needs PHP, Composer and public/build).
+# Walks docs/TRY-IT.md with the REAL engine: install, doctor, seed, dashboard, compaction, failure,
+# recovery, daemon. Usage: scripts/demo_e2e.sh path/to/astrolab   (needs PHP, Composer and public/build).
 # It deletes and recreates the demo's storage/astrolab and storage/app/nginx.
 set -uo pipefail
 BIN=$(realpath "${1:?path to the engine binary}")
@@ -12,6 +12,7 @@ check() { # name, condition result, detail
   if [ "$2" = 0 ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"; FAILS=$((FAILS + 1)); fi; }
 eq() { [ "$2" = "$3" ]; check "$1" $? "got '$2' want '$3'"; }
 
+[ -f public/build/manifest.json ] || { echo "FAIL no public/build: run npm ci && npm run build in examples/laravel-demo first"; exit 1; }
 composer install --quiet --no-interaction || { echo "FAIL composer install"; exit 1; }
 [ -f .env ] || cp .env.example .env
 sed -i 's/^ASTROLAB_MODE=.*/ASTROLAB_MODE=cli/' .env
@@ -57,6 +58,17 @@ grep -q first_seen_unavailable "$TMP/retention.json"; check "retention says firs
 [ "$(field endpoints <"$TMP/endpoints.json" | grep -oE '/[a-z/]+callback' | tr -d '\\' | head -1)" = /api/payments/callback ] || grep -q callback "$TMP/endpoints.json"; check "payment callback is among the slowest" $?
 A=$(field revenue.total.minor <"$TMP/revenue.json"); eq "reload does not change revenue" "$(panel revenue | field revenue.total.minor)" "$A"
 
+# Compaction must not change any panel.
+answers() { for p in revenue funnel; do panel $p | field $p; echo; done; }
+compact() { # label, expected text
+  php artisan astrolab:compact >"$TMP/compact" 2>&1; check "$1: exit code" $?
+  grep -qE "$2" "$TMP/compact"; check "$1" $? "$(tr -s ' \n' ' ' <"$TMP/compact")"; }
+answers >"$TMP/before"; grep -q minor "$TMP/before" && grep -q identities "$TMP/before"; check "answers before compaction" $?
+compact "cli: compact" 'Compacted [1-9][0-9]* raw files? into [1-9][0-9]* parts?'
+[ -n "$(find storage/astrolab/events/parquet -name '*.parquet' -print -quit)" ]; check "parts are on disk" $?
+answers >"$TMP/after"; cmp "$TMP/before" "$TMP/after"; check "cli: compaction changes no answer" $?
+compact "cli: compact again" 'Nothing to compact'
+
 mv storage/astrolab/bin/astrolab "$TMP/engine"
 for p in revenue retention; do panel $p | grep -q engine_unavailable; check "engine gone: $p says engine_unavailable" $?; done
 mv "$TMP/engine" storage/astrolab/bin/astrolab
@@ -71,6 +83,9 @@ php artisan serve --no-reload --host=127.0.0.1 --port="$PORT" >"$TMP/serve2" 2>&
 for _ in $(seq 50); do curl -s -o /dev/null "$URL" && break; sleep 0.2; done
 panels daemon
 eq "daemon and cli agree on revenue" "$(field revenue.total.minor <"$TMP/revenue.json")" "$A"
+php artisan tinker --execute='Astrolab\Facades\Astrolab::track("e2e_ping"); Astrolab\Facades\Astrolab::flush();' >/dev/null 2>&1
+compact "daemon: compact" 'Compacted 1 raw file into 1 part \(1 row\)'
+answers >"$TMP/after"; cmp "$TMP/before" "$TMP/after"; check "daemon: compaction changes no answer" $?
 
 echo "application log:"; grep -oE '(ERROR|WARNING): .{0,160}' storage/logs/laravel.log | sort | uniq -c | head
 [ "$FAILS" = 0 ] && echo "DEMO E2E: OK" || { echo "DEMO E2E: $FAILS FAILED"; tail -n 5 "$TMP/daemon" "$TMP/serve2"; exit 1; }
