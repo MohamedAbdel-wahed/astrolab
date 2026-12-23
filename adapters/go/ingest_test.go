@@ -2,6 +2,7 @@ package astrolab_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -526,5 +527,55 @@ func TestTrackerOverTheCLISendsNDJSON(t *testing.T) {
 	if len(calls) != 1 || calls[0].Argv[0] != "ingest" || strings.Count(calls[0].Stdin, "\n") != 2 ||
 		!strings.HasPrefix(calls[0].Stdin, `{"event":"bulk",`) {
 		t.Errorf("calls = %+v", calls)
+	}
+}
+
+// rejecting answers every ingest as an engine that refused the events in entries.
+type rejecting []any
+
+func (r rejecting) Send(string, map[string]any) (*astrolab.Response, error) {
+	return &astrolab.Response{Result: map[string]any{"accepted": json.Number("1"), "rejected": []any(r)}, Transport: "cli"}, nil
+}
+
+func rejection(code any) map[string]any {
+	return map[string]any{"index": json.Number("0"), "error": map[string]any{
+		"code":    code,
+		"message": "SECRET message /var/lib/astrolab",
+		"details": map[string]any{"field": "SECRET-detail"},
+	}}
+}
+
+func TestFlushWarnsOncePerBatchAboutEventsTheEngineRejected(t *testing.T) {
+	log := &syncLogger{}
+	tracker := newTracker(t, astrolab.TrackerOptions{Log: log, Transport: rejecting{
+		rejection("money_must_be_minor_units"), rejection("spec_invalid"), rejection("money_must_be_minor_units"),
+		rejection("/etc/SECRET"), rejection(strings.Repeat("a", 65)), rejection("spec_invalid\n"), rejection(nil),
+		"not an object",
+	}})
+	if err := tracker.Track(context.Background(), "signup", astrolab.Props{"plan": "SECRET-value"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The batch was delivered: a rejection is not a failure of Flush.
+	if err := tracker.Flush(context.Background()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	want := "astrolab ingest: events were rejected by the engine (events=8 codes=money_must_be_minor_units,spec_invalid,unknown)"
+	if lines := log.all(); len(lines) != 1 || lines[0] != want {
+		t.Fatalf("logged %q, want one line %q", lines, want)
+	}
+}
+
+func TestFlushSaysNothingWhenTheEngineRejectedNothing(t *testing.T) {
+	log := &syncLogger{}
+	tracker := newTracker(t, astrolab.TrackerOptions{Log: log, Transport: rejecting{}})
+	if err := tracker.Track(context.Background(), "signup", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if lines := log.all(); len(lines) != 0 {
+		t.Fatalf("logged %q", lines)
 	}
 }
