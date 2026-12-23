@@ -158,7 +158,7 @@ Not available in Laravel Rust yet:
 
 - `.cached(600.seconds())` builds, but `get()` returns `cache_unsupported`.
 - Parquet and compressed export: `export_unsupported`.
-- `astrolab:aggregate` and `astrolab:prune`.
+- `astrolab:aggregate`.
 
 `export(filename)` writes under `storage.export_dir` by the same core rules as the engine. A file
 `output` is run with `export`; `get()` refuses it (`spec_invalid`).
@@ -174,10 +174,10 @@ Application::configure()
 
 The provider implements three of the documented methods. `config` discovers the
 `#[derive(Section)] AstrolabConfig`; `register` binds the client and the report list, registers the
-`astrolab:flush` tick and adds `astrolab:install`, `astrolab:doctor`, `astrolab:make-report` and
-`astrolab:compact`; `boot` resolves both bindings, so a bad report name or a duplicate stops the
+`astrolab:flush` tick and adds `astrolab:install`, `astrolab:doctor`, `astrolab:make-report`,
+`astrolab:compact` and `astrolab:prune` (`--dry-run`); `boot` resolves both bindings, so a bad report name or a duplicate stops the
 application. With `ASTROLAB_SCHEDULE=true`, `register` also schedules `astrolab:compact` daily at
-03:00 without overlapping.
+03:00 and `astrolab:prune`, which deletes data past retention, at 04:00, both without overlapping.
 
 ### Report discovery in Rust — two paths, and why
 
@@ -394,7 +394,7 @@ In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooB
 | `astrolab:make-report` | yes | yes | yes |
 | `astrolab:compact` | yes | yes; scheduled only with `ASTROLAB_SCHEDULE=true` | yes |
 | `astrolab:aggregate` | yes | **not yet** | yes |
-| `astrolab:prune` | yes | **not yet** | yes |
+| `astrolab:prune` | yes | yes; scheduled only with `ASTROLAB_SCHEDULE=true` | yes |
 | `astrolab:daemon` | yes | **not applicable** (in-process) | yes |
 | `astrolab:doctor` | yes | yes | yes |
 
