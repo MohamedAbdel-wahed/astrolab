@@ -1,12 +1,14 @@
 //! Source planning, effective-window pruning, projected batches and Polars lazy predicates.
 pub(crate) mod predicate;
 mod record;
+mod store;
 pub use record::Record;
 pub(crate) use record::json_bytes as record_bytes;
 
 use crate::{
     Error,
     clock::Clock,
+    compact::manifest::Part,
     config::{Config, LogParser, SourceConfig},
     error::{IoKind, LimitName},
     limits::{self, Limits},
@@ -20,8 +22,10 @@ use predicate::Diagnostics;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{Seek, SeekFrom},
     path::Path,
 };
+use store::Store;
 
 /// Maximum rows per lazy scan batch; byte reservations additionally bound wide records.
 pub const BATCH_ROWS: usize = 256;
@@ -33,9 +37,29 @@ pub enum Input {
     /// UTC `dt=YYYY-MM-DD` directories inside an already-contained directory.
     Partitioned(SourceDir),
 }
+/// One day, or the one flat directory.
 struct Partition {
-    dir: SourceDir,
-    files: Vec<String>,
+    /// Empty for a flat directory.
+    dt: String,
+    /// Absent when the day survives only in compacted parts.
+    dir: Option<SourceDir>,
+    /// In scan order: the order of the raw file names.
+    files: Vec<RawFile>,
+}
+/// One raw file and what was compacted out of it.
+struct RawFile {
+    name: String,
+    /// Whether the file was there when the query was planned.
+    listed: bool,
+    /// The writer of an `events-<writer_id>.ndjson` file, in a configured events store.
+    writer: Option<String>,
+    /// Committed parts, in commit order. They are read before the file.
+    parts: Vec<Part>,
+}
+/// Where the raw files are. `Partitioned(None)` is a store with no `events/raw` directory.
+enum Raw {
+    Flat(SourceDir),
+    Partitioned(Option<SourceDir>),
 }
 
 /// An immutable, validated source plan. No input row is read while constructing it.
@@ -58,28 +82,59 @@ pub struct Plan {
     pub(crate) source_config: SourceConfig,
     pub(crate) now: i64,
     partitions: Vec<Partition>,
+    store: Option<Store>,
 }
 
-/// Plans the configured source. Events use the raw layout written by `Ingestor`.
+/// Plans the configured source.
+///
+/// Events are the raw layout written by `Ingestor` together with the parts its compaction manifest
+/// lists. A store into which nothing has been ingested (`storage.root`, its `events/` or its
+/// `events/raw/` does not exist; ingest creates all three) is an empty store, not an error. A log
+/// source whose directory does not exist stays an error.
 pub fn build(spec: &Spec, config: &Config, clock: &dyn Clock) -> Result<Plan, Error> {
+    build_with_hook(spec, config, clock, &mut || {})
+}
+/// Test seam: runs `between` after the raw files are listed and before the manifest is loaded.
+#[doc(hidden)]
+pub fn build_with_hook(
+    spec: &Spec,
+    config: &Config,
+    clock: &dyn Clock,
+    between: &mut dyn FnMut(),
+) -> Result<Plan, Error> {
     let (name, sc) = source(spec, config)?;
-    let input = match sc {
-        SourceConfig::Logs { .. } => Input::Flat(SourceDir::open(config, name.as_str())?),
+    let (raw, root) = match sc {
+        SourceConfig::Logs { .. } => (Raw::Flat(SourceDir::open(config, name.as_str())?), None),
         SourceConfig::Events { .. } => {
-            let root = SourceDir::open_dir(name.clone(), Path::new(&config.storage.root), "*")?;
-            Input::Partitioned(root.child("events", "*")?.child("raw", "dt=*")?)
+            let root = Path::new(&config.storage.root);
+            (Raw::Partitioned(store::raw_root(&name, root)?), Some(root))
         }
         SourceConfig::Database { .. } => return Err(Error::AnalysisUnsupported),
     };
-    build_with_input(spec, config, clock, input)
+    plan(spec, config, clock, raw, root, between)
 }
 /// Plans an explicitly supplied, contained input directory using the source's configured parser.
-/// Useful for a caller with a preselected source snapshot, and for reproducible fixtures.
+/// Useful for a caller with a preselected source snapshot, and for reproducible fixtures. Only the
+/// files in `input` are read: compacted data belongs to the configured store, see [`build`].
 pub fn build_with_input(
     spec: &Spec,
     config: &Config,
     clock: &dyn Clock,
     input: Input,
+) -> Result<Plan, Error> {
+    let raw = match input {
+        Input::Flat(dir) => Raw::Flat(dir),
+        Input::Partitioned(dir) => Raw::Partitioned(Some(dir)),
+    };
+    plan(spec, config, clock, raw, None, &mut || {})
+}
+fn plan(
+    spec: &Spec,
+    config: &Config,
+    clock: &dyn Clock,
+    raw: Raw,
+    root: Option<&Path>,
+    between: &mut dyn FnMut(),
 ) -> Result<Plan, Error> {
     spec.validate()?;
     let (name, sc) = source(spec, config)?;
@@ -148,21 +203,27 @@ pub fn build_with_input(
             }
         }
     }
-    let mut partitions = Vec::new();
-    let mut add = |dir: SourceDir| -> Result<(), Error> {
-        if partitions.len() as u64 >= limits.max_partitions_scanned {
-            return Err(Error::LimitExceeded {
-                limit: LimitName::MaxPartitionsScanned,
-                value: limits.max_partitions_scanned,
-            });
+    let max_partitions = limits.max_partitions_scanned;
+    let too_many = || Error::LimitExceeded {
+        limit: LimitName::MaxPartitionsScanned,
+        value: max_partitions,
+    };
+    // Keyed by dt, so days iterate in name order; a flat directory is the one key "".
+    let mut days = BTreeMap::<String, Option<(SourceDir, Vec<String>)>>::new();
+    let mut add = |dt: String, dir: SourceDir| -> Result<(), Error> {
+        if days.len() as u64 >= max_partitions {
+            return Err(too_many());
         }
         let files = dir.list()?;
-        partitions.push(Partition { dir, files });
+        days.insert(dt, Some((dir, files)));
         Ok(())
     };
-    match input {
-        Input::Flat(dir) => add(dir)?,
-        Input::Partitioned(root) if time_field.as_str() == default_time => {
+    // Which days a manifest may add to the listing: those of the window, or any.
+    let mut wanted: Option<(String, String)> = None;
+    let mut any_day = false;
+    match raw {
+        Raw::Flat(dir) => add(String::new(), dir)?,
+        Raw::Partitioned(raw_dir) if time_field.as_str() == default_time => {
             let start = effective_window.from.micros().div_euclid(86_400_000_000);
             let end = effective_window
                 .to
@@ -175,34 +236,112 @@ pub fn build_with_input(
             } else {
                 (end - start + 1) as u64
             };
-            if count > limits.max_partitions_scanned {
-                return Err(Error::LimitExceeded {
-                    limit: LimitName::MaxPartitionsScanned,
-                    value: limits.max_partitions_scanned,
-                });
+            if count > max_partitions {
+                return Err(too_many());
             }
-            for day in start..=end {
-                let date = chrono::DateTime::from_timestamp(day * 86400, 0)
-                    .ok_or_else(time_error)?
-                    .date_naive();
-                match root.child(&format!("dt={date}"), "*.ndjson") {
-                    Ok(dir) => add(dir)?,
-                    Err(Error::IoError {
-                        kind: IoKind::NotFound,
-                        ..
-                    }) => {}
-                    Err(e) => return Err(e),
+            let date = |day: i64| {
+                chrono::DateTime::from_timestamp(day * 86400, 0)
+                    .map(|t| t.date_naive().to_string())
+                    .ok_or_else(time_error)
+            };
+            if count > 0 {
+                wanted = Some((date(start)?, date(end)?));
+            }
+            if let Some(raw_dir) = raw_dir {
+                for day in start..=end {
+                    let date = date(day)?;
+                    match raw_dir.child(&format!("dt={date}"), "*.ndjson") {
+                        Ok(dir) => add(date, dir)?,
+                        Err(Error::IoError {
+                            kind: IoKind::NotFound,
+                            ..
+                        }) => {}
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         }
-        Input::Partitioned(root) => {
-            for name in root.list()? {
-                if name.starts_with("dt=") {
-                    add(root.child(&name, "*.ndjson")?)?;
+        Raw::Partitioned(raw_dir) => {
+            any_day = true;
+            if let Some(raw_dir) = raw_dir {
+                for name in raw_dir.list()? {
+                    if let Some(dt) = name.strip_prefix("dt=") {
+                        add(dt.to_owned(), raw_dir.child(&name, "*.ndjson")?)?;
+                    }
                 }
             }
         }
     }
+    // Loaded once, and after the listing: see the `store` module docs.
+    between();
+    let store = root.map(Store::load).transpose()?;
+    let mut parts = BTreeMap::<(&str, &str), Vec<Part>>::new();
+    if let Some(store) = &store {
+        let selected = |dt: &str| {
+            any_day
+                || wanted
+                    .as_ref()
+                    .is_some_and(|(from, to)| (from.as_str()..=to.as_str()).contains(&dt))
+        };
+        let manifest = &store.manifest;
+        for part in manifest.parts.iter().filter(|p| selected(&p.dt)) {
+            parts
+                .entry((&part.dt, &part.writer_id))
+                .or_default()
+                .push(part.clone());
+        }
+        for dt in parts.keys().map(|(dt, _)| *dt).chain(
+            manifest
+                .raw
+                .iter()
+                .map(|c| c.dt.as_str())
+                .filter(|dt| selected(dt)),
+        ) {
+            days.entry(dt.to_owned()).or_default();
+        }
+        if days.len() as u64 > max_partitions {
+            return Err(too_many());
+        }
+    }
+    let partitions: Vec<Partition> = days
+        .into_iter()
+        .map(|(dt, listing)| {
+            let (dir, names) = match listing {
+                Some((dir, names)) => (Some(dir), names),
+                None => (None, Vec::new()),
+            };
+            let mut files = BTreeMap::new();
+            for name in names {
+                let writer = store.as_ref().and_then(|_| writer_of(&name));
+                let file = RawFile {
+                    name: name.clone(),
+                    listed: true,
+                    writer: writer.map(str::to_owned),
+                    parts: Vec::new(),
+                };
+                files.insert(name, file);
+            }
+            for ((_, writer), listed_parts) in parts.iter().filter(|((day, _), _)| *day == dt) {
+                // A writer whose raw file is gone keeps the place its file name had.
+                let name = format!("events-{writer}.ndjson");
+                files
+                    .entry(name.clone())
+                    .or_insert_with(|| RawFile {
+                        name,
+                        listed: false,
+                        writer: Some((*writer).to_owned()),
+                        parts: Vec::new(),
+                    })
+                    .parts = listed_parts.clone();
+            }
+            Partition {
+                dt,
+                dir,
+                files: files.into_values().collect(),
+            }
+        })
+        .collect();
+    drop(parts);
     let partitions_scanned = partitions.len() as u64;
     Ok(Plan {
         spec: spec.clone(),
@@ -216,7 +355,11 @@ pub fn build_with_input(
         source_config: sc.clone(),
         now,
         partitions,
+        store,
     })
+}
+fn writer_of(file: &str) -> Option<&str> {
+    file.strip_prefix("events-")?.strip_suffix(".ndjson")
 }
 fn source<'a>(spec: &Spec, c: &'a Config) -> Result<(Ident, &'a SourceConfig), Error> {
     let name = match &spec.source {
@@ -454,104 +597,44 @@ impl Plan {
             &mut Diagnostics,
         ) -> Result<(), Error>,
     ) -> Result<ParseStats, Error> {
-        let mut stats = ParseStats::default();
-        let mut batch = Vec::new();
-        let mut batch_bytes = 0;
         d.missing = self.fields.iter().map(|f| f.as_str().to_owned()).collect();
+        let mut scan = Scan {
+            plan: self,
+            budget,
+            d,
+            sink: &mut sink,
+            stats: ParseStats::default(),
+            batch: Vec::new(),
+            batch_bytes: 0,
+        };
         for partition in &self.partitions {
+            let part_dir = match &self.store {
+                Some(store) if partition.files.iter().any(|f| !f.parts.is_empty()) => {
+                    Some(store.part_dir(&partition.dt)?)
+                }
+                _ => None,
+            };
             for file in &partition.files {
-                budget.check()?;
-                let reader = partition.dir.open_file(file)?.into_file();
+                scan.budget.check()?;
                 let parser = Parser::new(&self.source_config)?;
-                let mut lines = LineReader::new(reader, self.limits.max_record_bytes);
-                loop {
-                    budget.check()?;
-                    match lines.next_line().map_err(|e| Error::IoError {
-                        source: self.source.clone(),
-                        kind: e.kind().into(),
-                    })? {
-                        None => break,
-                        Some(Line::TooLong) => {
-                            stats.skipped_lines += 1;
-                            stats.oversize_lines += 1;
-                        }
-                        Some(Line::Text(line)) => {
-                            if let Some(map) = parser.parse(line, &mut stats)? {
-                                stats.rows_scanned += 1;
-                                budget.rows(stats.rows_scanned)?;
-                                let ts = record::timestamp(&map, self.time_field.as_str());
-                                // A missing alternate timestamp cannot satisfy the range.
-                                let Some(ts) = ts else {
-                                    continue;
-                                };
-                                if ts < self.effective_window.from.micros()
-                                    || ts >= self.effective_window.to.micros()
-                                {
-                                    continue;
-                                }
-                                let fields = self
-                                    .fields
-                                    .iter()
-                                    .map(|f| {
-                                        (
-                                            f.as_str().to_owned(),
-                                            record::lookup(&map, f.as_str()).clone(),
-                                        )
-                                    })
-                                    .collect::<BTreeMap<_, _>>();
-                                for (f, v) in &fields {
-                                    if !v.is_null() {
-                                        d.missing.remove(f);
-                                    }
-                                }
-                                let row = Record {
-                                    timestamp: ts,
-                                    writer_id: map
-                                        .get("writer_id")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_owned(),
-                                    ingest_seq: map
-                                        .get("ingest_seq")
-                                        .and_then(Value::as_u64)
-                                        .unwrap_or(stats.rows_scanned),
-                                    fields,
-                                };
-                                // Reserve source batch, its JSON encoding and Arrow representation.
-                                let bytes = row.bytes().saturating_mul(4);
-                                budget.reserve(bytes)?;
-                                batch_bytes += bytes;
-                                batch.push(row);
-                                if batch.len() == BATCH_ROWS || batch_bytes >= 1_048_576 {
-                                    self.deliver(&mut batch, budget, d, &mut sink)?;
-                                    budget.release(batch_bytes);
-                                    batch_bytes = 0;
-                                }
-                            } else {
-                                stats.skipped_lines += 1;
-                            }
-                        }
+                if let Some(dir) = &part_dir {
+                    for part in &file.parts {
+                        scan.part(dir, part, &parser)?;
                     }
+                }
+                if let Some(dir) = partition.dir.as_ref().filter(|_| file.listed) {
+                    scan.file(dir, &partition.dt, file, &parser)?;
                 }
             }
         }
-        if !batch.is_empty() {
-            self.deliver(&mut batch, budget, d, &mut sink)?;
-            budget.release(batch_bytes);
-        }
-        budget.check()?;
-        Ok(stats)
+        scan.finish()
     }
     fn deliver(
         &self,
         batch: &mut Vec<Record>,
         budget: &mut crate::limits::runtime::Budget,
         d: &mut Diagnostics,
-        sink: &mut impl FnMut(
-            Vec<Record>,
-            &mut crate::limits::runtime::Budget,
-            &mut Diagnostics,
-        ) -> Result<(), Error>,
+        sink: &mut Sink<'_>,
     ) -> Result<(), Error> {
         budget.check()?;
         let selected = self
@@ -588,6 +671,145 @@ impl Plan {
         }
         sink(out, budget, &mut Diagnostics::default())?;
         budget.check()
+    }
+}
+type Sink<'a> = dyn FnMut(Vec<Record>, &mut crate::limits::runtime::Budget, &mut Diagnostics) -> Result<(), Error>
+    + 'a;
+/// The state of one pass over a plan: every record, whether it comes from a raw line or from a
+/// part, is counted, filtered by time, projected and batched here.
+struct Scan<'a, 'b> {
+    plan: &'a Plan,
+    budget: &'a mut crate::limits::runtime::Budget,
+    d: &'a mut Diagnostics,
+    sink: &'a mut Sink<'b>,
+    stats: ParseStats,
+    batch: Vec<Record>,
+    batch_bytes: u64,
+}
+impl Scan<'_, '_> {
+    /// Reads one part. Its lines were classified when they were compacted, all but the money
+    /// policy, which is applied here.
+    fn part(&mut self, dir: &SourceDir, part: &Part, parser: &Parser) -> Result<(), Error> {
+        let Parser::Events(parser) = parser else {
+            return Err(Error::AnalysisUnsupported);
+        };
+        let (rows, reserved) = store::read_part(dir, part, self.budget)?;
+        // The lines no row was made of, counted once per part.
+        self.stats.skipped_lines = self.stats.skipped_lines.saturating_add(part.skipped_lines);
+        self.stats.oversize_lines = self
+            .stats
+            .oversize_lines
+            .saturating_add(part.oversize_lines);
+        for row in rows {
+            self.budget.check()?;
+            let row = parser.admit(row, &mut self.stats)?;
+            self.record(row.map(record::event_map))?;
+        }
+        self.budget.release(reserved);
+        Ok(())
+    }
+    /// Reads a raw file from where its parts end.
+    fn file(
+        &mut self,
+        dir: &SourceDir,
+        dt: &str,
+        raw: &RawFile,
+        parser: &Parser,
+    ) -> Result<(), Error> {
+        let source = &self.plan.source;
+        let io = |e: std::io::Error| Error::IoError {
+            source: source.clone(),
+            kind: e.kind().into(),
+        };
+        // One descriptor for the fingerprint and the tail, so both see the same file.
+        let mut file = dir.open_file(&raw.name)?.into_file();
+        if let (Some(store), Some(writer)) = (&self.plan.store, &raw.writer) {
+            let offset = store.manifest.resume_offset_edges(writer, dt, &mut file)?;
+            file.seek(SeekFrom::Start(offset)).map_err(io)?;
+        }
+        let mut lines = LineReader::new(file, self.plan.limits.max_record_bytes);
+        loop {
+            self.budget.check()?;
+            match lines.next_line().map_err(io)? {
+                None => return Ok(()),
+                Some(Line::TooLong) => {
+                    self.stats.skipped_lines += 1;
+                    self.stats.oversize_lines += 1;
+                }
+                Some(Line::Text(line)) => {
+                    let map = parser.parse(line, &mut self.stats)?;
+                    self.record(map)?;
+                }
+            }
+        }
+    }
+    /// Takes one classified record; `None` is a skipped one.
+    fn record(&mut self, map: Option<Map<String, Value>>) -> Result<(), Error> {
+        let Some(map) = map else {
+            self.stats.skipped_lines += 1;
+            return Ok(());
+        };
+        let plan = self.plan;
+        self.stats.rows_scanned += 1;
+        self.budget.rows(self.stats.rows_scanned)?;
+        // A missing alternate timestamp cannot satisfy the range.
+        let Some(ts) = record::timestamp(&map, plan.time_field.as_str()) else {
+            return Ok(());
+        };
+        if ts < plan.effective_window.from.micros() || ts >= plan.effective_window.to.micros() {
+            return Ok(());
+        }
+        let fields = plan
+            .fields
+            .iter()
+            .map(|f| {
+                (
+                    f.as_str().to_owned(),
+                    record::lookup(&map, f.as_str()).clone(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (f, v) in &fields {
+            if !v.is_null() {
+                self.d.missing.remove(f);
+            }
+        }
+        let row = Record {
+            timestamp: ts,
+            writer_id: map
+                .get("writer_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            ingest_seq: map
+                .get("ingest_seq")
+                .and_then(Value::as_u64)
+                .unwrap_or(self.stats.rows_scanned),
+            fields,
+        };
+        // Reserve source batch, its JSON encoding and Arrow representation.
+        let bytes = row.bytes().saturating_mul(4);
+        self.budget.reserve(bytes)?;
+        self.batch_bytes += bytes;
+        self.batch.push(row);
+        if self.batch.len() == BATCH_ROWS || self.batch_bytes >= 1_048_576 {
+            self.flush()?;
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), Error> {
+        self.plan
+            .deliver(&mut self.batch, self.budget, self.d, self.sink)?;
+        self.budget.release(self.batch_bytes);
+        self.batch_bytes = 0;
+        Ok(())
+    }
+    fn finish(mut self) -> Result<ParseStats, Error> {
+        if !self.batch.is_empty() {
+            self.flush()?;
+        }
+        self.budget.check()?;
+        Ok(self.stats)
     }
 }
 fn compile_filter<'a>(f: &'a Filter, leaves: &mut Vec<&'a FilterLeaf>) -> Expr {
