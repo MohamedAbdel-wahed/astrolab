@@ -289,6 +289,8 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 | `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config, create storage, write `astrolab.toml`, check the binary |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
+| `astrolab:compact` | Compact raw event files into Parquet |
+| `astrolab:prune` `[--dry-run]` | Delete data past retention |
 | `astrolab:doctor` | Check binary, config file, storage, socket, sources, limits, reports and schedule |
 
 `astrolab:compact` compacts the raw event files into Parquet parts and prints what it did: raw
@@ -297,14 +299,26 @@ do and non-zero if another compaction is running. It may take minutes, so the ad
 `engine.maintenance_timeout_ms` (default one hour) instead of the query timeout. Compaction keeps
 the raw files.
 
-`astrolab:aggregate` and `astrolab:prune` are registered but **do not work** yet: the engine answers
+`astrolab:prune` **deletes data**: raw event files older than `storage.retention_days_raw` and
+Parquet parts older than `storage.retention_days_parquet`. `--dry-run` reports the same counts and
+changes nothing, over the daemon and the CLI alike. A raw file that is not fully compacted, has
+changed, or is busy is kept and counted in the output, so run `astrolab:compact` first. It waits
+`engine.maintenance_timeout_ms` too, and fails with `compaction_locked` while a compaction runs.
+
+The engine reads the retention from `astrolab.toml`. After changing it, run
+`php artisan astrolab:install --engine-config`, then check with `--dry-run`. If `astrolab.toml` was
+never written, the engine does not see your PHP config and may apply its own defaults.
+
+`astrolab:aggregate` is registered but **does not work** yet: the engine answers
 `not_implemented`.
 
-`schedule.enabled` is off by default because it schedules compact daily **and** aggregate hourly.
-To schedule only compaction, add this to `routes/console.php`:
+`schedule.enabled` is off by default. When it is on, the package schedules `astrolab:compact` daily
+at `schedule.compact_at` (`03:00`) and `astrolab:prune` daily at `schedule.prune_at` (`04:00`),
+neither overlapping itself. To schedule them yourself instead, add this to `routes/console.php`:
 
 ```php
-Schedule::command('astrolab:compact')->daily()->withoutOverlapping();
+Schedule::command('astrolab:compact')->dailyAt('03:00')->withoutOverlapping();
+Schedule::command('astrolab:prune')->dailyAt('04:00')->withoutOverlapping();
 ```
 
 ## Errors
@@ -384,7 +398,7 @@ with 8 children each.
 
 ## What does not work yet
 
-- `astrolab:aggregate`, `astrolab:prune`. Raw event files are never deleted, so watch your disk.
+- `astrolab:aggregate`.
 - Result caching.
 - Retention queries, `anyOrder()` funnels.
 - Parquet export and export compression.

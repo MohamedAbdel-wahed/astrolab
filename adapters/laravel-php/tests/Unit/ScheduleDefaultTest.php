@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Astrolab\Tests\Support\ShippedConfigTestCase;
 use Illuminate\Console\Scheduling\Schedule;
 
-/** The schedule includes aggregate, which the engine does not implement: nothing is scheduled unasked. */
+/** The schedule deletes old data (prune): nothing is scheduled unasked. */
 uses(ShippedConfigTestCase::class);
 
 function astrolabSchedule(): array

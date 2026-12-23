@@ -243,7 +243,7 @@ it('doctor does not warn about a schedule that is off', function () {
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain('which the engine does not implement yet')
+        ->expectsOutputToContain('nothing is compacted or pruned')
         ->doesntExpectOutputToContain('schedule astrolab:compact');
 });
 
@@ -288,7 +288,7 @@ it('registers the commands and the schedule', function () {
     }
 
     $scheduled = array_map(fn ($e) => $e->command, app(Schedule::class)->events());
-    expect(implode(' ', $scheduled))->toContain('astrolab:compact')->toContain('astrolab:aggregate');
+    expect(implode(' ', $scheduled))->toContain('astrolab:compact')->toContain('astrolab:prune')->not->toContain('astrolab:aggregate');
 });
 
 it('publishes config/astrolab.php under the astrolab-config tag', function () {

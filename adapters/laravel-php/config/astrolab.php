@@ -141,11 +141,11 @@ return [
 
     // ─── Scheduler and queue ────────────────────────────────────────────────────────────────
     'schedule' => [
-        // Off by default: it schedules compact daily AND aggregate hourly, and the engine does not
-        // implement aggregate yet (not_implemented). Compaction works: to run only that, schedule
-        // `astrolab:compact` yourself, with withoutOverlapping().
+        // Off by default. When on: compact daily at compact_at, then prune daily at prune_at. Prune
+        // DELETES data past storage.retention_days_*: check with `astrolab:prune --dry-run` first.
         'enabled' => false,
         'compact_at' => '03:00',
+        'prune_at' => '04:00',
     ],
 
     'queue' => [

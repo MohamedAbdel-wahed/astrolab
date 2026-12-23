@@ -22,7 +22,7 @@ abstract class MaintenanceCommand extends Command
     public function handle(Transport $transport): int
     {
         try {
-            $response = $transport->send($this->op(), []);
+            $response = $transport->send($this->op(), $this->payload());
         } catch (CompactionLocked $e) {
             $this->components->error(sprintf('Another compaction is running [%s]. Nothing was changed; run it again later.', $e->errorCode()));
 
@@ -40,6 +40,16 @@ abstract class MaintenanceCommand extends Command
         $this->report($response->result);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The request's arguments. The same array goes to whichever transport answers.
+     *
+     * @return array<string, mixed>
+     */
+    protected function payload(): array
+    {
+        return [];
     }
 
     /**

@@ -147,7 +147,10 @@ final class AstrolabServiceProvider extends ServiceProvider
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $at = (string) $this->app['config']->get('astrolab.schedule.compact_at', '03:00');
             $schedule->command('astrolab:compact')->dailyAt($at)->withoutOverlapping();
-            $schedule->command('astrolab:aggregate')->hourly()->withoutOverlapping();
+            // After compaction: prune keeps any raw file that is not fully compacted. Aggregate is
+            // left out while the engine does not implement it.
+            $pruneAt = (string) $this->app['config']->get('astrolab.schedule.prune_at', '04:00');
+            $schedule->command('astrolab:prune')->dailyAt($pruneAt)->withoutOverlapping();
         });
     }
 }

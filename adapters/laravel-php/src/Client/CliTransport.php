@@ -111,7 +111,9 @@ final class CliTransport implements Transport
             'query', 'export' => [['query', '--format', 'json'], Json::encode($payload)],
             // One NDJSON line per event; one process per FLUSH, never per event.
             'ingest' => [['ingest'], $this->ndjson($payload)],
-            'compact', 'aggregate', 'prune' => [[$op], ''],
+            'compact', 'aggregate' => [[$op], ''],
+            // Anything but an absent or false dry_run asks for a dry run: the doubt never deletes.
+            'prune' => [empty($payload['dry_run']) ? ['prune'] : ['prune', '--dry-run'], ''],
             'ping', 'version' => [['version', '--format', 'json'], ''],
             default => throw new ProtocolError(sprintf('Unknown op "%s".', $op)),
         };
