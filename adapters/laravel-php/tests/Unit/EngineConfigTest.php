@@ -23,7 +23,7 @@ const ENGINE_KEYS = [
     'limits.max_record_bytes', 'limits.max_distinct_states', 'limits.max_partitions_scanned',
     'limits.max_response_bytes',
     'ingest.flush', 'ingest.max_properties', 'ingest.max_value_bytes', 'ingest.max_event_bytes',
-    'ingest.on_oversize', 'ingest.writer_id', 'ingest.allowlist.*',
+    'ingest.on_oversize', 'ingest.writer_id', 'ingest.allowlist', 'ingest.allowlist.*',
     'ingest.privacy.ip_strategy', 'ingest.privacy.hash_key_env', 'ingest.privacy.redact_emails',
     'ingest.privacy.redact_phones',
     'security.source', 'security.failed_logins.outcome_field', 'security.failed_logins.failed_value',
@@ -183,8 +183,8 @@ it('writes money, endpoint rules and a field map in the engine\'s own shape', fu
         ->and($toml)->toContain('queryable = []')
         ->and($toml)->toContain('tables')
         ->and($toml)->toContain('orders = ["id", "amount"]')
-        // an empty allowlist is written as no table at all, not as an empty one
-        ->and($toml)->not->toContain('[ingest.allowlist]');
+        // an empty allowlist is still written, so the engine never substitutes a default of its own
+        ->and($toml)->toContain("[ingest.allowlist]\n\n[ingest.privacy]");
 });
 
 it('writes an allowlist and keeps every limit an exact integer', function () {

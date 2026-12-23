@@ -45,6 +45,10 @@ final class Toml
             if ($value === null) {
                 continue;                 // an unset option is an absent key, not an empty one
             }
+            if ($value instanceof \stdClass) {
+                $nested[$name] = (array) $value;  // a table even when empty, never `key = []`
+                continue;
+            }
             if (is_array($value) && ! self::isScalarList($value)) {
                 $nested[$name] = $value;  // a table, or an array of tables
                 continue;

@@ -185,13 +185,7 @@ impl Default for Ingest {
             max_event_bytes: 8192,
             on_oversize: OnOversize::TruncateAndWarn,
             writer_id: "web-1".into(),
-            allowlist: BTreeMap::from([(
-                Ident::new("order_paid").expect("documented identifier is valid"),
-                ["amount", "city", "user_id"]
-                    .into_iter()
-                    .map(|name| Ident::new(name).expect("documented identifier is valid"))
-                    .collect(),
-            )]),
+            allowlist: BTreeMap::new(),
             privacy: Privacy::default(),
         }
     }

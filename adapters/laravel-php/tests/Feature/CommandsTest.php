@@ -238,6 +238,25 @@ it('doctor FAILS when storage sits under the public directory', function () {
     }
 });
 
+it('doctor does not warn about a schedule that is off', function () {
+    config(['astrolab.schedule.enabled' => false]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('off, the default until the engine supports compaction')
+        ->doesntExpectOutputToContain('schedule astrolab:compact');
+});
+
+it('doctor never advises --force for a stale engine config', function () {
+    $this->artisan('astrolab:install', ['--engine-config' => true])->assertSuccessful();
+    config(['astrolab.limits.timeout_ms' => 4321]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain('--engine-config')
+        ->doesntExpectOutputToContain('--force');
+});
+
 it('doctor names both classes of a report collision', function () {
     config(['astrolab.reports.path' => __DIR__.'/../Fixtures/ReportsCollision']);
     app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);

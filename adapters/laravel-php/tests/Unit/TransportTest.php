@@ -6,6 +6,7 @@ use Astrolab\Client\AutoTransport;
 use Astrolab\Client\CliTransport;
 use Astrolab\Client\Protocol;
 use Astrolab\Client\SocketTransport;
+use Astrolab\Exceptions\EngineError;
 use Astrolab\Exceptions\EngineUnavailable;
 use Astrolab\Exceptions\LimitExceeded;
 use Astrolab\Exceptions\PathRefused;
@@ -28,6 +29,9 @@ afterEach(function () {
     putenv('FAKE_ENGINE_ERROR');
     putenv('FAKE_ENGINE_SLEEP');
     putenv('FAKE_ENGINE_VERSION');
+    foreach (['CRASH', 'ERROR_PADDING', 'STDERR_NOISE', 'STDERR_BEFORE', 'STDERR_AFTER'] as $var) {
+        putenv('FAKE_ENGINE_'.$var);
+    }
 });
 
 // ---- framing ----------------------------------------------------------------------------------
@@ -233,6 +237,63 @@ it('maps an engine error printed with a non-zero exit by code', function () {
     } catch (PathRefused $e) {
         expect($e->source())->toBe('nginx')->and($e->reason())->toBe('symlink');
     }
+});
+
+it('finds the error envelope among log lines on stderr', function () {
+    $binary = Engine::installCli(Engine::dir());
+    putenv('FAKE_ENGINE_ERROR=path_refused');
+    putenv("FAKE_ENGINE_STDERR_BEFORE=warn: opening /srv/secret/app\n{\"level\":\"warn\"}\n");
+    putenv("FAKE_ENGINE_STDERR_AFTER={\"level\":\"info\"}\ninfo: done with /srv/secret/app\n");
+    // Far more than any tail the transport keeps: the envelope is still at the end.
+    putenv('FAKE_ENGINE_STDERR_NOISE=1000000');
+
+    try {
+        (new CliTransport($binary))->send('query', sampleSpec());
+        $this->fail('expected PathRefused');
+    } catch (PathRefused $e) {
+        expect($e->getMessage())->toBe('engine said no');
+    }
+});
+
+it('maps a usage failure (exit 2) by code', function () {
+    $binary = Engine::installCli(Engine::dir());
+    putenv('FAKE_ENGINE_ERROR=usage_error');
+
+    try {
+        (new CliTransport($binary))->send('query', sampleSpec());
+        $this->fail('expected EngineError');
+    } catch (EngineError $e) {
+        expect($e->errorCode())->toBe('usage_error');
+    }
+});
+
+it('never puts stderr text that is not an envelope into an exception message', function () {
+    $binary = Engine::installCli(Engine::dir());
+    putenv('FAKE_ENGINE_CRASH=thread panicked at /srv/secret/app: {"error":"/srv/secret/app"}');
+
+    try {
+        (new CliTransport($binary))->send('query', sampleSpec());
+        $this->fail('expected EngineUnavailable');
+    } catch (EngineUnavailable $e) {
+        expect($e->getMessage())->toBe('The Astrolab engine exited with status 1.');
+    }
+});
+
+it('bounds how much of stderr it keeps: an envelope larger than the bound is not read', function () {
+    $binary = Engine::installCli(Engine::dir());
+    putenv('FAKE_ENGINE_ERROR=path_refused');
+    putenv('FAKE_ENGINE_ERROR_PADDING=100000');
+
+    expect(fn () => (new CliTransport($binary))->send('query', sampleSpec()))->toThrow(EngineUnavailable::class);
+});
+
+it('reports a real engine error in auto mode as itself, not as unavailability', function () {
+    $dir = Engine::dir();
+    putenv('FAKE_ENGINE_ERROR=path_refused');
+
+    $auto = new AutoTransport(new SocketTransport($dir.'/none.sock'), new CliTransport(Engine::installCli($dir)));
+
+    expect(fn () => $auto->send('query', sampleSpec()))->toThrow(PathRefused::class);
 });
 
 it('reports a missing or non-executable binary as EngineUnavailable', function () {

@@ -131,7 +131,7 @@ final class Astrolab implements AstrolabClient
         try {
             foreach ($this->chunks($events) as $chunk) {
                 try {
-                    $this->transport->send('ingest', ['events' => $chunk]);
+                    $this->reportRejected($this->transport->send('ingest', ['events' => $chunk])->result);
                 } catch (Throwable $e) {
                     $this->warn('batch dropped: '.$this->describe($e), count($chunk));
                 }
@@ -155,6 +155,11 @@ final class Astrolab implements AstrolabClient
         $size = 0;
 
         foreach ($events as $event) {
+            // The core takes a map. PHP would write an empty (or 0..n keyed) array as a JSON list.
+            if (array_is_list($event['properties'])) {
+                $event['properties'] = (object) $event['properties'];
+            }
+
             try {
                 $bytes = strlen(Json::encode($event)) + 1;
             } catch (AstrolabException) {
@@ -181,6 +186,28 @@ final class Astrolab implements AstrolabClient
         }
     }
 
+    /**
+     * One warning per batch for what the engine refused. Only codes are read from the report: its
+     * messages and details are never logged.
+     *
+     * @param  array<mixed>  $report  The engine's ingest result.
+     */
+    private function reportRejected(array $report): void
+    {
+        $rejected = $report['rejected'] ?? null;
+        if (! is_array($rejected) || $rejected === []) {
+            return;
+        }
+
+        $codes = [];
+        foreach ($rejected as $entry) {
+            $code = $entry['error']['code'] ?? null;
+            $codes[] = is_string($code) && preg_match('/^[a-z_]{1,64}$/D', $code) === 1 ? $code : 'unknown';
+        }
+
+        $this->warn('events were rejected by the engine', count($rejected), ['codes' => array_values(array_unique($codes))]);
+    }
+
     private function describe(Throwable $e): string
     {
         // Class and code only: a message can carry paths, and nothing here may carry event data.
@@ -189,10 +216,18 @@ final class Astrolab implements AstrolabClient
             : $e::class;
     }
 
-    /** Counts and codes only: event contents are never logged, they may be PII. */
-    private function warn(string $message, int $events): void
+    /**
+     * Counts and codes only: event contents are never logged, they may be PII.
+     *
+     * @param  array<string, list<string>>  $context
+     */
+    private function warn(string $message, int $events, array $context = []): void
     {
-        $this->logger?->warning('Astrolab ingest: '.$message, ['events' => $events]);
+        try {
+            $this->logger?->warning('Astrolab ingest: '.$message, ['events' => $events] + $context);
+        } catch (Throwable) {
+            // A broken log channel must not break the request, and there is nowhere left to say so.
+        }
     }
 
     public function pendingCount(): int
