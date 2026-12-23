@@ -560,15 +560,6 @@ fn a_root_without_events_or_without_raw_is_an_empty_store() {
 }
 
 #[test]
-fn retention_on_an_empty_store_still_needs_its_index() {
-    let store = Store::new();
-    let spec = spec::from_slice(&serde_json::to_vec(&queries()[4]).unwrap()).unwrap();
-    let plan = plan::build(&spec, &store.config, &FixedClock::parse(NOW).unwrap()).unwrap();
-    let error = exec::execute(&plan, CancellationToken::default(), None).unwrap_err();
-    assert_eq!(error.code(), "first_seen_unavailable");
-}
-
-#[test]
 fn pruned_raw_directory_reads_the_parts() {
     let store = Store::new();
     two_lines(&store, 1);

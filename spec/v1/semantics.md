@@ -514,6 +514,10 @@ An identity is retained on day *N* if it has a qualifying `return_event` at any 
 calendar day. Because the days are calendar days in a named zone, a day may be 23 or 25 hours long
 across a DST transition; that is correct.
 
+**Return events.** The query's `filter` applies to return events as it does to cohort events. When
+`return_event` is omitted it is the cohort event, and the occurrence that made an identity a member
+is itself a return on day 0.
+
 **Look-ahead.** `time.from` and `time.to` bound the cohorts, not the days they are followed for.
 Events are read past `time.to` up to the end of the day `time.to` falls in (the last instant before
 it) plus the largest offset, capped at now, and `meta.effective_window` reports that range.

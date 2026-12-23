@@ -185,8 +185,10 @@ Astrolab::retention('user_signed_up')
     ->get();
 ```
 
-The query builds, but **the engine cannot run it yet**: it answers `first_seen_unavailable`,
-because it has no first-seen index. `weeks()` and `months()` offsets are also not supported.
+An identity joins the cohort of its first-ever `user_signed_up`, even when that was before
+`between()`: then it is not a new member. `cohort_size` leaves out identities whose day has not
+fully passed yet (`censored`). It works with or without compaction. `weeks()` and `months()` offsets
+are not supported.
 
 ### Threshold
 

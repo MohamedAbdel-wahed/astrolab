@@ -42,7 +42,7 @@ panel() { # name -> JSON of one deferred panel, as the browser asks for it
 field() { php -r '$v = json_decode(stream_get_contents(STDIN), true)["props"] ?? []; foreach (explode(".", $argv[1]) as $k) { $v = $v[$k] ?? null; } echo is_array($v) ? json_encode($v) : $v;' "$1"; }
 panels() { # label
   local want
-  for p in revenue:ok funnel:ok endpoints:ok retention:error; do
+  for p in revenue:ok funnel:ok endpoints:ok retention:ok; do
     want=${p#*:}; panel "${p%:*}" >"$TMP/${p%:*}.json"; eq "$1: ${p%:*}" "$(field "${p%:*}.status" <"$TMP/${p%:*}.json")" "$want"; done; }
 
 php artisan serve --host=127.0.0.1 --port="$PORT" >"$TMP/serve" 2>&1 & PIDS+=($!)
@@ -54,12 +54,12 @@ echo "revenue: $(field revenue.total <"$TMP/revenue.json") from $(field revenue.
 echo "funnel: $(field funnel.steps <"$TMP/funnel.json")"
 echo "endpoints: $(field endpoints <"$TMP/endpoints.json" | cut -c1-600)"
 echo "retention: $(field retention <"$TMP/retention.json")"
-grep -q first_seen_unavailable "$TMP/retention.json"; check "retention says first_seen_unavailable" $?
+grep -qE '"returned":[1-9]' "$TMP/retention.json"; check "retention has customers who came back" $?
 [ "$(field endpoints <"$TMP/endpoints.json" | grep -oE '/[a-z/]+callback' | tr -d '\\' | head -1)" = /api/payments/callback ] || grep -q callback "$TMP/endpoints.json"; check "payment callback is among the slowest" $?
 A=$(field revenue.total.minor <"$TMP/revenue.json"); eq "reload does not change revenue" "$(panel revenue | field revenue.total.minor)" "$A"
 
 # Compaction must not change any panel.
-answers() { for p in revenue funnel; do panel $p | field $p; echo; done; }
+answers() { for p in revenue funnel retention; do panel $p | field $p; echo; done; }
 compact() { # label, expected text
   php artisan astrolab:compact >"$TMP/compact" 2>&1; check "$1: exit code" $?
   grep -qE "$2" "$TMP/compact"; check "$1" $? "$(tr -s ' \n' ' ' <"$TMP/compact")"; }

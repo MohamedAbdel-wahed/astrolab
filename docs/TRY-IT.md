@@ -92,9 +92,9 @@ guests in only when `APP_ENV=local`; anywhere else the page answers 403.
    time) is very small or missing.
 3. **Funnel.** Four steps, each smaller than the one before: roughly two thirds add to cart and
    one third pay.
-4. **Retention.** Must show **"Retention is not available yet"** with the code
-   `first_seen_unavailable`. This is correct: the engine has no `first_seen` index yet. A table of
-   zeros, or an empty panel, would be a bug.
+4. **Retention.** One row per week of sign-ups, and the share that paid again 7, 14, 21 and 28 days
+   later. The newest weeks show a dash where not enough days have passed. It must look the same
+   before and after `php artisan astrolab:compact`.
 5. **Slowest endpoints.** `/api/payments/callback` first, then `/checkout` and `/search`. Product
    pages appear once as `/products/:id`, not once per product. `/build/app.js` is inside
    `(other)`.

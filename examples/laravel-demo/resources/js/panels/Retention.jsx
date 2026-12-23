@@ -19,7 +19,7 @@ export default function Retention({ offsets, cohorts }) {
                     {cohorts.map((cohort) => (
                         <tr key={cohort.week}>
                             <th scope="row">{cohort.week.slice(5)}</th>
-                            <td>{cohort.size}</td>
+                            <td title={cohort.size ? undefined : 'Not enough time has passed'}>{cohort.size || '–'}</td>
                             {offsets.map((offset) => {
                                 const cell = cohort.cells.find((c) => c.offset === offset);
                                 if (!cell || cell.censored || cell.rate === null) {
