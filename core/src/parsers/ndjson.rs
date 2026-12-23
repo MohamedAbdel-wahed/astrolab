@@ -90,7 +90,29 @@ impl NdjsonParser {
             },
             Some(_) => return Ok(None),
         };
-        match self.money.check(&mut obj)? {
+        self.admit(
+            EventRecord {
+                ts,
+                event,
+                user_id,
+                session_id,
+                anon_id,
+                writer_id,
+                ingest_seq,
+                props: obj,
+            },
+            stats,
+        )
+    }
+
+    /// The rules for a line that has parsed as an event: the money policy. Also for events read
+    /// back from compacted parts, which are stored without it.
+    pub(crate) fn admit(
+        &self,
+        mut record: EventRecord,
+        stats: &mut ParseStats,
+    ) -> Result<Option<EventRecord>, Error> {
+        match self.money.check(&mut record.props)? {
             MoneyCheck::Clean => {}
             MoneyCheck::Nulled(n) => stats.money_nulled += u64::from(n),
             MoneyCheck::Skip => {
@@ -98,16 +120,7 @@ impl NdjsonParser {
                 return Ok(None);
             }
         }
-        Ok(Some(EventRecord {
-            ts,
-            event,
-            user_id,
-            session_id,
-            anon_id,
-            writer_id,
-            ingest_seq,
-            props: obj,
-        }))
+        Ok(Some(record))
     }
 }
 
