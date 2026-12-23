@@ -49,6 +49,8 @@ final class InstallCommand extends Command
             Quiet::call(static fn () => chmod($dir, $mode));
         }
 
+        $this->keepOutOfGit($settings, [...$dirs, $settings->binary(), $settings->configPath()]);
+
         if ($this->isUnderPublic($root)) {
             $this->components->error('storage.root resolves under the public directory. Move it: it holds raw event data.');
             $failed = true;
@@ -60,6 +62,30 @@ final class InstallCommand extends Command
         $failed = ! $this->verifyBinary($settings) || $failed;
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * storage/astrolab holds the engine binary and raw data, which a fresh application's git would
+     * commit. A `.gitignore` there stops that; one that exists is never touched, and nothing is
+     * written when no configured path is in that directory.
+     *
+     * @param  list<string>  $paths  what is configured
+     */
+    private function keepOutOfGit(Settings $settings, array $paths): void
+    {
+        $home = $settings->path('storage/astrolab');
+        if (! is_dir($home) || array_filter($paths, fn (string $path): bool => $this->isWithin($home, $path)) === []) {
+            return;
+        }
+        $file = $home.'/.gitignore';
+        // Mode x: only if there is nothing under that name.
+        $handle = Quiet::call(static fn () => fopen($file, 'x'));
+        if (is_resource($handle)) {
+            fwrite($handle, "*\n!.gitignore\n");
+            fclose($handle);
+        } elseif (! file_exists($file)) {
+            $this->components->warn('Could not write storage/astrolab/.gitignore: keep that directory out of git.');
+        }
     }
 
     /**

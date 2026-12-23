@@ -71,7 +71,7 @@ The provider registers these:
 
 | Command | What it does |
 |---|---|
-| `astrolab:install` | Creates the storage and export directories with `storage.dir_mode`, prints the `.env` keys and a `with_config` snippet. Publishes nothing. |
+| `astrolab:install` | Creates the storage and export directories with `storage.dir_mode`, prints the `.env` keys and a `with_config` snippet. Publishes nothing. Puts a `.gitignore` in `storage/astrolab`, if there is none, so its data is not committed. |
 | `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
 | `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
 | `astrolab:compact` | Moves raw events into Parquet parts and says what it did. Succeeds when there is nothing to do; fails when another compaction is running. On `SIGINT` or `SIGTERM` it stops at a safe point, keeps what it committed and exits 130. |

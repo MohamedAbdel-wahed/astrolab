@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.laravel.com/console"
@@ -19,7 +20,9 @@ import (
 type installation struct {
 	settings *Settings
 	public   string
-	env      func(name string, fallback ...string) string
+	// home is storage/astrolab under the application's root.
+	home string
+	env  func(name string, fallback ...string) string
 }
 
 type installCommand struct {
@@ -56,6 +59,9 @@ func (c *installCommand) Run(_ context.Context, out *console.Console) error {
 			fail("Could not create a storage directory.")
 		}
 	}
+	if !keepOutOfGit(c.install.home, append(dirs, s.Binary, s.EngineConfig)...) {
+		out.Warn("Could not write storage/astrolab/.gitignore: keep that directory out of git.")
+	}
 	if isUnder(public, s.Root) {
 		fail("The storage root resolves under the public directory. Move it: it holds raw event data.")
 	}
@@ -90,6 +96,26 @@ func (c *installCommand) Run(_ context.Context, out *console.Console) error {
 		return console.Exit(1)
 	}
 	return nil
+}
+
+// keepOutOfGit puts a .gitignore in home, which holds the engine binary and raw data that a fresh
+// application's git would commit. An existing one is never touched, and nothing is written when
+// none of the configured paths is in home. It reports false if it should have written and could not.
+func keepOutOfGit(home string, paths ...string) bool {
+	info, err := os.Stat(home)
+	if err != nil || !info.IsDir() || !slices.ContainsFunc(paths, func(path string) bool { return within(home, path) }) {
+		return true
+	}
+	// O_EXCL: only if there is nothing under that name.
+	file, err := os.OpenFile(filepath.Join(home, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	_, writeErr := file.WriteString("*\n!.gitignore\n")
+	return errors.Join(writeErr, file.Close()) == nil
 }
 
 // writeFile replaces path through a temporary file in the same directory, so a reader never sees

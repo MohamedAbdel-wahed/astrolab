@@ -2,6 +2,7 @@ package astrolab
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -65,7 +66,10 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	app.Services(tracker)
 	app.Ticks(laravel.Tick{Name: flushTick, Every: s.FlushInterval, Run: tracker.Flush, RunOnShutdown: true})
 
-	install := &installation{settings: s, public: app.Config().App.PublicPath(), env: app.Env().String}
+	install := &installation{
+		settings: s, public: app.Config().App.PublicPath(), env: app.Env().String,
+		home: filepath.Join(app.Config().App.BasePath, "storage", "astrolab"),
+	}
 	app.Commands(
 		&installCommand{install: install},
 		&makeReportCommand{install: install},

@@ -74,6 +74,43 @@ func mode(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
+func TestInstallKeepsStorageOutOfGit(t *testing.T) {
+	base := t.TempDir()
+	binary := engineScript(t, base, "exit 0")
+	client := appIn(t, base, &wire{}, map[string]string{"ASTROLAB_BINARY_SHA256": sum(t, binary)})
+	ignore := filepath.Join(base, "storage", "astrolab", ".gitignore")
+
+	client.Command("astrolab:install").AssertSuccessful()
+	if got := read(t, ignore); got != "*\n!.gitignore\n" {
+		t.Errorf(".gitignore: %q", got)
+	}
+	if err := os.WriteFile(ignore, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client.Command("astrolab:install").AssertSuccessful()
+	if got := read(t, ignore); got != "mine\n" {
+		t.Errorf(".gitignore was overwritten: %q", got)
+	}
+}
+
+func TestInstallWritesNoGitignoreForDataElsewhere(t *testing.T) {
+	base := t.TempDir()
+	binary := engineScript(t, t.TempDir(), "exit 0")
+	home := filepath.Join(base, "storage", "astrolab")
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "data")
+	client := appIn(t, base, &wire{}, map[string]string{
+		"ASTROLAB_STORAGE": elsewhere, "ASTROLAB_BINARY": binary, "ASTROLAB_BINARY_SHA256": sum(t, binary),
+	})
+
+	client.Command("astrolab:install").AssertSuccessful()
+	if _, err := os.Stat(filepath.Join(home, ".gitignore")); !os.IsNotExist(err) {
+		t.Errorf(".gitignore: %v", err)
+	}
+}
+
 func TestInstallWritesTheEngineConfigurationAndStorage(t *testing.T) {
 	base := t.TempDir()
 	binary := engineScript(t, base, "exit 0")

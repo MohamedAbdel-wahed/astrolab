@@ -139,6 +139,43 @@ async fn install_creates_the_directories_with_the_configured_mode() {
 }
 
 #[laravel::test]
+async fn install_keeps_storage_out_of_git_and_never_overwrites_the_gitignore() {
+    let base = Base::new();
+    let app = base.app(local_sources);
+    let ignore = base.path("storage/astrolab/.gitignore");
+
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), "*\n!.gitignore\n");
+
+    fs::write(&ignore, "mine\n").unwrap();
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
+
+    // The file changes nothing for the commands that read or delete under the storage root.
+    fs::create_dir_all(base.path("storage/logs")).unwrap();
+    for command in ["astrolab:compact", "astrolab:prune", "astrolab:doctor"] {
+        let (code, text) = run(&app, command).await;
+        assert_eq!(code, 0, "{command}: {text}");
+    }
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
+}
+
+#[laravel::test]
+async fn install_writes_no_gitignore_for_data_elsewhere() {
+    let base = Base::new();
+    let elsewhere = base.path("data");
+    let root = elsewhere.to_string_lossy().into_owned();
+    fs::create_dir_all(base.path("storage/astrolab")).unwrap();
+    let app = base.app(move |config| {
+        config.core.storage.root = root.clone();
+        config.core.storage.export_dir = format!("{root}/exports");
+    });
+
+    assert_eq!(run(&app, "astrolab:install").await.0, 0);
+    assert!(!base.path("storage/astrolab/.gitignore").exists());
+}
+
+#[laravel::test]
 async fn install_leaves_other_directories_alone() {
     let base = Base::new();
     let shared = base.path("shared");

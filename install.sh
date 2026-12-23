@@ -205,12 +205,24 @@ binary_path() {
     esac
 }
 
+# storage/astrolab is not ignored by a fresh application's git, so the engine and the data there
+# could be committed. Written here too, in case the installer stops before the adapter's install.
+keep_out_of_git() {
+    case $BINARY in
+        storage/astrolab/* | ./storage/astrolab/* | "$PWD"/storage/astrolab/*) ;;
+        *) return 0 ;;
+    esac
+    file=storage/astrolab/.gitignore
+    [ -e "$file" ] || [ -L "$file" ] || printf '*\n!.gitignore\n' >"$file" || fail "could not write $file"
+}
+
 # Downloads the engine next to its place and checks it. Nothing is made executable before the
 # checksum matches.
 fetch_engine() {
     name=astrolab-$VERSION-linux-$ARCH
     dir=$(dirname "$BINARY")
     (umask 027 && mkdir -p "$dir") || fail "could not create $dir"
+    keep_out_of_git
     TMP=$(mktemp -d "$dir/.download.XXXXXX") || fail "could not create a temporary directory in $dir"
     for file in "$name" SHA256SUMS; do
         curl -fsSL --retry 2 -o "$TMP/$file" "$RELEASE_URL/$file" </dev/null || fail "could not download $RELEASE_URL/$file"
@@ -384,6 +396,8 @@ summary() {
     if [ -n "$PHP$GO" ]; then
         say "  and put the engine at $BINARY, with its checksum in .env."
     fi
+    say "  storage/astrolab, where Astrolab keeps its data by default, gets a .gitignore"
+    say "  so that nothing in it is committed."
     say ""
 }
 

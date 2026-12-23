@@ -1,7 +1,7 @@
 //! `astrolab:install`.
 use std::{
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
     path::{Component, Path},
 };
@@ -75,6 +75,13 @@ impl Install {
                 return 1;
             }
         }
+        let home = Path::new(&app.app.base_path).join("storage/astrolab");
+        if let Err(error) = keep_out_of_git(&home, &[root, export]) {
+            let why = error.kind();
+            console.warn(format!(
+                "Could not write storage/astrolab/.gitignore ({why}): keep that directory out of git."
+            ));
+        }
         if resolves_under(&public, root) {
             console.error(
                 "storage.root resolves under the public directory. Move it: it holds raw event data.",
@@ -90,6 +97,28 @@ impl Install {
         console.line("Or change the settings in src/app.rs:");
         console.line(SNIPPET);
         0
+    }
+}
+
+/// `storage/astrolab` holds raw event data, which a fresh application's git would commit. A
+/// `.gitignore` there stops that; one that exists is never touched, and nothing is written when no
+/// configured directory is in `home`.
+fn keep_out_of_git(home: &Path, used: &[&Path]) -> std::io::Result<()> {
+    let Ok(real) = home.canonicalize() else {
+        return Ok(());
+    };
+    let uses = |path: &&Path| {
+        path.canonicalize()
+            .is_ok_and(|path| path.starts_with(&real))
+    };
+    if !used.iter().any(uses) {
+        return Ok(());
+    }
+    // `create_new`: only if there is nothing under that name.
+    match fs::File::create_new(home.join(".gitignore")) {
+        Ok(mut file) => file.write_all(b"*\n!.gitignore\n"),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
     }
 }
 

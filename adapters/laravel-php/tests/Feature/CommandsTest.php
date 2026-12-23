@@ -107,6 +107,40 @@ it('install creates storage with the configured mode and verifies the binary SHA
         ->and(fileperms(config('astrolab.storage.export_dir')) & 0777)->toBe(0750);
 });
 
+it('install keeps storage/astrolab out of git, and never overwrites its .gitignore', function () {
+    $home = base_path('storage/astrolab');
+    Engine::remove($home);
+    config([
+        'astrolab.storage.root' => 'storage/astrolab',
+        'astrolab.storage.export_dir' => 'storage/astrolab/exports',
+        'astrolab.engine.config' => 'storage/astrolab/astrolab.toml',
+    ]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    // It fails here for want of a binary; the file is written all the same.
+    Artisan::call('astrolab:install', ['--no-publish' => true]);
+    expect(file_get_contents($home.'/.gitignore'))->toBe("*\n!.gitignore\n");
+
+    file_put_contents($home.'/.gitignore', "mine\n");
+    Artisan::call('astrolab:install', ['--no-publish' => true]);
+    expect(file_get_contents($home.'/.gitignore'))->toBe("mine\n");
+
+    Engine::remove($home);
+});
+
+it('install writes no .gitignore when nothing is configured in storage/astrolab', function () {
+    $home = base_path('storage/astrolab');
+    Engine::remove($home);
+    mkdir($home, 0750, true);
+    config(['astrolab.engine.config' => $this->storage.'/astrolab.toml']);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    Artisan::call('astrolab:install', ['--no-publish' => true]);
+    expect(file_exists($home.'/.gitignore'))->toBeFalse();
+
+    Engine::remove($home);
+});
+
 it('install writes astrolab.toml from config/astrolab.php, with the storage file mode', function () {
     $config = $this->storage.'/astrolab.toml';
     config(['astrolab.engine.config' => $config]);

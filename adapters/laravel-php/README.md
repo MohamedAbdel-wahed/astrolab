@@ -306,6 +306,10 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 
 ## Commands
 
+`astrolab:install` puts a `.gitignore` in `storage/astrolab` if there is none, so that the engine
+binary and the data there are not committed. It never changes one that exists. If you configure data
+paths elsewhere, keep them out of git yourself.
+
 | Command | What it does |
 | --- | --- |
 | `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config, create storage, write `astrolab.toml`, check the binary |

@@ -70,6 +70,8 @@ if [ -n "$REAL_PHP" ]; then
   check "PHP: the engine is executable" test -x "$TMP/p/storage/astrolab/bin/astrolab"
   check "PHP: its checksum is in .env" grep -qx "ASTROLAB_BINARY_SHA256=$SUM" "$TMP/p/.env"
   check "PHP: the line before it is intact" grep -qx "APP_NAME=x" "$TMP/p/.env"
+  check "PHP: storage/astrolab/.gitignore" test "$(cat "$TMP/p/storage/astrolab/.gitignore")" = "$(printf '*\n!.gitignore')"
+  check "PHP: the summary says so" said "gets a .gitignore"
   check "PHP: no download left behind" test -z "$(find "$TMP/p" -name '.download.*')"
   BEFORE=$(snapshot)
   install
@@ -99,7 +101,7 @@ if [ -n "$REAL_PHP" ]; then
   install
   check "a wrong checksum is refused" status 1
   check "and nothing is run" test "$(grep -vc '^curl ' "$TMP/log")" = 0
-  check "and no binary or download stays" test -z "$(find "$TMP/p/storage" -type f)"
+  check "and no binary or download stays" test -z "$(find "$TMP/p/storage" -type f ! -name .gitignore)"
   check "and .env is as it was" test "$(cat "$TMP/p/.env")" = APP_NAME=x
   (cd "$REL" && sha256sum "astrolab-$V-linux-x86_64" >SHA256SUMS)
 
@@ -129,6 +131,22 @@ if [ -n "$REAL_PHP" ]; then
 else
   echo "ok   skipped PHP cases: no php here"
 fi
+
+# In a git repository, nothing under storage/astrolab but the .gitignore is left to commit.
+in_git() { git -C "$TMP/p" status --porcelain --untracked-files=all -- storage/astrolab | tr -d '\n'; }
+git_project() { project && go_project && git init -q "$TMP/p"; }
+git_project
+install
+check "git: only the .gitignore is seen" test "$(in_git)" = "?? storage/astrolab/.gitignore"
+git_project
+FAIL_ON="get" install
+check "git: also when the install stops after the engine" test "$(in_git)" = "?? storage/astrolab/.gitignore"
+git_project && mkdir -p "$TMP/p/storage/astrolab" && echo mine >"$TMP/p/storage/astrolab/.gitignore"
+install
+check "git: a .gitignore that is there is kept" test "$(cat "$TMP/p/storage/astrolab/.gitignore")" = mine
+git_project && echo 'ASTROLAB_BINARY=bin/astrolab' >"$TMP/p/.env"
+install
+check "git: nothing written there for a binary elsewhere" test ! -e "$TMP/p/storage/astrolab/.gitignore"
 
 # The standard skeletons' registration places.
 go_skeleton() {
