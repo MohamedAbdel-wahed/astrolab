@@ -12,7 +12,8 @@
 //!  "parts":[{"dt":"2026-12-04","name":"<name>.parquet","writer_id":"web-1","rows":10,
 //!            "skipped_lines":0,"oversize_lines":0}],
 //!  "raw":[{"writer_id":"web-1","dt":"2026-12-04","offset":812,"sha256":"<64 hex>",
-//!          "edges_sha256":"<64 hex>"}]}
+//!          "edges_sha256":"<64 hex>"}],
+//!  "first_seen":{"name":"first_seen-<hex>.parquet","rows":10}}
 //! ```
 //!
 //! A part's `name` is a single file name inside `events/parquet/dt=<dt>/`; `(dt, name)` is unique.
@@ -23,6 +24,9 @@
 //! **The order of `parts` is the commit order and readers rely on it**: within one `(dt,
 //! writer_id)` they read the parts in this order, then the raw tail, which is the order the lines
 //! were written in. A compactor appends and never reorders.
+//! `first_seen` is `null` or names the index in `indexes/` that covers exactly what the parts
+//! consumed (see [`crate::compact::first_seen`]); it is committed in the same rename as they are.
+//!
 //! A raw entry stands for `events/raw/dt=<dt>/events-<writer_id>.ndjson`; `(writer_id, dt)` is
 //! unique, `offset` is just after a newline, and `sha256` covers the bytes `[0, offset)`.
 //!
@@ -165,6 +169,21 @@ pub struct Part {
     /// Those of [`Part::skipped_lines`] that exceeded `max_record_bytes`, so that the query
     /// warning counting them survives compaction. Never more than `skipped_lines`.
     pub oversize_lines: u64,
+}
+
+/// The committed first-seen index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstSeen {
+    /// File name inside `indexes/`, held to the same rule as [`Part::name`].
+    pub name: String,
+    /// Keys in the index.
+    pub rows: u64,
+}
+
+/// `null` or an entry, but never absent.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<FirstSeen>, D::Error> {
+    Option::deserialize(d)
 }
 
 /// How far one raw file has been consumed.
@@ -422,6 +441,9 @@ pub struct Manifest {
     pub parts: Vec<Part>,
     /// One checkpoint per consumed raw file.
     pub raw: Vec<RawCheckpoint>,
+    /// The first-seen index, if anything has been indexed.
+    #[serde(deserialize_with = "present")]
+    pub first_seen: Option<FirstSeen>,
 }
 impl Default for Manifest {
     fn default() -> Self {
@@ -429,6 +451,7 @@ impl Default for Manifest {
             version: VERSION,
             parts: Vec::new(),
             raw: Vec::new(),
+            first_seen: None,
         }
     }
 }
@@ -500,6 +523,10 @@ impl Manifest {
         let mut parts = BTreeSet::new();
         let mut raw = BTreeSet::new();
         self.version == VERSION
+            && self
+                .first_seen
+                .as_ref()
+                .is_none_or(|i| valid_part_name(&i.name))
             && self.parts.iter().all(|p| {
                 valid_dt(&p.dt)
                     && valid_part_name(&p.name)
