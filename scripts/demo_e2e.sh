@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Walks docs/TRY-IT.md with the REAL engine: install, doctor, seed, dashboard, compaction, failure,
-# recovery, daemon. Usage: scripts/demo_e2e.sh path/to/astrolab   (needs PHP, Composer and public/build).
+# recovery, daemon, prune. Usage: scripts/demo_e2e.sh path/to/astrolab   (needs PHP, Composer and public/build).
 # It deletes and recreates the demo's storage/astrolab and storage/app/nginx.
 set -uo pipefail
 BIN=$(realpath "${1:?path to the engine binary}")
@@ -86,6 +86,25 @@ eq "daemon and cli agree on revenue" "$(field revenue.total.minor <"$TMP/revenue
 php artisan tinker --execute='Astrolab\Facades\Astrolab::track("e2e_ping"); Astrolab\Facades\Astrolab::flush();' >/dev/null 2>&1
 compact "daemon: compact" 'Compacted 1 raw file into 1 part \(1 row\)'
 answers >"$TMP/after"; cmp "$TMP/before" "$TMP/after"; check "daemon: compaction changes no answer" $?
+
+# Prune: the seed reaches back months and raw files are kept 14 days, so there is much to delete.
+raw_files() { find storage/astrolab/events/raw -name '*.ndjson' | wc -l; }
+prune() { # label, expected exit code, expected text, arguments
+  local label=$1 want=$2 text=$3; shift 3
+  php artisan astrolab:prune "$@" >"$TMP/prune" 2>&1; eq "$label: exit code" $? "$want"
+  tr -s ' \n' ' ' <"$TMP/prune" | grep -qE "$text"; check "$label" $? "$(tr -s ' \n' ' ' <"$TMP/prune" | cut -c1-300)"; }
+RAW=$(raw_files); TOML=storage/astrolab/astrolab.toml
+for mode in cli daemon; do
+  ASTROLAB_MODE=$mode prune "$mode: prune --dry-run" 0 'Dry run: nothing was deleted.*Would delete [1-9][0-9]* raw files' --dry-run
+  eq "$mode: a dry run deletes nothing" "$(raw_files)" "$RAW"; done
+cp "$TOML" "$TMP/toml"; sed -i -E 's/^(retention_days_raw *= *)14$/\115/' "$TOML"; ! cmp -s "$TOML" "$TMP/toml"; check "the engine is given another retention" $?
+ASTROLAB_MODE=cli prune "cli: prune by another retention is refused" 1 'Nothing was deleted.*retention differs'
+eq "a refused prune deletes nothing" "$(raw_files)" "$RAW"
+cp "$TMP/toml" "$TOML"
+prune "daemon: prune" 0 'Deleted [1-9][0-9]* raw files'
+[ "$(raw_files)" -lt "$RAW" ]; check "raw files are gone" $? "$RAW before, $(raw_files) after"
+answers >"$TMP/after"; cmp "$TMP/before" "$TMP/after"; check "prune changes no answer" $?
+ASTROLAB_MODE=cli prune "cli: prune again" 0 'Nothing to prune'
 
 echo "application log:"; grep -oE '(ERROR|WARNING): .{0,160}' storage/logs/laravel.log | sort | uniq -c | head
 [ "$FAILS" = 0 ] && echo "DEMO E2E: OK" || { echo "DEMO E2E: $FAILS FAILED"; tail -n 5 "$TMP/daemon" "$TMP/serve2"; exit 1; }
