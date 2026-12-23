@@ -2,23 +2,23 @@
 
 A high-performance analytics engine that aggregates app events and server logs into dashboard
 metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Laravel Rust**, and
-**Go (Goravel + plain Go)**.
+**Laravel Go** (<https://go.laravel.com>). These three are the only targets.
 
-> **Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
+> **Status, 2026-12-22: in development.** Work resumed after the 2026-12-05 pause. State and open
+> findings: [`docs/RESUME.md`](docs/RESUME.md); task list:
+> [`tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md).
 >
-> **Restart here:** [`specs/001-astrolab-unified-analytics-engine/tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md)
-> — task T001 closes Phase 2d and is a ten-minute fix. Full state and the seven open findings are
-> in [`docs/RESUME.md`](docs/RESUME.md).
+> **Done on `main`:** the contract (Phase 1), the core library (2a–2c: spec validation, parsers,
+> path containment, redaction, ingest, planner, the four analyses, conformance runner) and the
+> Laravel PHP adapter (Phase 3). The DuckDB oracle agrees with the engine on 20 of 20 comparisons.
 >
-> **Done and green on `main`:** the contract (Phase 1), the core library (2a–2c: spec validation,
-> parsers, path containment, redaction, ingest, planner, the four analyses, conformance runner),
-> and the Laravel PHP adapter (Phase 3, 372 Pest tests). The DuckDB oracle agrees with the engine
-> on 20 of 20 comparisons.
+> **On branch `phase-2d`, not yet on `main`:** the engine binary (CLI + Unix-socket daemon) and the
+> Laravel Go adapter (not yet run against the real engine).
 >
-> **On branch `phase-2d`:** the engine binary (CLI + Unix-socket daemon), one assertion from green.
+> **On other branches:** the first slice of the Laravel Rust adapter (`laravel-rust`), the demo app
+> and `TRY-IT.md` (`demo`), and part of compaction and rollups (`phase-2e`).
 >
-> **Not started:** compaction and rollups (2e), the Laravel Rust and Go adapters (4, 5), the demo
-> app and `TRY-IT.md`, measured benchmarks and the dashboard (6).
+> **Not started:** measured benchmarks and the dashboard (6).
 >
 > Performance targets below are the brief's targets and remain **unverified**; per Constitution
 > Principle VII this README will publish measured numbers, including misses.
@@ -52,7 +52,7 @@ send the same strict spec document to the same core, and all three run the same 
 | [`docs/api-surface.md`](docs/api-surface.md) | The three adapters' public API, side by side |
 | [`docs/security-and-limits.md`](docs/security-and-limits.md) | Threat model, every control, and the attack-refused test matrix |
 | [`docs/configuration.md`](docs/configuration.md) | Every path, credential, limit and allowlist — the only place they live |
-| [`docs/upstream-versions.md`](docs/upstream-versions.md) | Laravel Rust and Goravel facts, read from the docs on 2026-12-04, with URLs |
+| [`docs/upstream-versions.md`](docs/upstream-versions.md) | Laravel Rust and Laravel Go facts, read from the docs (dated there), with URLs |
 | [`specs/001-.../plan.md`](specs/001-astrolab-unified-analytics-engine/plan.md) | Phased delivery, lane map, and the open decisions |
 
 ## Security posture in one paragraph

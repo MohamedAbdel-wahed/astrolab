@@ -60,6 +60,21 @@ fn retention() -> Value {
 fn threshold() -> Value {
     example("security-failed-logins.json")
 }
+/// The threshold example with the window mode and `order_by` stated by the caller, so no test
+/// depends on which form the example happens to take. `None` leaves `window_mode` absent.
+fn threshold_in(mode: Option<&str>, keys: &[&str]) -> Value {
+    let mut doc = threshold();
+    let query = doc["query"].as_object_mut().unwrap();
+    match mode {
+        Some(mode) => query.insert("window_mode".into(), json!(mode)),
+        None => query.remove("window_mode"),
+    };
+    query.insert(
+        "order_by".into(),
+        keys.iter().map(|k| json!({"key":k})).collect(),
+    );
+    doc
+}
 
 #[test]
 fn reserved_names_for_aggregate_apply_only_when_a_bucket_column_exists() {
@@ -118,18 +133,22 @@ fn reserved_names_for_funnel_and_threshold() {
         "peak_window_start",
         "peak_window_end",
     ] {
-        let mut doc = threshold();
-        doc["query"]["measure"] = json!({"as":name,"fn":"count"});
-        doc["query"]["order_by"] = json!([]);
-        stricter(&doc, "reserved_column_collision");
-        let mut doc = threshold();
-        doc["query"]["group_by"] = json!([{"field":"remote_addr","as":name}]);
-        stricter(&doc, "reserved_column_collision");
+        // The reserved names belong to the kind, so they are refused in BOTH window modes.
+        for mode in ["tumbling", "sliding"] {
+            let mut doc = threshold_in(Some(mode), &[]);
+            doc["query"]["measure"] = json!({"as":name,"fn":"count"});
+            stricter(&doc, "reserved_column_collision");
+            let mut doc = threshold_in(Some(mode), &[]);
+            doc["query"]["group_by"] = json!([{"field":"remote_addr","as":name}]);
+            stricter(&doc, "reserved_column_collision");
+        }
     }
     // `bucket` is NOT reserved for threshold (it has no bucket column).
-    let mut doc = threshold();
-    doc["query"]["group_by"] = json!([{"field":"remote_addr","as":"bucket"}]);
-    accepted(&doc);
+    for mode in ["tumbling", "sliding"] {
+        let mut doc = threshold_in(Some(mode), &[]);
+        doc["query"]["group_by"] = json!([{"field":"remote_addr","as":"bucket"}]);
+        accepted(&doc);
+    }
 }
 
 #[test]
@@ -312,29 +331,37 @@ fn time_bucket_is_rejected_for_kinds_with_their_own_grain() {
 
 #[test]
 fn threshold_window_modes_match_the_schema() {
-    let mut doc = threshold();
-    doc["query"]["window_mode"] = json!("tumbling");
-    accepted(&doc);
-    // A sliding threshold has no measure column (section 7), so the example's `order_by` on the
-    // measure is rejected for it; `order_by` keys are checked per kind in `order_by_keys_per_kind`.
-    doc["query"]["window_mode"] = json!("sliding");
-    stricter(&doc, "order_key_invalid");
-    doc["query"]["order_by"] = json!([]);
-    accepted(&doc);
-    let spec = parse(&doc).unwrap();
-    let Query::Threshold(q) = &spec.query else {
-        panic!()
+    use astrolab::spec::ThresholdWindowMode::{Sliding, Tumbling};
+    let mode_of = |doc: &Value| {
+        let spec = parse(doc).unwrap();
+        let Query::Threshold(q) = &spec.query else {
+            panic!()
+        };
+        q.window_mode
     };
-    assert_eq!(q.window_mode, astrolab::spec::ThresholdWindowMode::Sliding);
+    // Each mode orders by its own columns (sections 7 and 12): tumbling has the measure column,
+    // sliding has `peak`. The other mode's key is refused.
+    let doc = threshold_in(Some("tumbling"), &["failed_logins"]);
+    accepted(&doc);
+    assert_eq!(mode_of(&doc), Tumbling);
+    stricter(
+        &threshold_in(Some("tumbling"), &["peak"]),
+        "order_key_invalid",
+    );
+    let doc = threshold_in(Some("sliding"), &["peak"]);
+    accepted(&doc);
+    assert_eq!(mode_of(&doc), Sliding);
+    stricter(
+        &threshold_in(Some("sliding"), &["failed_logins"]),
+        "order_key_invalid",
+    );
     // Absent means tumbling.
-    let spec = parse(&threshold()).unwrap();
-    let Query::Threshold(q) = &spec.query else {
-        panic!()
-    };
-    assert_eq!(q.window_mode, astrolab::spec::ThresholdWindowMode::Tumbling);
+    let doc = threshold_in(None, &["failed_logins"]);
+    accepted(&doc);
+    assert_eq!(mode_of(&doc), Tumbling);
     // Anything else is rejected, never defaulted.
     for bad in [json!("hopping"), json!("Sliding"), json!(null), json!("")] {
-        let mut doc = threshold();
+        let mut doc = threshold_in(None, &[]);
         doc["query"]["window_mode"] = bad;
         assert!(!schema().is_valid(&doc));
         assert!(parse(&doc).is_err(), "{doc}");
@@ -347,19 +374,15 @@ fn threshold_window_modes_match_the_schema() {
         json!({"as":"m","fn":"count_distinct","field":"x"}),
         json!({"as":"m","fn":"quantile","field":"x","q":0.5}),
     ] {
-        let mut doc = threshold();
-        doc["query"]["window_mode"] = json!("sliding");
+        let mut doc = threshold_in(Some("sliding"), &[]);
         doc["query"]["measure"] = measure;
-        doc["query"]["order_by"] = json!([]);
         assert!(!schema().is_valid(&doc), "{doc}");
         assert_eq!(reason(&doc), "sliding_measure_unsupported");
         doc["query"]["window_mode"] = json!("tumbling");
         accepted(&doc);
     }
-    let mut doc = threshold();
-    doc["query"]["window_mode"] = json!("sliding");
+    let mut doc = threshold_in(Some("sliding"), &[]);
     doc["query"]["measure"] = json!({"as":"m","fn":"sum","field":"x"});
-    doc["query"]["order_by"] = json!([]);
     accepted(&doc);
 }
 
@@ -648,33 +671,27 @@ fn spec_limits_cannot_request_config_only_limits() {
 
 #[test]
 fn order_by_keys_per_kind() {
-    let with = |mode: Option<&str>, keys: &[&str]| {
-        let mut doc = threshold();
-        if let Some(mode) = mode {
-            doc["query"]["window_mode"] = json!(mode);
-        }
-        doc["query"]["order_by"] = Value::Array(keys.iter().map(|k| json!({"key":k})).collect());
-        doc
-    };
     // tumbling (the default and explicit): measure, dimension, window_start, window_end.
     for mode in [None, Some("tumbling")] {
-        accepted(&with(
+        accepted(&threshold_in(
             mode,
             &["failed_logins", "remote_addr", "window_start", "window_end"],
         ));
         for bad in [
             "first_breach_at",
             "peak",
+            "peak_window_start",
+            "peak_window_end",
             "breached",
             "bucket",
             "missing",
             "Window_Start",
         ] {
-            stricter(&with(mode, &[bad]), "order_key_invalid");
+            stricter(&threshold_in(mode, &[bad]), "order_key_invalid");
         }
     }
     // sliding: dimension, first_breach_at, peak. No measure column, no window columns.
-    accepted(&with(
+    accepted(&threshold_in(
         Some("sliding"),
         &["remote_addr", "first_breach_at", "peak"],
     ));
@@ -686,7 +703,7 @@ fn order_by_keys_per_kind() {
         "bucket",
         "peak_window_start",
     ] {
-        stricter(&with(Some("sliding"), &[bad]), "order_key_invalid");
+        stricter(&threshold_in(Some("sliding"), &[bad]), "order_key_invalid");
     }
     // aggregate: measure, dimension, bucket (only when bucketing).
     let mut doc = aggregate();

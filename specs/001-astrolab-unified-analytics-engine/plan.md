@@ -8,7 +8,7 @@
 One Rust core (`astrolab`) owns parsing, validation, planning and aggregation. A binary
 (`astrolab-engine`) wraps it as a CLI and a Unix-socket daemon. Three adapters translate
 idiomatic calls into a strict spec document and typed results back: Laravel PHP over the
-socket (CLI fallback), Laravel Rust in-process, Go over the socket (CLI fallback). The
+socket (CLI fallback), Laravel Rust in-process, Laravel Go over the socket (CLI fallback). The
 versioned JSON spec in `/spec` is the only contract, and the conformance suite in
 `/spec/conformance` is what makes "identical results" a test rather than an aspiration.
 
@@ -22,8 +22,8 @@ versioned JSON spec in `/spec` is the only contract, and the conformance suite i
 | Spec validation | JSON Schema draft 2020-12 + serde `deny_unknown_fields` | differential fuzz proves agreement |
 | Wire protocol | Unix socket, `u32` length-prefixed JSON, versioned | 256 KiB request cap, socket 0600 |
 | PHP adapter | PHP 8.5 / Composer, Pest | `mohamedabdel-wahed/astrolab`, ns `Astrolab\` |
-| Laravel Rust adapter | `laravel-rust = "0.1"`, `default-features = false` | beta `0.x`; in-process core |
-| Go adapter | Go ≥ 1.25 (local 1.24.4 → upgrade) | `github.com/MohamedAbdel-wahed/astrolab`; Goravel v1.18 in a subpackage |
+| Laravel Rust adapter | `laravel-rust = "=0.5.0"`, `default-features = false` | beta `0.x`; in-process core |
+| Laravel Go adapter | Go 1.27, `go.laravel.com v0.5.0` | `github.com/MohamedAbdel-wahed/astrolab/adapters/go` |
 | Optional SQL | `sqlx` behind a cargo feature | read-only creds, parameterised, allowlisted |
 | Benchmarks | criterion | targets measured on 2 vCPU / 2 GB, published as measured |
 | Fuzzing | cargo-fuzz | 5 parser targets + spec + differential target |
@@ -57,7 +57,7 @@ docs/
 ├── architecture.md            # layout, wire protocol, data layout, rollup rules
 ├── api-surface.md             # three adapters side by side
 ├── security-and-limits.md     # threat model, controls, attack matrix
-└── upstream-versions.md       # pinned Laravel Rust / Goravel facts
+└── upstream-versions.md       # pinned Laravel Rust / Laravel Go facts
 spec/v1/
 ├── astrolab-spec-1.0.json     # the contract
 ├── semantics.md               # binding meaning
@@ -83,7 +83,7 @@ every gate and reads every diff before landing (Constitution, Development Workfl
 | 2 | Core + engine + conformance runner + fuzz + benches | **Sonnet 5** | Split into 2a–2e so each lands with gates green and is reviewable. 2a (spec/errors/config/limits/result) is complete. |
 | 3 | Laravel PHP adapter | **Sonnet** | Idiomatic framework plumbing, Pest tests, terminable middleware |
 | 4 | Laravel Rust adapter | **Sonnet 5**, brief carrying the verbatim Laravel Rust facts | A beta API that must not be guessed; the brief supplies every signature |
-| 5 | Go adapter + Goravel provider | **Sonnet** | Framework plumbing against a documented v1.18 contract |
+| 5 | Go adapter + Laravel Go package | **Sonnet** | Framework plumbing against the pinned Laravel Go v0.5.0 contracts |
 | 6 | Docs, benchmarks, Inertia + React dashboard | **Sonnet**, benchmarks run and reported by Opus | Benchmark numbers must be measured and published by the reviewer, not the implementer |
 
 **All implementation is delegated to Sonnet 5 subagents** (owner instruction 2026-12-04, recorded
@@ -109,8 +109,7 @@ composer audit && ./vendor/bin/pest          # PHP
 go vet ./... && go test ./... && govulncheck ./...   # Go
 ```
 
-> **PAUSED 2026-12-05** pending an AWS vCPU quota increase; all AWS resources destroyed.
-> Restart here: [`tasks.md`](tasks.md) — T001 closes Phase 2d and is a ten-minute fix.
+> **Resumed 2026-12-22** after the pause of 2026-12-05. Tasks: [`tasks.md`](tasks.md).
 > Full state and open findings: [`docs/RESUME.md`](../../docs/RESUME.md).
 
 ## Revised delivery order (owner, 2026-12-04 — decision A21)
@@ -126,7 +125,7 @@ working Laravel app.
 | 3 | **Phase 3** — Laravel PHP adapter | **done** on `main`, 372 Pest tests |
 | 4 | **`examples/laravel-demo` + `docs/TRY-IT.md`** | **the owner's manual test** |
 | 5 | Phase 4 — Laravel Rust adapter | |
-| 6 | Phase 5 — Go adapter + Goravel provider | |
+| 6 | Phase 5 — Go adapter + Laravel Go package | |
 | 7 | Rest of Phase 6 — per-adapter READMEs, spec reference, measured benchmarks, dashboard | |
 
 Pushed to GitHub after **each green sub-phase**, not at the end.
@@ -149,6 +148,7 @@ before release.
 D1 R-7 · D2 `null` · **D3 overridden: exact `i64` minor units, not `f64`** · D4 cosign ·
 D5 both paths, explicit default · D6 option (a)+(c) · D7 owner upgrades Go; plain Go before
 Goravel. Rust pinned repo-locally in `rust-toolchain.toml` (1.100.1); global default untouched.
+(D7 is superseded by D18, 2026-12-22: the targets are the three official Laravels.)
 
 ## Open decisions requiring the owner (historical)
 
@@ -160,7 +160,7 @@ Goravel. Rust pinned repo-locally in `rust-toolchain.toml` (1.100.1); global def
 | D4 | Release signing: **cosign** (keyless, GitHub-native) vs minisign (offline key) | cosign |
 | D5 | Laravel Rust report discovery: explicit list (default) + `linkme` auto-discovery behind a feature flag | ship both, explicit is the default |
 | D6 | In-process hard limits: accept the cooperative-timeout caveat, or require the daemon for Laravel Rust too | accept the caveat, document it, offer the daemon |
-| D7 | Go upgrade to ≥ 1.25 — needed for Goravel; who performs it | blocks Phase 5 only |
+| D7 | Go upgrade to ≥ 1.25 — needed for Goravel; who performs it | blocks Phase 5 only (superseded by D18) |
 
 ## Complexity Tracking
 

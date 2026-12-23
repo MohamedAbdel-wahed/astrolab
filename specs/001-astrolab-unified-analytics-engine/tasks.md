@@ -1,7 +1,6 @@
 # Tasks: Astrolab unified analytics engine
 
-**Status: PAUSED 2026-12-05**, pending an AWS vCPU quota increase. All AWS resources destroyed.
-Full narrative and restart commands: [`docs/RESUME.md`](../../docs/RESUME.md).
+**Status: in progress, resumed 2026-12-22** after the pause of 2026-12-05. Current state: [`docs/RESUME.md`](../../docs/RESUME.md).
 
 **Worked on 2026-12-06 without AWS** (PHP, Go and text only; no `cargo` has run on this machine
 and none will): T009, T010 and **T008 part 1** are done and verified locally — 387 Pest tests and
@@ -90,10 +89,10 @@ default, `linkme` behind a cargo feature, per D5). All signatures are pinned ver
 `docs/upstream-versions.md` — **do not guess the Laravel Rust API**; it post-dates the model's
 knowledge and the docs were read on 2026-12-04.
 
-## T008 — Phase 5: Go adapter + Goravel provider `[main]` `[P]` — **parts 1-2 of 4 DONE 2026-12-06 (`f471e8c`, `3395c07`)**
+## T008 — Phase 5: Go adapter + Laravel Go package `[main]` `[P]` — **parts 1-4 DONE (2026-12-06, 2026-12-22); not run against the real engine**
 
-Plain Go first, then the Goravel provider. `go.mod` declares minimum `go 1.25` with **no** newer
-toolchain directive (A20); CI tests 1.25 and latest stable. Unblocks check **5**, cross-adapter
+The client first, then the Laravel Go package over it (D18, which supersedes the Goravel plan).
+`go.mod` declares minimum `go 1.27` with **no** `toolchain` line. Unblocks check **5**, cross-adapter
 identity — which has never run and is the whole premise of the project.
 
 Deliberately built on `main`, not a branch: it needs no engine, so it can be verified here while
@@ -108,10 +107,14 @@ instead of skipping**.
       `go test -race`, against a fake daemon and a fake engine (the test binary re-executed), so
       **the protocol is verified against the documented shape, not against `astrolab daemon`** —
       re-run them against the real binary when cargo is back.
-- [ ] **Part 3 — typed results and ingest.** Money stays `int64` minor units and is decoded from
+- [x] **Part 3 — typed results and ingest.** DONE 2026-12-22 (`d8937d9`, `3a22e0d`, `4b3d597`). Money stays `int64` minor units and is decoded from
       the wire STRING, never through `float64`; buffered ingest with a flush at exit.
-- [ ] **Part 4 — Goravel provider.** Service provider, config binding, artisan-equivalent
-      commands.
+- [x] **Part 4 — Laravel Go package.** DONE 2026-12-22 (`60e0bbf`). `NewPackage` registers the
+      client and tracker as services, the `astrolab:` commands, a flush tick and an opt-in
+      maintenance schedule; `astrolabtest` fakes the engine.
+
+**Not yet run against the real engine:** the Go tests use fakes, and the engine has not read the
+`astrolab.toml` this package writes.
 
 Two coordination notes for whoever picks this up:
 
