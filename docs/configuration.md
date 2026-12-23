@@ -47,6 +47,9 @@ max_record_bytes        = 1_048_576 # a single log line / event record. A row-co
                                     # does NOT bound bytes: one unterminated multi-GB line would
                                     # OOM before any batch check ran. Over-long records are
                                     # skipped and counted in skipped_lines.
+                                    # Compaction applies the value configured when it runs:
+                                    # raising it later does not bring back lines already
+                                    # compacted as too long.
 max_distinct_states     = 10_000_000 # accumulated aggregation state (count_distinct sets, funnel
                                      # identities, cohort members, live sliding windows)
 max_partitions_scanned  = 5_000      # bounds PLANNING work: an all-time window with
