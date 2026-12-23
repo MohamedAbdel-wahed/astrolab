@@ -112,15 +112,27 @@ impl NdjsonParser {
         mut record: EventRecord,
         stats: &mut ParseStats,
     ) -> Result<Option<EventRecord>, Error> {
-        match self.money.check(&mut record.props)? {
+        Ok(self
+            .check_money(&mut record.props, stats)?
+            .then_some(record))
+    }
+
+    /// Applies the money policy to an event's properties, or to those of them it names; `false`
+    /// if the event is to be left out.
+    pub(crate) fn check_money(
+        &self,
+        props: &mut Map<String, Value>,
+        stats: &mut ParseStats,
+    ) -> Result<bool, Error> {
+        match self.money.check(props)? {
             MoneyCheck::Clean => {}
             MoneyCheck::Nulled(n) => stats.money_nulled += u64::from(n),
             MoneyCheck::Skip => {
                 stats.money_skipped += 1;
-                return Ok(None);
+                return Ok(false);
             }
         }
-        Ok(Some(record))
+        Ok(true)
     }
 }
 

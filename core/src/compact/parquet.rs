@@ -112,7 +112,6 @@ pub(crate) struct Wanted {
 
 /// The wanted columns of one part, read by row without allocating. A column that was not asked for
 /// reads as `None`. Rows are `0..len()`; a row outside that panics, like a slice index.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Columns {
     len: usize,
     ts: Int64Chunked,
@@ -126,7 +125,6 @@ pub(crate) struct Columns {
     props: Option<StringChunked>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Columns {
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -176,7 +174,6 @@ fn text(column: &Option<StringChunked>, row: usize) -> Option<&str> {
 
 /// As [`decode`], but only `ts` and the `wanted` columns are decompressed and decoded, and
 /// `props` is left as text. A column that is not read is not checked.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn decode_columns(
     source: &Ident,
     bytes: &[u8],
@@ -286,7 +283,6 @@ fn representable(ts: i64, offset: Option<i32>) -> bool {
 /// Reads a stored props object, building only the top-level `keys`: `out[i]` is what the full
 /// parse has under `keys[i]`, or null. `false` exactly when `from_str::<Map<String, Value>>` would
 /// refuse the text; `out` then holds nothing of use.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn props_pick(props: &str, keys: &[&str], out: &mut [Value]) -> bool {
     out.fill(Value::Null);
     let mut json = serde_json::Deserializer::from_str(props);

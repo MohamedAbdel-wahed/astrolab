@@ -6,7 +6,6 @@ mod store;
 pub use record::Record;
 pub(crate) use record::json_bytes as record_bytes;
 pub use scan::BATCH_ROWS;
-pub(crate) use scan::may_be_the_queue;
 
 use crate::{
     Error,

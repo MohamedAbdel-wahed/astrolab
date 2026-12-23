@@ -49,8 +49,15 @@ pub(crate) struct Budget {
     bytes: u64,
     pub peak_bytes: u64,
     distinct: u64,
-    /// Scan on the query's own thread only.
-    pub serial: bool,
+    /// Scan on the query's thread only, reading parts whole: the errors are then those of a scan
+    /// one row at a time.
+    pub exact: bool,
+    /// A part was read column by column, so an error is to be confirmed by an exact scan.
+    pub approximate: bool,
+    /// What is reserved only because other threads are ahead of the query's.
+    pub ahead: u64,
+    /// The memory limit was reached only because of `ahead`.
+    pub ahead_mattered: bool,
 }
 impl Budget {
     pub fn new(limits: Limits, token: CancellationToken) -> Self {
@@ -61,7 +68,10 @@ impl Budget {
             bytes: 0,
             peak_bytes: 0,
             distinct: 0,
-            serial: false,
+            exact: false,
+            approximate: false,
+            ahead: 0,
+            ahead_mattered: false,
         }
     }
     /// Counts the timeout from an earlier start.
@@ -113,6 +123,8 @@ impl Budget {
         // Counted in bytes, reported in the unit the limit is configured in.
         let max_mb = self.limits.max_memory_mb;
         if next > max_mb.saturating_mul(1024 * 1024) {
+            self.ahead_mattered =
+                next.saturating_sub(self.ahead) <= max_mb.saturating_mul(1024 * 1024);
             return Err(Error::LimitExceeded {
                 limit: LimitName::MaxMemoryMb,
                 value: max_mb,

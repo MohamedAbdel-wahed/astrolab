@@ -1,11 +1,28 @@
 //! One pass over a plan's rows.
 //!
 //! The work is cut into tasks in scan order: a run of whole lines of a raw file, or one part. A
-//! task is turned into a [`Chunk`] without any state of the query (parsed, projected to the
-//! query's fields, filtered), so chunks can be made on several threads. One thread then takes the
-//! chunks **in task order** and does everything that depends on what came before: row numbers and
+//! task is turned into [`Chunk`]s without any state of the query (parsed, projected to the
+//! query's fields, filtered), so they can be made on several threads. One thread then takes them
+//! **in task order** and does everything that depends on what came before: row numbers and
 //! limits, memory, batches, and the analysis itself. So an answer, or the first error, does not
 //! depend on the number of threads.
+//!
+//! # Memory
+//!
+//! A chunk ends at [`PIECE_BYTES`] of rows, and a thread waits while two of its chunks are not yet
+//! taken, so what the threads hold besides their input is bounded and reserved as one amount per
+//! thread. A task's input (a part, or a very long line) is reserved by the query's thread before
+//! the task is handed out; if that does not fit while other tasks are out, one is taken first.
+//!
+//! # Parts
+//!
+//! Only the columns the query or the money policy needs are read, and only the needed properties
+//! of the rows that need them. What a row left out by the event list is charged for is then an
+//! estimate, which can move the point where a batch ends and so which of two errors comes first.
+//! A query that used this path and failed is therefore run again **exactly** (every column, every
+//! property, on the query's thread) and that run's error is the answer. One difference is left: a
+//! part with a good digest whose `props` are not a JSON object, which the writer cannot produce,
+//! is refused only if some row's properties are read.
 use super::{
     Parser, Plan, RawFile, Record, dimensions, measure_field, measure_filter, measures, predicate,
     query_filter, record,
@@ -13,9 +30,14 @@ use super::{
 };
 use crate::{
     Error,
-    error::{IoKind, LimitName},
+    compact::{
+        manifest::Part,
+        parquet::{self, Columns, Wanted},
+    },
+    config::SourceConfig,
+    error::IoKind,
     limits::runtime::Budget,
-    parsers::{LineParser, ParseStats, nginx::NarrowNginx, text_line},
+    parsers::{LineParser, ParseStats, ndjson::NdjsonParser, nginx::NarrowNginx, text_line},
     paths::SourceDir,
     spec::{Ident, Query},
     timestamp::Timestamp,
@@ -35,8 +57,24 @@ pub const BATCH_ROWS: usize = 256;
 const CHUNK_BYTES: usize = 256 * 1024;
 /// The most threads one query uses to make chunks.
 const MAX_WORKERS: usize = 4;
-/// What one queued chunk is reserved as.
-const SLOT_BYTES: u64 = 2 * 1024 * 1024;
+/// A chunk is handed on once its rows are charged this much,
+const PIECE_BYTES: u64 = 512 * 1024;
+/// or it has seen this many rows, so that the query's thread is never long without one.
+const PIECE_ROWS: u32 = 4096;
+/// What one thread is reserved for its chunks and the lines it works on.
+const LANE_BYTES: u64 = 4 * 1024 * 1024;
+/// A task of lines no longer than this is covered by its thread's reservation.
+const SHORT_LINES: usize = 2 * CHUNK_BYTES;
+/// The columns every event has besides its properties.
+const RESERVED: [&str; 7] = [
+    "ts",
+    "event",
+    "user_id",
+    "session_id",
+    "anon_id",
+    "writer_id",
+    "ingest_seq",
+];
 
 /// What every task needs to know about the query.
 struct Shape<'a> {
@@ -48,6 +86,12 @@ struct Shape<'a> {
     native_time: bool,
     /// For an nginx source: the parser of the read fields, and the position of each among all.
     nginx: Option<(NarrowNginx, Vec<usize>)>,
+    /// Read parts whole, as every row's error could need.
+    exact: bool,
+    /// The top-level properties read from a part: those the fields and the money policy name.
+    keys: Vec<String>,
+    /// The top-level money properties, and how each shows in a row's stored text.
+    money: Vec<(String, memchr::memmem::Finder<'static>)>,
 }
 
 enum Task<'a> {
@@ -55,11 +99,7 @@ enum Task<'a> {
     Lines(Vec<u8>, Arc<Parser>),
     /// A line over `max_record_bytes`, already discarded.
     TooLong,
-    Part(
-        Arc<SourceDir>,
-        &'a crate::compact::manifest::Part,
-        Arc<Parser>,
-    ),
+    Part(Arc<SourceDir>, &'a Part, Arc<Parser>),
     Fail(Error),
 }
 
@@ -74,11 +114,13 @@ struct Row {
     unnumbered: bool,
 }
 
-/// What one task came to.
+/// What a task, or a piece of it, came to.
 #[derive(Default)]
 struct Chunk {
-    /// The memory a part needs before it is read and while its rows are held.
-    part_bytes: Option<(u64, u64)>,
+    /// What the task's input really holds, where that differs from what was reserved.
+    held: Option<u64>,
+    /// No other piece of the task follows.
+    last: bool,
     rows: Vec<Row>,
     /// Records outside the window after the last row.
     after: u64,
@@ -87,25 +129,52 @@ struct Chunk {
     mismatches: BTreeMap<String, u64>,
     /// Names that had a value in some row.
     present: Vec<bool>,
+    /// What the rows are charged, and how many rows were seen.
+    bytes: u64,
+    seen: u32,
     /// What ends the scan after the rows.
     error: Option<Error>,
 }
 
-/// A chunk being made.
-#[derive(Default)]
-struct Work {
+/// The chunks of a task being made.
+struct Work<'e> {
     chunk: Chunk,
     d: Diagnostics,
     /// Records outside the window since the last row.
     outside: u64,
     /// Where the narrow nginx parser writes, from line to line.
     out: Vec<Value>,
+    /// Names that had a value in some row of the task.
+    had: Vec<bool>,
+    /// Takes a finished piece; `false` when no more are wanted.
+    emit: &'e mut dyn FnMut(Chunk) -> bool,
+    gone: bool,
+}
+
+impl Work<'_> {
+    fn send(&mut self) {
+        self.chunk.mismatches = std::mem::take(&mut self.d.mismatches);
+        let next = Chunk {
+            present: vec![false; self.had.len()],
+            ..Chunk::default()
+        };
+        let chunk = std::mem::replace(&mut self.chunk, next);
+        self.gone |= !(self.emit)(chunk);
+    }
+
+    /// Called after every input row.
+    fn row_done(&mut self) {
+        self.chunk.seen += 1;
+        if self.chunk.bytes >= PIECE_BYTES || self.chunk.seen >= PIECE_ROWS {
+            self.send();
+        }
+    }
 }
 
 impl<'a> Shape<'a> {
-    fn new(plan: &'a Plan, read_by_query: &BTreeSet<Ident>) -> Self {
+    fn new(plan: &'a Plan, read_by_query: &BTreeSet<Ident>, exact: bool) -> Self {
         let native = match &plan.source_config {
-            crate::config::SourceConfig::Logs {
+            SourceConfig::Logs {
                 parser: crate::config::LogParser::NginxCombinedRequestTime,
                 ..
             } => "time_local",
@@ -131,7 +200,37 @@ impl<'a> Shape<'a> {
             }
             _ => None,
         };
+        let top = |name: &str| name.split('.').next().unwrap_or("").to_owned();
+        let money: BTreeSet<String> = match &plan.source_config {
+            SourceConfig::Events { money, .. } => money
+                .keys()
+                .map(|field| top(field.as_str()))
+                .filter(|key| !RESERVED.contains(&key.as_str()))
+                .collect(),
+            _ => BTreeSet::new(),
+        };
+        let keys: BTreeSet<String> = plan
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| read[*i])
+            .map(|(_, field)| top(field.as_str()))
+            .filter(|key| !RESERVED.contains(&key.as_str()))
+            .chain(money.iter().cloned())
+            .collect();
         Self {
+            exact,
+            keys: keys.into_iter().collect(),
+            money: money
+                .into_iter()
+                .map(|key| {
+                    let written = format!("\"{key}\"");
+                    (
+                        key,
+                        memchr::memmem::Finder::new(written.as_bytes()).into_owned(),
+                    )
+                })
+                .collect(),
             plan,
             names: plan.fields.iter().map(|f| f.as_str().to_owned()).collect(),
             read,
@@ -164,6 +263,7 @@ impl<'a> Shape<'a> {
             bytes += 192 + name.len() as u64 + held;
             if !value.is_null() || !self.read[i] {
                 work.chunk.present[i] = true;
+                work.had[i] = true;
             }
         }
         let record = Record {
@@ -175,6 +275,7 @@ impl<'a> Shape<'a> {
             bytes,
         };
         let selected = self.select(&record, &mut work.d);
+        work.chunk.bytes += bytes;
         work.chunk.rows.push(Row {
             before: std::mem::take(&mut work.outside),
             bytes,
@@ -358,6 +459,9 @@ impl<'a> Shape<'a> {
         let ends = memchr::memchr_iter(b'\n', bytes);
         let last = (!bytes.ends_with(b"\n")).then_some(bytes.len());
         for end in ends.chain(last) {
+            if work.gone {
+                break;
+            }
             let line = bytes.get(start..end).unwrap_or(&[]);
             start = end + 1;
             if line.len() > max {
@@ -366,6 +470,7 @@ impl<'a> Shape<'a> {
                 let line = line.strip_suffix(b"\r").unwrap_or(line);
                 self.line(parser, line, work)?;
             }
+            work.row_done();
         }
         Ok(())
     }
@@ -375,39 +480,236 @@ impl<'a> Shape<'a> {
     fn part(
         &self,
         dir: &SourceDir,
-        part: &crate::compact::manifest::Part,
+        part: &Part,
         parser: &Parser,
         work: &mut Work,
     ) -> Result<(), Error> {
         let Parser::Events(parser) = parser else {
             return Err(Error::AnalysisUnsupported);
         };
-        let (rows, bytes) = store::decode_part(dir, part)?;
-        work.chunk.part_bytes = Some(bytes);
-        let rows = rows?;
         // The lines no row was made of, counted once per part.
-        work.chunk.stats.skipped_lines = work
-            .chunk
-            .stats
-            .skipped_lines
-            .saturating_add(part.skipped_lines);
-        work.chunk.stats.oversize_lines = work
-            .chunk
-            .stats
-            .oversize_lines
-            .saturating_add(part.oversize_lines);
-        for row in rows {
+        let stats = &mut work.chunk.stats;
+        stats.skipped_lines = stats.skipped_lines.saturating_add(part.skipped_lines);
+        stats.oversize_lines = stats.oversize_lines.saturating_add(part.oversize_lines);
+        if !self.exact {
+            return self.part_columns(dir, part, parser, work);
+        }
+        let (rows, (_, held)) = store::decode_part(dir, part)?;
+        work.chunk.held = Some(held);
+        for row in rows? {
+            if work.gone {
+                break;
+            }
             match parser.admit(row, &mut work.chunk.stats)? {
                 Some(event) => self.event_row(&event, work),
                 None => work.chunk.stats.skipped_lines += 1,
             }
+            work.row_done();
         }
         Ok(())
     }
 
-    fn chunk(&self, task: Task<'_>) -> Chunk {
-        let mut work = Work::default();
-        work.chunk.present = vec![false; self.names.len()];
+    /// As [`Shape::part`], reading only what is needed.
+    fn part_columns(
+        &self,
+        dir: &SourceDir,
+        part: &Part,
+        parser: &NdjsonParser,
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        let named = |name: &str| self.names.iter().any(|n| n.split('.').next() == Some(name));
+        let wanted = Wanted {
+            ts_offset: true,
+            event: named("event"),
+            user_id: named("user_id"),
+            session_id: named("session_id"),
+            anon_id: named("anon_id"),
+            writer_id: true,
+            ingest_seq: true,
+            props: !self.keys.is_empty(),
+        };
+        let bytes = store::read_bytes(dir, part)?;
+        let columns = parquet::decode_columns(&store::events()?, &bytes, wanted)?;
+        let file = bytes.len() as u64;
+        drop(bytes);
+        if columns.len() as u64 != part.rows {
+            return Err(damaged());
+        }
+        let text: u64 = (0..columns.len())
+            .map(|i| columns.props(i).map_or(0, str::len) as u64)
+            .sum();
+        work.chunk.held = Some(
+            file.saturating_add(text)
+                .saturating_add(part.rows.saturating_mul(128)),
+        );
+        let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
+        let mut picked = vec![Value::Null; keys.len()];
+        for row in 0..columns.len() {
+            if work.gone {
+                break;
+            }
+            self.columns_row(&columns, row, parser, (&keys, &mut picked), work)?;
+            work.row_done();
+        }
+        Ok(())
+    }
+
+    fn columns_row(
+        &self,
+        columns: &Columns,
+        row: usize,
+        parser: &NdjsonParser,
+        (keys, picked): (&[&str], &mut [Value]),
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        let props = columns.props(row).unwrap_or("{}");
+        let mut parsed = false;
+        let mut pick = |picked: &mut [Value]| {
+            if parsed || keys.is_empty() {
+                return Ok(());
+            }
+            parsed = true;
+            parquet::props_pick(props, keys, picked)
+                .then_some(())
+                .ok_or_else(damaged)
+        };
+        // The money policy reads every row, but only a row that can hold a money field.
+        if self
+            .money
+            .iter()
+            .any(|(_, written)| written.find(props.as_bytes()).is_some())
+        {
+            pick(picked)?;
+            let mut held = serde_json::Map::new();
+            for (key, _) in &self.money {
+                if let Some(i) = keys.iter().position(|k| k == key)
+                    && !picked[i].is_null()
+                {
+                    held.insert(key.clone(), picked[i].clone());
+                }
+            }
+            if !parser.check_money(&mut held, &mut work.chunk.stats)? {
+                work.chunk.stats.skipped_lines += 1;
+                return Ok(());
+            }
+            for (key, value) in held {
+                if let Some(i) = keys.iter().position(|k| *k == key) {
+                    picked[i] = value;
+                }
+            }
+        }
+        let offset = columns.offset(row);
+        let ts_value = || -> Result<Timestamp, Error> { columns.timestamp(row) };
+        // What the field `name` holds, once any property it needs has been picked.
+        let value = |name: &str, picked: &[Value]| -> Result<Value, Error> {
+            let mut segments = name.split('.');
+            let head = segments.next().unwrap_or("");
+            let text = |v: Option<&str>| v.map(|v| Value::String(v.to_owned()));
+            let column = match head {
+                "ts" => Some(Some(Value::String(ts_value()?.to_string()))),
+                "event" => Some(text(columns.event(row))),
+                "user_id" => Some(text(columns.user_id(row))),
+                "session_id" => Some(text(columns.session_id(row))),
+                "anon_id" => Some(text(columns.anon_id(row))),
+                "writer_id" => Some(text(columns.writer_id(row))),
+                "ingest_seq" => Some(columns.ingest_seq(row).map(Value::from)),
+                _ => None,
+            };
+            Ok(match column {
+                Some(value) => match segments.next() {
+                    None => value.unwrap_or(Value::Null),
+                    Some(_) => Value::Null,
+                },
+                None => {
+                    let mut value = keys
+                        .iter()
+                        .position(|k| *k == head)
+                        .and_then(|i| picked.get(i))
+                        .unwrap_or(&Value::Null);
+                    for segment in segments {
+                        value = value.get(segment).unwrap_or(&Value::Null);
+                    }
+                    value.clone()
+                }
+            })
+        };
+        let time_bytes;
+        let ts = if self.native_time {
+            time_bytes = 25 + u64::from(offset.is_some());
+            Some(columns.ts(row))
+        } else {
+            let time = self.plan.time_field.as_str();
+            pick(picked)?;
+            let value = value(time, picked)?;
+            let text = value.as_str();
+            time_bytes = text.map_or(0, |s| s.len() as u64);
+            text.and_then(|s| Timestamp::parse(s).ok())
+                .map(|t| t.micros())
+        };
+        let Some(ts) = ts.filter(|ts| self.inside(*ts)) else {
+            work.outside += 1;
+            return Ok(());
+        };
+        // A row the event list leaves out is only needed for what it says about the fields.
+        let query = &self.plan.spec.query;
+        let listed = match query {
+            Query::Aggregate(a) => a.events.as_ref(),
+            Query::Threshold(t) => t.events.as_ref(),
+            _ => None,
+        };
+        if let Some(events) = listed
+            && query_filter(query).is_none()
+            && work
+                .had
+                .iter()
+                .zip(&self.read)
+                .all(|(had, read)| *had || !read)
+            && !events
+                .iter()
+                .any(|e| columns.event(row) == Some(e.as_str()))
+        {
+            let bytes = 256 + self.names.len() as u64 * 272;
+            for (present, read) in work.chunk.present.iter_mut().zip(&self.read) {
+                *present |= !read;
+            }
+            work.chunk.bytes += bytes;
+            work.chunk.rows.push(Row {
+                before: std::mem::take(&mut work.outside),
+                bytes,
+                record: None,
+                unnumbered: false,
+            });
+            return Ok(());
+        }
+        pick(picked)?;
+        let mut values = Vec::with_capacity(self.names.len());
+        for (name, read) in self.names.iter().zip(&self.read) {
+            values.push(if *read {
+                value(name, picked)?
+            } else {
+                Value::Null
+            });
+        }
+        let writer = columns.writer_id(row).unwrap_or("");
+        let seq = columns.ingest_seq(row);
+        self.row(work, ts, time_bytes, (writer, seq), values);
+        Ok(())
+    }
+
+    /// Makes the chunks of one task and gives them to `emit`, the last marked as such.
+    fn chunks(&self, task: Task<'_>, emit: &mut dyn FnMut(Chunk) -> bool) {
+        let mut work = Work {
+            chunk: Chunk {
+                present: vec![false; self.names.len()],
+                ..Chunk::default()
+            },
+            d: Diagnostics::default(),
+            outside: 0,
+            out: Vec::new(),
+            had: vec![false; self.names.len()],
+            emit,
+            gone: false,
+        };
         let done = match task {
             Task::Lines(bytes, parser) => self.lines(&parser, &bytes, &mut work),
             Task::TooLong => {
@@ -417,11 +719,36 @@ impl<'a> Shape<'a> {
             Task::Part(dir, part, parser) => self.part(&dir, part, &parser, &mut work),
             Task::Fail(error) => Err(error),
         };
-        work.chunk.error = done.err();
-        work.chunk.after = work.outside;
-        work.chunk.mismatches = work.d.mismatches;
-        work.chunk
+        if !work.gone {
+            work.chunk.error = done.err();
+            work.chunk.after = work.outside;
+            work.chunk.last = true;
+            work.send();
+        }
     }
+
+    /// What a task's input is reserved as, before it is handed out.
+    fn input_bytes(&self, task: &Task<'_>) -> u64 {
+        match task {
+            Task::Lines(bytes, _) if bytes.len() > SHORT_LINES => (bytes.len() as u64) * 4,
+            // The file, its columns and, when read whole, a record per row.
+            Task::Part(dir, part, _) => {
+                let file = dir
+                    .open_file(&part.name)
+                    .ok()
+                    .and_then(|f| f.into_file().metadata().ok())
+                    .map_or(0, |m| m.len());
+                let rows = part.rows.min(store::MAX_PART_ROWS);
+                file.saturating_mul(if self.exact { 5 } else { 8 })
+                    .saturating_add(rows.saturating_mul(1024))
+            }
+            _ => 0,
+        }
+    }
+}
+
+fn damaged() -> Error {
+    store::failed(IoKind::InvalidData)
 }
 
 fn too_long(stats: &mut ParseStats) {
@@ -640,13 +967,14 @@ impl Fold<'_, '_> {
         Ok(())
     }
 
-    fn take(&mut self, chunk: Chunk) -> Result<(), Error> {
+    /// Takes the next chunk; `reserved` is what its task holds.
+    fn take(&mut self, chunk: Chunk, reserved: &mut u64) -> Result<(), Error> {
         self.budget.check()?;
-        let mut part = 0;
-        if let Some((first, held)) = chunk.part_bytes {
-            self.budget.reserve(first)?;
-            self.budget.reserve(held.saturating_sub(first))?;
-            part = held.max(first);
+        if let Some(held) = chunk.held
+            && held > *reserved
+        {
+            self.budget.reserve(held - *reserved)?;
+            *reserved = held;
         }
         let s = &mut self.stats;
         s.skipped_lines = s.skipped_lines.saturating_add(chunk.stats.skipped_lines);
@@ -683,7 +1011,6 @@ impl Fold<'_, '_> {
             }
         }
         self.scanned(chunk.after)?;
-        self.budget.release(part);
         match chunk.error {
             Some(error) => Err(error),
             None => Ok(()),
@@ -721,20 +1048,48 @@ fn workers(plan: &Plan, budget: &Budget) -> usize {
             .map_or(1, std::num::NonZero::get)
             .min(MAX_WORKERS)
     });
-    // Not under a memory limit the queue itself would take a good part of.
+    // Not under a memory limit the threads themselves would take a good part of.
     let room = budget.limits.max_memory_mb.saturating_mul(1024 * 1024) / 4;
-    if budget.serial || (wanted as u64).saturating_mul(2 * SLOT_BYTES) > room {
+    if budget.exact || (wanted as u64).saturating_mul(LANE_BYTES) > room {
         1
     } else {
         wanted
     }
 }
 
-/// Makes the chunks on `n` threads and hands them to `fold` in task order.
+/// The next task with what it is to be reserved as.
+fn next<'a>(
+    shape: &Shape<'_>,
+    tasks: &mut Tasks<'a>,
+    budget: &mut Budget,
+) -> Option<(Task<'a>, u64)> {
+    let task = tasks.next()?;
+    budget.approximate |= matches!(task, Task::Part(..)) && !shape.exact;
+    let bytes = shape.input_bytes(&task);
+    Some((task, bytes))
+}
+
+/// Makes and takes the chunks on the query's thread.
+fn serial(shape: &Shape<'_>, mut tasks: Tasks<'_>, fold: &mut Fold<'_, '_>) -> Result<(), Error> {
+    while let Some((task, mut reserved)) = next(shape, &mut tasks, fold.budget) {
+        fold.budget.reserve(reserved)?;
+        let mut taken = Ok(());
+        shape.chunks(task, &mut |chunk| {
+            taken = fold.take(chunk, &mut reserved);
+            taken.is_ok()
+        });
+        taken?;
+        fold.budget.release(reserved);
+    }
+    Ok(())
+}
+
+/// Makes the chunks on `n` threads and takes them on the query's thread, in task order.
 fn parallel(
     shape: &Shape<'_>,
     mut tasks: Tasks<'_>,
     n: usize,
+    queue: u64,
     fold: &mut Fold<'_, '_>,
 ) -> Result<(), Error> {
     std::thread::scope(|scope| {
@@ -745,7 +1100,12 @@ fn parallel(
             let (made, ready) = mpsc::sync_channel::<Chunk>(2);
             let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
                 for task in take {
-                    if made.send(shape.chunk(task)).is_err() {
+                    let mut wanted = true;
+                    shape.chunks(task, &mut |chunk| {
+                        wanted = made.send(chunk).is_ok();
+                        wanted
+                    });
+                    if !wanted {
                         break;
                     }
                 }
@@ -756,29 +1116,51 @@ fn parallel(
             }
         }
         if lanes.is_empty() {
-            while let Some(task) = tasks.next() {
-                fold.take(shape.chunk(task))?;
-            }
-            return Ok(());
+            return serial(shape, tasks, fold);
         }
         let lost = || Error::EngineUnavailable;
         let (mut given, mut taken) = (0, 0);
+        // What each task that is out has reserved, oldest first, and one that did not fit yet.
+        let mut out = VecDeque::new();
+        let mut waiting = None;
         loop {
-            while given - taken < 2 * lanes.len() {
-                let Some(task) = tasks.next() else { break };
+            while out.len() < 2 * lanes.len() {
+                let Some((task, bytes)) = waiting
+                    .take()
+                    .or_else(|| next(shape, &mut tasks, fold.budget))
+                else {
+                    break;
+                };
+                if let Err(error) = fold.budget.reserve(bytes) {
+                    // Room is made by taking what is out; with nothing out, there is none.
+                    if out.is_empty() {
+                        return Err(error);
+                    }
+                    waiting = Some((task, bytes));
+                    break;
+                }
                 lanes[given % lanes.len()]
                     .0
                     .send(task)
                     .map_err(|_| lost())?;
+                out.push_back(bytes);
                 given += 1;
             }
-            if taken == given {
+            let Some(mut reserved) = out.pop_front() else {
                 return Ok(());
+            };
+            loop {
+                // Returning drops the channels, which ends the threads before the scope does.
+                let chunk = lanes[taken % lanes.len()].1.recv().map_err(|_| lost())?;
+                let last = chunk.last;
+                fold.budget.ahead = queue + out.iter().sum::<u64>();
+                fold.take(chunk, &mut reserved)?;
+                if last {
+                    break;
+                }
             }
-            let chunk = lanes[taken % lanes.len()].1.recv().map_err(|_| lost())?;
+            fold.budget.release(reserved);
             taken += 1;
-            // Returning drops the channels, which ends the threads before the scope does.
-            fold.take(chunk)?;
         }
     })
 }
@@ -790,11 +1172,12 @@ pub(super) fn run(
     d: &mut Diagnostics,
     sink: &mut Sink<'_>,
 ) -> Result<ParseStats, Error> {
-    let shape = Shape::new(plan, read_by_query);
+    let shape = Shape::new(plan, read_by_query, budget.exact);
     d.missing = shape.names.iter().cloned().collect();
     let n = workers(plan, budget);
-    let queue = if n > 1 { n as u64 * 2 * SLOT_BYTES } else { 0 };
+    let queue = if n > 1 { n as u64 * LANE_BYTES } else { 0 };
     budget.reserve(queue)?;
+    budget.ahead = queue;
     let mut fold = Fold {
         plan,
         names: Arc::clone(&shape.names),
@@ -806,29 +1189,17 @@ pub(super) fn run(
         batch_rows: 0,
         batch_bytes: 0,
     };
-    let mut tasks = Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES));
+    let tasks = Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES));
     if n > 1 {
-        parallel(&shape, tasks, n, &mut fold)?;
+        parallel(&shape, tasks, n, queue, &mut fold)?;
     } else {
-        while let Some(task) = tasks.next() {
-            fold.take(shape.chunk(task))?;
-        }
+        serial(&shape, tasks, &mut fold)?;
     }
     if fold.batch_rows > 0 {
         fold.flush()?;
     }
     fold.budget.check()?;
     fold.budget.release(queue);
+    fold.budget.ahead = 0;
     Ok(fold.stats)
-}
-
-/// Whether `error` may have come from the queue's own share of the memory limit.
-pub(crate) fn may_be_the_queue(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::LimitExceeded {
-            limit: LimitName::MaxMemoryMb,
-            ..
-        }
-    )
 }
