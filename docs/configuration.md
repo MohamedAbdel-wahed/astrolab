@@ -189,8 +189,9 @@ that contains them:
 | `engine.config` | `storage/astrolab/astrolab.toml` | Where `astrolab.toml` is written. The CLI transport and `astrolab:daemon` pass it as `--config` when the file exists. Without the file the engine searches its working directory, then uses its built-in defaults. Install refuses a path under `public/` |
 | `engine.maintenance_timeout_ms` | `3600000` | How long the adapter waits for `compact`, `aggregate` and `prune`, on both transports. Queries and ingest keep `limits.timeout_ms` plus one second. In `auto` mode none of these is retried over the CLI once the daemon has received it. Giving up over the socket does not stop the daemon's compaction; on the CLI it kills the engine process |
 | `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
-| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily AND `astrolab:aggregate` hourly. Off because `aggregate` is not implemented yet and would fail every hour. `compact` works: to schedule only that, add `Schedule::command('astrolab:compact')->daily()->withoutOverlapping()` yourself |
+| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily, then `astrolab:prune` daily, neither overlapping itself. Off by default because prune deletes data past `storage.retention_days_*`: check with `astrolab:prune --dry-run` first |
 | `schedule.compact_at` | `03:00` | Time of the daily compact |
+| `schedule.prune_at` | `04:00` | Time of the daily prune |
 | `queue.connection` | `null` | Queue connection for `exportLater()`; `null` = the default |
 | `queue.queue` | `null` | Queue name for `exportLater()` |
 

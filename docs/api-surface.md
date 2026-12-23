@@ -344,7 +344,8 @@ The engine's `prune` deletes what is past `storage.retention_days_raw` and
 `retention_days_parquet`. The two numbers (both or neither) say what the caller expects the
 retention to be: an engine configured otherwise, because its file is missing or it was started
 before a change, refuses with `invalid_request` (`retention_mismatch`) and deletes nothing. The
-adapters always send them. Both answer
+PHP and Go adapters always send them; the Rust one runs in the application, on its settings. Both
+transports answer
 `{"raw_deleted": n, "raw_kept": n, "parts_deleted": n, "bytes_freed": n, "days_expired": n}`;
 a dry run reports the same and changes nothing. It holds the compaction lock
 (`compaction_locked`), takes no query slot, has no deadline and stops safely, like `compact`.
@@ -359,7 +360,8 @@ is running**: that goes on, and a second one meanwhile is refused with `compacti
 compaction run by the binary is killed; what it had committed stays, and the next run takes up the
 rest. The same holds when the timeout passes.
 
-With `ASTROLAB_SCHEDULE=true` each maintenance task is scheduled so that it cannot overlap itself.
+With `ASTROLAB_SCHEDULE=true`, `astrolab:compact` runs daily at 03:00 and `astrolab:prune` at 04:00,
+each so that it cannot overlap itself; `astrolab:aggregate` is not scheduled.
 The schedule's lock lives in the application's cache; across processes or servers that do not
 share it, the engine's own lock is what refuses a second compaction.
 
