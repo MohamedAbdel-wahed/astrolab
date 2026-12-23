@@ -1343,4 +1343,29 @@ mod tests {
         let one = serde_json::json!({"event": "e".repeat(30), "user_id": id(256)});
         assert_eq!(run(512, one), ([false; 3], none, 1));
     }
+
+    #[test]
+    fn an_object_with_nothing_allowed_in_it_is_one_dropped_property() {
+        let names =
+            |of: &[&str]| -> Vec<Ident> { of.iter().map(|n| Ident::new(*n).unwrap()).collect() };
+        let redactor =
+            redactor("", None).with_property_allowlist(Ident::new("e").unwrap(), &names(&["a.b"]));
+        let event = prepared(
+            &redactor,
+            serde_json::json!({"event": "e", "properties": {
+                "a": {"b": 1, "c": 2},
+                "other": {"x": 1, "y": 2, "z": 3},
+                "empty": {},
+            }}),
+        );
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"a": {"b": 1}})
+        );
+        // `a.c`, `other` and `empty`.
+        assert_eq!(
+            event.warnings,
+            warned(&[(WarningKind::PropertyNotAllowlisted, 3)])
+        );
+    }
 }
