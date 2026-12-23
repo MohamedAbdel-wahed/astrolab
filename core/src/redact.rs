@@ -1143,4 +1143,48 @@ mod tests {
             Some(&serde_json::json!({"a": 1}))
         );
     }
+
+    fn redactor(ingest: &str, key: Option<HashKey>) -> Redactor {
+        let config = Config::from_toml(&format!(
+            "[ingest]\n{ingest}\n[sources.events]\nkind = \"events\"\n"
+        ))
+        .unwrap();
+        Redactor::new(&config, "events", key).unwrap()
+    }
+
+    #[test]
+    fn numbers_and_addresses_are_hidden_exactly_where_they_are() {
+        let redactor = redactor("", None);
+        for (text, expected) in [
+            // Nine to fifteen digits, at the start, in the middle and at the end.
+            ("12345678", "12345678"),
+            ("123456789", "[phone]"),
+            ("123456789012345", "[phone]"),
+            ("1234567890123456", "1234567890123456"),
+            ("call 5551234567", "call [phone]"),
+            ("5551234567 now", "[phone] now"),
+            ("a 555-123-4567. b", "a [phone]. b"),
+            ("x 5551234567) y", "x [phone] y"),
+            ("(5551234567)", "[phone]"),
+            ("(415) 555-2671 - ", "[phone] - "),
+            ("+20 100 123 4567", "[phone]"),
+            ("12345 x 67890", "12345 x 67890"),
+            // Part of a longer word, or an address.
+            ("id_5551234567", "id_5551234567"),
+            ("ORD5551234567", "ORD5551234567"),
+            ("at 192.168.100.200 ok", "at 192.168.100.200 ok"),
+            ("+", "+"),
+            ("( x", "( x"),
+            // Addresses.
+            ("a@b.co", "[email]"),
+            ("to a@b.co and c@d.io", "to [email] and [email]"),
+            ("a@.co", "a@.co"),
+            ("a@.b.co", "a@.b.co"),
+        ] {
+            let (out, hits) = redactor.scrub(text);
+            assert_eq!(out, expected, "{text}");
+            let marks = out.matches("[phone]").count() + out.matches("[email]").count();
+            assert_eq!(hits, marks as u64, "{text}");
+        }
+    }
 }
