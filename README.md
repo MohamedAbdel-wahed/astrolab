@@ -27,23 +27,34 @@ send the same strict spec document to the same core, and all three run the same 
 
 ## Install
 
-**Not published yet:** none of the packages or downloads below exists until the first release.
+**Not published yet:** nothing below works until the first release. In your application's directory:
 
-| You use | Add | Engine binary |
+```bash
+curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
+```
+
+It finds out whether the application is Laravel (PHP), Laravel Rust or Laravel Go, shows what it will
+change, and asks once. Then it adds the package, puts the engine binary in place (PHP and Go; its
+SHA-256 is checked), registers the package in Rust and Go applications that have the standard
+skeleton's registration point, and runs Astrolab's install and doctor commands. An edit is kept only
+if the project still builds. Anywhere else it prints the line for you to add.
+
+- Without a terminal (CI, Docker): `curl ... | sh -s -- --yes`. To only look: `sh -s -- --dry-run`.
+- PHP and Go need Linux (x86_64 or aarch64), where the engine runs.
+- To read it first, download it and run `sh install.sh`.
+
+### By hand
+
+| You use | Add the package | Then |
 | --- | --- | --- |
-| Laravel (PHP) | `composer require mohamedabdel-wahed/laravel-astrolab` | Needed, see below |
-| Laravel Rust | `cargo add laravel-astrolab` | Not needed: the core runs inside your application |
-| Laravel Go | `go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v0.1.0` | Needed, see below |
+| Laravel (PHP) | `composer require mohamedabdel-wahed/laravel-astrolab` | engine binary, `php artisan astrolab:install` |
+| Laravel Rust | `cargo add laravel-astrolab` | register the provider; no binary, the core runs inside your application |
+| Laravel Go | `go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v0.1.0` | list the package, engine binary, `astrolab:install` |
 
-The engine is one static binary for Linux x86_64 or aarch64. Download it from the
-[releases page](https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases) with `SHA256SUMS`, check it
-([how, and what that proves](docs/RELEASING.md#verifying-a-download)) and put it where your
-configuration's `engine.binary` points. Each adapter's README has the details:
-[PHP](adapters/laravel-php/README.md), [Rust](adapters/laravel-rust/README.md).
-
-Until the first release, use a checkout: a Composer path repository for PHP, a path dependency for
-Rust, a `replace` line in `go.mod` for Go, and `cargo build --release -p astrolab-engine` for the
-engine.
+The engine is one static binary. Download it from the [releases page](https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases)
+with `SHA256SUMS`, check it ([how, and what that proves](docs/RELEASING.md#verifying-a-download)) and
+put it where `engine.binary` points. Details: [PHP](adapters/laravel-php/README.md),
+[Rust](adapters/laravel-rust/README.md).
 
 ## Design documents
 

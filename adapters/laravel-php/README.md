@@ -14,12 +14,15 @@ The package is not finished. Read [What does not work yet](#what-does-not-work-y
 ## Install
 
 **Not published yet:** neither the Packagist package nor the engine download exists until the first
-release. From that day:
+release. From that day, in your application's directory:
 
 ```bash
-composer require mohamedabdel-wahed/laravel-astrolab
-php artisan astrolab:install
+curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
 ```
+
+It shows what it will do and asks once. By hand, the same is `composer require
+mohamedabdel-wahed/laravel-astrolab`, the engine binary ([below](#configuration-and-the-engine-binary))
+and `php artisan astrolab:install`.
 
 Until then, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/laravel-astrolab):
 

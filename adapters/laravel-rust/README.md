@@ -5,7 +5,14 @@ analytics core runs inside your application; there is no separate service.
 
 ## Install
 
-Rust 1.100.1 or newer. **Not on crates.io yet**; from the first release:
+Rust 1.100.1 or newer. **Not on crates.io yet.** From the first release, run this in your
+application's directory; it adds the crate and registers the provider, asking once:
+
+```bash
+curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
+```
+
+By hand:
 
 ```toml
 [dependencies]
