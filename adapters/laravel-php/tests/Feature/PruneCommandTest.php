@@ -32,7 +32,7 @@ beforeEach(function () {
 const RETENTION_FLAGS = ['--retention-days-raw', '21', '--retention-days-parquet', '500'];
 
 afterEach(function () {
-    foreach (['RESULT', 'ERROR', 'LOG'] as $var) {
+    foreach (['RESULT', 'ERROR', 'ERROR_REASON', 'LOG'] as $var) {
         putenv('FAKE_ENGINE_'.$var);
     }
 });
@@ -185,19 +185,48 @@ it('refuses to send one retention without the other', function () {
     expect(Engine::readLog($this->dir.'/cli.log'))->toBe([]);
 });
 
-it('says nothing was deleted and what to do when the engine refuses the retention', function (bool $dryRun) {
-    ($this->useMode)('cli');
-    putenv('FAKE_ENGINE_ERROR=invalid_request');
+/** Runs a prune the engine answers with this error, over `cli` or `daemon`; returns the output. */
+function refusedPrune(string $dir, string $mode, string $code, string $reason, array $options = []): string
+{
+    putenv('FAKE_ENGINE_ERROR='.$code);
+    putenv('FAKE_ENGINE_ERROR_REASON='.$reason);
+    $daemon = $mode === 'daemon' ? Engine::startDaemon($dir.'/a.sock', 'refuse')[0] : null;
 
-    expect(Artisan::call('astrolab:prune', ['--dry-run' => $dryRun]))->toBe(1);
+    try {
+        expect(Artisan::call('astrolab:prune', $options))->toBe(1);
 
-    expect(Artisan::output())
+        return Artisan::output();
+    } finally {
+        if ($daemon !== null) {
+            Engine::stopDaemon($daemon);
+        }
+    }
+}
+
+it('says the retention differs, and what to do, on retention_mismatch', function (string $mode, bool $dryRun) {
+    ($this->useMode)($mode);
+
+    expect(refusedPrune($this->dir, $mode, 'invalid_request', 'retention_mismatch', ['--dry-run' => $dryRun]))
         ->toContain('Nothing was deleted')
         ->toContain("the engine's retention differs from config/astrolab.php")
         ->toContain('php artisan astrolab:install --engine-config')
         ->toContain('restart the daemon')
-        ->not->toContain('engine said no');
-})->with(['real' => [false], 'dry run' => [true]]);
+        ->not->toContain('engine said no')->not->toContain('update the engine');
+})->with(['cli', 'daemon'])->with(['real' => [false], 'dry run' => [true]]);
+
+it('says to update the engine when it does not understand the request', function (string $mode, string $code, string $reason) {
+    ($this->useMode)($mode);
+
+    expect(refusedPrune($this->dir, $mode, $code, $reason))
+        ->toContain('Nothing was deleted')
+        ->toContain('['.$code.']')
+        ->toContain('update the engine')
+        ->toContain('php artisan astrolab:doctor')
+        ->not->toContain('retention differs')->not->toContain('engine said no');
+})->with(['cli', 'daemon'])->with([
+    'older daemon' => ['invalid_request', 'payload_shape'],
+    'older binary' => ['usage_error', 'unknown_flag'],
+]);
 
 it('does not try the CLI when the daemon refuses the retention', function () {
     ($this->useMode)('auto');

@@ -29,11 +29,16 @@ final class PruneCommand extends MaintenanceCommand
 
     protected function explain(AstrolabException $e): ?string
     {
-        // The rest of this request is fixed by the adapter, so this is the engine's refusal of the
-        // retention (or a daemon too old to know it, which a restart also cures).
-        return $e->errorCode() !== 'invalid_request' ? null
-            : "Nothing was deleted [invalid_request]: the engine's retention differs from config/astrolab.php. "
+        $code = $e->errorCode();
+        if ($code === 'invalid_request' && ($e->details()['reason'] ?? null) === 'retention_mismatch') {
+            return "Nothing was deleted [invalid_request]: the engine's retention differs from config/astrolab.php. "
                 .'Run php artisan astrolab:install --engine-config, and restart the daemon if one runs.';
+        }
+
+        // The adapter fixes the rest of the request, so an engine that rejects it predates it.
+        return $code !== 'invalid_request' && $code !== 'usage_error' ? null
+            : sprintf('Nothing was deleted [%s]: the engine does not fit this version of the package. ', $code)
+                .'Please update the engine (check with php artisan astrolab:doctor), and restart the daemon if one runs.';
     }
 
     protected function report(array $result): void

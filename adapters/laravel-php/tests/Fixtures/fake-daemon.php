@@ -48,7 +48,8 @@ while (($conn = @stream_socket_accept($server, 30)) !== false) {
 
     if ($mode === 'refuse') {
         $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => false, 'error' => [
-            'code' => 'invalid_request', 'message' => 'engine said no', 'details' => (object) [],
+            'code' => getenv('FAKE_ENGINE_ERROR') ?: 'invalid_request', 'message' => 'engine said no',
+            'details' => ['reason' => getenv('FAKE_ENGINE_ERROR_REASON') ?: 'retention_mismatch'],
         ]];
     } elseif ($mode === 'error') {
         $payload = ['protocol_version' => 1, 'id' => $id, 'ok' => false, 'error' => [
