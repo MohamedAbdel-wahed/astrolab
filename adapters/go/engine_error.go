@@ -25,6 +25,8 @@ const (
 	CodeNumericFieldRequired       = "numeric_field_required"
 	CodeFirstSeenUnavailable       = "first_seen_unavailable"
 	CodeIOError                    = "io_error"
+	CodeCompactionLocked           = "compaction_locked"
+	CodeManifestCorrupt            = "manifest_corrupt"
 	CodeInternalError              = "internal_error"
 )
 

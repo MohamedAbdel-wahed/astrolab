@@ -7,6 +7,7 @@ namespace Astrolab\Support;
 use Astrolab\Exceptions\AnalysisUnsupported;
 use Astrolab\Exceptions\ArithmeticOverflow;
 use Astrolab\Exceptions\AstrolabException;
+use Astrolab\Exceptions\CompactionLocked;
 use Astrolab\Exceptions\EngineError;
 use Astrolab\Exceptions\EngineUnavailable;
 use Astrolab\Exceptions\FieldNotAllowed;
@@ -15,6 +16,7 @@ use Astrolab\Exceptions\InvalidMoney;
 use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Exceptions\IoError;
 use Astrolab\Exceptions\LimitExceeded;
+use Astrolab\Exceptions\ManifestCorrupt;
 use Astrolab\Exceptions\NumericFieldRequired;
 use Astrolab\Exceptions\PathRefused;
 use Astrolab\Exceptions\ProtocolVersionUnsupported;
@@ -50,6 +52,8 @@ final class ErrorMapper
         'numeric_field_required' => NumericFieldRequired::class,
         'first_seen_unavailable' => FirstSeenUnavailable::class,
         'io_error' => IoError::class,
+        'compaction_locked' => CompactionLocked::class,
+        'manifest_corrupt' => ManifestCorrupt::class,
     ];
 
     /**

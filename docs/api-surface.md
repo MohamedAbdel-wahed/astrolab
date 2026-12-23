@@ -354,6 +354,8 @@ string-matches a message:
 | `arithmetic_overflow` | `ArithmeticOverflow` | `Error::ArithmeticOverflow` | `*astrolab.EngineError` |
 | `field_not_allowed` | `FieldNotAllowed` | `Error::FieldNotAllowed` | `*astrolab.EngineError` |
 | `engine_unavailable` | `EngineUnavailable` | n/a (in-process) | `*astrolab.UnavailableError` |
+| `compaction_locked` | `CompactionLocked` | `Error::CompactionLocked` | `*astrolab.EngineError` |
+| `manifest_corrupt` | `ManifestCorrupt` | `Error::ManifestCorrupt { reason }` | `*astrolab.EngineError` |
 
 In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooBusy` and so on).
 

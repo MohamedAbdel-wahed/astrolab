@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Astrolab\Client\Protocol;
 use Astrolab\Exceptions\AnalysisUnsupported;
 use Astrolab\Exceptions\ArithmeticOverflow;
+use Astrolab\Exceptions\CompactionLocked;
 use Astrolab\Exceptions\EngineError;
 use Astrolab\Exceptions\EngineUnavailable;
 use Astrolab\Exceptions\FieldNotAllowed;
@@ -13,6 +14,7 @@ use Astrolab\Exceptions\InvalidMoney;
 use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Exceptions\IoError;
 use Astrolab\Exceptions\LimitExceeded;
+use Astrolab\Exceptions\ManifestCorrupt;
 use Astrolab\Exceptions\NumericFieldRequired;
 use Astrolab\Exceptions\PathRefused;
 use Astrolab\Exceptions\ProtocolVersionUnsupported;
@@ -50,6 +52,8 @@ it('maps every core error code to its exception class', function (string $code, 
     ['numeric_field_required', NumericFieldRequired::class],
     ['first_seen_unavailable', FirstSeenUnavailable::class],
     ['io_error', IoError::class],
+    ['compaction_locked', CompactionLocked::class],
+    ['manifest_corrupt', ManifestCorrupt::class],
 ]);
 
 it('keys on the CODE and never reads the message', function () {
@@ -81,6 +85,9 @@ it('exposes structured details from the error object', function () {
 
     $money = ErrorMapper::fromErrorObject(['code' => 'money_must_be_minor_units', 'message' => 'm', 'details' => ['field' => 'amount']]);
     expect($money)->toBeInstanceOf(InvalidMoney::class)->and($money->field())->toBe('amount');
+
+    $manifest = ErrorMapper::fromErrorObject(['code' => 'manifest_corrupt', 'message' => 'm', 'details' => ['reason' => 'too_large']]);
+    expect($manifest)->toBeInstanceOf(ManifestCorrupt::class)->and($manifest->reason())->toBe('too_large');
 });
 
 it('maps through the protocol envelope', function () {
