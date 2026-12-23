@@ -3,7 +3,6 @@ package astrolab
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -81,7 +80,7 @@ func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error
 	output := bytes.TrimSpace(stdout.Bytes())
 	var decoded map[string]any
 	if len(output) > 0 {
-		if err := json.Unmarshal(output, &decoded); err != nil {
+		if err := decodeJSON(output, &decoded); err != nil {
 			return nil, &ProtocolError{Message: "the engine wrote output that is not JSON: " + err.Error()}
 		}
 	}
@@ -95,6 +94,10 @@ func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error
 		return nil, &ProtocolError{Message: "the engine reported a failure without an error object."}
 	}
 	if runErr != nil {
+		// The engine writes its failure envelope to stderr, leaving stdout empty.
+		if raw, ok := stderrEnvelope(stderr.Bytes()); ok {
+			return nil, engineError(raw)
+		}
 		return nil, &UnavailableError{
 			Message:                     "the Astrolab engine exited with a failure status.",
 			RequestMayHaveBeenDelivered: true,
@@ -198,4 +201,16 @@ func ndjson(payload map[string]any) (string, error) {
 		return "", &RequestTooLargeError{Size: out.Len(), Cap: MaxRequestBytes}
 	}
 	return out.String(), nil
+}
+
+// stderrEnvelope returns the error object on the last line of stderr. Anything else there is an
+// operator log and is never quoted to the caller.
+func stderrEnvelope(stderr []byte) (map[string]any, bool) {
+	lines := bytes.Split(bytes.TrimSpace(stderr), []byte("\n"))
+	var envelope map[string]any
+	if err := decodeJSON(lines[len(lines)-1], &envelope); err != nil {
+		return nil, false
+	}
+	raw, ok := envelope["error"].(map[string]any)
+	return raw, ok
 }

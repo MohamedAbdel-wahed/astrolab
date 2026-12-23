@@ -63,9 +63,9 @@ HOME=/root COMPOSER_HOME=/root/.composer php /tmp/composer-setup.php \
   --install-dir=/usr/local/bin --filename=composer
 rm -f /tmp/composer-setup.php
 
-# ---- Go: Goravel v1.18 needs >= 1.25 (docs/upstream-versions.md). Pin an
+# ---- Go: Laravel Go v0.5 needs >= 1.27 (docs/upstream-versions.md). Pin an
 #      explicit version rather than "latest" so a CI run is reproducible.
-GO_VER=1.25.4
+GO_VER=1.27.4
 curl -fsSL "https://go.dev/dl/go$${GO_VER}.linux-amd64.tar.gz" -o /tmp/go.tgz
 rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tgz && rm -f /tmp/go.tgz
 echo 'export PATH=/usr/local/go/bin:$PATH' > /etc/profile.d/go.sh
