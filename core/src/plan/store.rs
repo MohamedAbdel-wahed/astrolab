@@ -130,9 +130,10 @@ pub(super) fn read_part(
     let file = dir.open_file(&part.name)?.into_file();
     let length = file.metadata().map_err(|e| failed(e.kind().into()))?.len();
     // Before reading: the file, its decompressed columns, and the rows built from them.
+    let listed = part.rows.min(MAX_PART_ROWS);
     let mut reserved = length
         .saturating_mul(5)
-        .saturating_add(part.rows.min(MAX_PART_ROWS).saturating_mul(512));
+        .saturating_add(listed.saturating_mul(1024));
     budget.reserve(reserved)?;
     let mut bytes = Vec::new();
     file.take(length)
@@ -143,8 +144,14 @@ pub(super) fn read_part(
     if rows.len() as u64 != part.rows {
         return Err(failed(IoKind::InvalidData));
     }
-    // Compressible data holds far more than its file size suggests: account for what is held.
-    let held = rows.iter().map(held_bytes).sum::<u64>();
+    // Compressible data holds far more than its file size suggests: account for what is held,
+    // and for the file and columns that were alive beside the rows while they were built.
+    let held = rows
+        .iter()
+        .map(held_bytes)
+        .sum::<u64>()
+        .saturating_add(length)
+        .saturating_add(listed.saturating_mul(256));
     if held > reserved {
         budget.reserve(held - reserved)?;
         reserved = held;
@@ -164,19 +171,28 @@ fn held_bytes(row: &EventRecord) -> u64 {
         + map_bytes(&row.props)
 }
 
+/// A `BTreeMap` holds its entries in nodes of eleven slots, allocated whole and, filled in key
+/// order, about half full.
 fn map_bytes(map: &Map<String, Value>) -> u64 {
-    map.iter()
-        .map(|(k, v)| 64 + k.len() as u64 + value_bytes(v))
-        .sum()
+    let node = 11 * size_of::<(String, Value)>() as u64 + 16;
+    let nodes = (map.len() as u64).div_ceil(6).saturating_mul(node);
+    let heap: u64 = map
+        .iter()
+        .map(|(k, v)| k.len() as u64 + value_heap(v))
+        .sum();
+    nodes + heap
 }
 
-fn value_bytes(value: &Value) -> u64 {
-    size_of::<Value>() as u64
-        + match value {
-            Value::String(s) => s.len() as u64,
-            Value::Number(_) => 16,
-            Value::Array(a) => a.iter().map(value_bytes).sum(),
-            Value::Object(m) => map_bytes(m),
-            _ => 0,
-        }
+/// What a value owns beyond its own slot.
+fn value_heap(value: &Value) -> u64 {
+    match value {
+        Value::String(s) => s.len() as u64,
+        Value::Number(_) => 16,
+        Value::Array(a) => a
+            .iter()
+            .map(|v| size_of::<Value>() as u64 + value_heap(v))
+            .sum(),
+        Value::Object(m) => map_bytes(m),
+        _ => 0,
+    }
 }
