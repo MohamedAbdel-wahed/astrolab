@@ -29,3 +29,8 @@ pub use query::{Op, Query, Security};
 pub use report::{Report, Reports};
 pub use track::{MAX_BUFFERED_EVENTS, Props, track};
 pub use value::{IntoScalar, IntoSeconds};
+
+/// Compiles the README's examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
