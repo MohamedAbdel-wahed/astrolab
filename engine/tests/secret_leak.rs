@@ -20,7 +20,7 @@
 //! documented exception (`source_unknown` names the source, `field_not_allowed` names the field,
 //! "safe: the caller supplied it"). Correlation ids are also echoed to their sender (A23);
 //! the protocol battery checks that echo separately and scans every other reply field.
-use astrolab_core::error::{IoKind, LimitName, PathRefusal, SpecIssue};
+use astrolab_core::error::{IoKind, LimitName, ManifestIssue, PathRefusal, SpecIssue};
 use astrolab_engine::{
     EngineError,
     error::{Feature, RequestIssue, StartupIssue, UsageIssue},
@@ -956,6 +956,10 @@ fn every_engine_error() -> Vec<EngineError> {
         EngineError::Core(C::NumericFieldRequired { field: id() }),
         EngineError::Core(C::FirstSeenUnavailable),
         EngineError::Core(C::EngineUnavailable),
+        EngineError::Core(C::CompactionLocked),
+        EngineError::Core(C::ManifestCorrupt {
+            reason: ManifestIssue::Corrupt,
+        }),
         EngineError::Core(C::PathRefused {
             source: id(),
             reason: PathRefusal::OutsideBase,
