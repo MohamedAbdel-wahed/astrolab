@@ -9,6 +9,8 @@
 //!
 //! # Memory
 //!
+//! Files are read by their own thread, so that waiting for the disk takes no time from the fold.
+//!
 //! A chunk ends at [`PIECE_BYTES`] of rows, and a thread waits while two of its chunks are not yet
 //! taken, so what the threads hold besides their input is bounded and reserved as one amount per
 //! thread. A task's input (a part, or a very long line) is reserved by the query's thread before
@@ -63,6 +65,9 @@ const PIECE_BYTES: u64 = 512 * 1024;
 const PIECE_ROWS: u32 = 4096;
 /// What one thread is reserved for its chunks and the lines it works on.
 const LANE_BYTES: u64 = 4 * 1024 * 1024;
+/// Tasks the reading thread may be ahead of the one the query's thread hands out next. It is
+/// deep enough for the parts it brings into the file cache to stay ahead of their decoding.
+const READ_AHEAD: usize = 8;
 /// A task of lines no longer than this is covered by its thread's reservation.
 const SHORT_LINES: usize = 2 * CHUNK_BYTES;
 /// The columns every event has besides its properties.
@@ -1051,7 +1056,7 @@ fn workers(plan: &Plan, budget: &Budget) -> usize {
     });
     // Not under a memory limit the threads themselves would take a good part of.
     let room = budget.limits.max_memory_mb.saturating_mul(1024 * 1024) / 4;
-    if budget.exact || (wanted as u64).saturating_mul(LANE_BYTES) > room {
+    if budget.exact || (wanted as u64).saturating_add(1).saturating_mul(LANE_BYTES) > room {
         1
     } else {
         wanted
@@ -1070,6 +1075,16 @@ fn next<'a>(
     Some((task, bytes))
 }
 
+/// Brings a part into the file cache, ahead of the thread that will decode it. A failure is that
+/// thread's to report.
+fn read_ahead(task: &Task<'_>) {
+    if let Task::Part(dir, part, _) = task
+        && let Ok(file) = dir.open_file(&part.name)
+    {
+        let _ = std::io::copy(&mut file.into_file(), &mut std::io::sink());
+    }
+}
+
 /// Makes and takes the chunks on the query's thread.
 fn serial(shape: &Shape<'_>, mut tasks: Tasks<'_>, fold: &mut Fold<'_, '_>) -> Result<(), Error> {
     while let Some((task, mut reserved)) = next(shape, &mut tasks, fold.budget) {
@@ -1086,9 +1101,9 @@ fn serial(shape: &Shape<'_>, mut tasks: Tasks<'_>, fold: &mut Fold<'_, '_>) -> R
 }
 
 /// Makes the chunks on `n` threads and takes them on the query's thread, in task order.
-fn parallel(
-    shape: &Shape<'_>,
-    mut tasks: Tasks<'_>,
+fn parallel<'a>(
+    shape: &Shape<'a>,
+    tasks: impl Fn() -> Tasks<'a> + Sync,
     n: usize,
     queue: u64,
     fold: &mut Fold<'_, '_>,
@@ -1116,8 +1131,22 @@ fn parallel(
                 Err(_) => break,
             }
         }
-        if lanes.is_empty() {
-            return serial(shape, tasks, fold);
+        let (read, ready_tasks) = mpsc::sync_channel::<(Task<'a>, u64)>(READ_AHEAD);
+        let tasks = &tasks;
+        let reader = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let mut tasks = tasks();
+            while let Some(task) = tasks.next() {
+                let bytes = shape.input_bytes(&task);
+                read_ahead(&task);
+                // Fails once the query has ended.
+                if read.send((task, bytes)).is_err() {
+                    break;
+                }
+            }
+        });
+        if lanes.is_empty() || reader.is_err() {
+            drop((lanes, ready_tasks));
+            return serial(shape, tasks(), fold);
         }
         let lost = || Error::EngineUnavailable;
         let (mut given, mut taken) = (0, 0);
@@ -1126,12 +1155,10 @@ fn parallel(
         let mut waiting = None;
         loop {
             while out.len() < 2 * lanes.len() {
-                let Some((task, bytes)) = waiting
-                    .take()
-                    .or_else(|| next(shape, &mut tasks, fold.budget))
-                else {
+                let Some((task, bytes)) = waiting.take().or_else(|| ready_tasks.recv().ok()) else {
                     break;
                 };
+                fold.budget.approximate |= matches!(task, Task::Part(..)) && !shape.exact;
                 if let Err(error) = fold.budget.reserve(bytes) {
                     // Room is made by taking what is out; with nothing out, there is none.
                     if out.is_empty() {
@@ -1176,7 +1203,12 @@ pub(super) fn run(
     let shape = Shape::new(plan, read_by_query, budget.exact);
     d.missing = shape.names.iter().cloned().collect();
     let n = workers(plan, budget);
-    let queue = if n > 1 { n as u64 * LANE_BYTES } else { 0 };
+    // The last is the reading thread's.
+    let queue = if n > 1 {
+        (n as u64 + 1) * LANE_BYTES
+    } else {
+        0
+    };
     budget.reserve(queue)?;
     budget.ahead = queue;
     let mut fold = Fold {
@@ -1190,11 +1222,11 @@ pub(super) fn run(
         batch_rows: 0,
         batch_bytes: 0,
     };
-    let tasks = Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES));
+    let tasks = || Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES));
     if n > 1 {
         parallel(&shape, tasks, n, queue, &mut fold)?;
     } else {
-        serial(&shape, tasks, &mut fold)?;
+        serial(&shape, tasks(), &mut fold)?;
     }
     if fold.batch_rows > 0 {
         fold.flush()?;

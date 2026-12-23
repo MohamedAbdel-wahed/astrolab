@@ -181,6 +181,26 @@ def evict(paths):
     return "drop_caches" if dropped else "posix_fadvise"
 
 
+def warm_up(paths):
+    """Reads every file here, outside any container. The pages are then the host's, so a run that
+    finds them does not count them against its own memory limit and need not read them again."""
+    for path in paths:
+        for name in files_under(path):
+            with open(name, "rb") as f:
+                while f.read(1 << 20):
+                    pass
+
+
+def device_read_bytes(path):
+    """Bytes read so far from the device `path` is on, or None if it cannot be told."""
+    device = os.stat(path).st_dev
+    try:
+        with open(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat") as f:
+            return int(f.read().split()[2]) * 512
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def wait_for_idle():
     deadline = time.monotonic() + 420
     while True:
@@ -317,13 +337,19 @@ class Bench:
             inside += ["--stdin", "/work/spec.json"]
         if keep:
             inside.append("--keep-output")
-        return self.container(work, [*inside, "--", "/opt/astrolab/astrolab", sub])
+        before = device_read_bytes(work)
+        result = self.container(work, [*inside, "--", "/opt/astrolab/astrolab", sub])
+        after = device_read_bytes(work)
+        if before is not None and after is not None:
+            result["read_bytes"] = after - before
+        return result
 
     def row(self, name, cache, results, limits):
         ok = [r for r in results if r["exit"] == 0]
         walls = [r["wall_s"] for r in ok] or [r["wall_s"] for r in results if r["wall_s"]]
         rss = [r["rss_bytes"] for r in results if r["rss_bytes"]]
         cgroup = [r["cgroup_peak_bytes"] for r in results if r["cgroup_peak_bytes"]]
+        reads = [r["read_bytes"] for r in results if r.get("read_bytes") is not None]
         errors = sorted({f"{r['error']}" + (f" ({r['limit']})" if r.get("limit") else "")
                          for r in results if r["exit"] != 0})
         row = {"query": name, "cache": cache, "runs": len(results),
@@ -331,15 +357,19 @@ class Bench:
                "worst": max(walls) if walls else None,
                "rss": max(rss) / 1e6 if rss else None,
                "cgroup": max(cgroup) / 1e6 if cgroup else None, "limits": limits,
+               "read": max(reads) / 1e6 if reads else None,
                "outcome": "refused: " + ", ".join(errors) if errors else "ok"}
         self.rows.append(row)
         say(f"  {name} [{cache}, {limits}] " + " ".join(
-            f"{w:.2f}" for w in walls) + f" s, rss {row['rss'] or 0:.0f} MB, {row['outcome']}")
+            f"{w:.2f}" for w in walls) + f" s, rss {row['rss'] or 0:.0f} MB, {row['outcome']}"
+            + (f"; MB read from disk per run: {' '.join(f'{b / 1e6:.0f}' for b in reads)}"
+               if reads else ""))
         return row
 
-    def measure(self, name, work, spec):
-        """Times one query cold and warm. Returns the worst time at default limits (None when a
-        default limit refused it), the peak RSS of completed runs and the limits that worked."""
+    def measure(self, name, work, spec, allowed=()):
+        """Times one query cold and warm. Returns the worst time (None when a default limit other
+        than those `allowed` had to be raised), the peak RSS of completed runs and the limits that
+        worked."""
         raised = {}
         self.configure(work, raised)
         refused = False
@@ -361,23 +391,27 @@ class Bench:
         for _ in range(self.cold_runs):
             self.eviction = evict([work, self.logs, self.bin])
             cold.append(self.engine(work, "query", spec))
-        # The cold runs have just read every file, so the cache is warm from here on.
+        evict([work, self.logs, self.bin])
+        warm_up([work, self.logs, self.bin])
         warm = [self.engine(work, "query", spec) for _ in range(self.warm_runs)]
         self.row(name, "cold", cold, label)
         self.row(name, "warm", warm, label)
         both = cold + warm
         done = [r for r in both if r["exit"] == 0]
-        worst = max(r["wall_s"] for r in done) if len(done) == len(both) and not refused else None
+        judged = len(done) == len(both) and (not refused or set(raised) <= set(allowed))
+        worst = max(r["wall_s"] for r in done) if judged else None
         rss = max((r["rss_bytes"] for r in done), default=None)
         digest = done[0]["digest"] if done else None
         if done and not done[0]["rows"]:
             fail(f"{name} returned no rows: the data or the spec is wrong")
         return worst, rss, raised, digest
 
-    def judge(self, code, worst, rss):
+    def judge(self, code, worst, rss, raised=()):
         limit = self.targets[code]
         shown = "refused at default limits" if worst is None else f"{worst:.2f} s"
-        self.verdicts[code] = (worst is not None and worst < limit, f"{shown} (< {limit:g} s)")
+        note = "".join(f", {k} raised to {RAISED[k]}" for k in raised) if worst is not None else ""
+        self.verdicts[code] = (worst is not None and worst < limit,
+                               f"{shown} (< {limit:g} s{note})")
         self.rss[code] = rss
 
     # -- stages -----------------------------------------------------------------------------------
@@ -500,8 +534,11 @@ class Bench:
                           "group_by": [{"field": "endpoint"}],  # as slowestEndpoints()
                           "order_by": [{"key": "p95_request_time", "dir": "desc"}],
                           "limit": 10}}
-        worst, rss, _, _ = self.measure("slowest endpoints, nginx", work, spec)
-        self.judge("SC-004", worst, rss)
+        # The default timeout_ms (5 s) is below the target itself, so SC-004 is judged on the run
+        # with that one limit raised, and the verdict says so.
+        worst, rss, raised, _ = self.measure("slowest endpoints, nginx", work, spec,
+                                             allowed=("timeout_ms",))
+        self.judge("SC-004", worst, rss, raised)
 
     # -- report -----------------------------------------------------------------------------------
 
@@ -516,12 +553,13 @@ class Bench:
         say(f"data: {self.events} events over {DAYS} days; nginx {self.nginx_bytes} bytes over "
             f"{NGINX_DAYS} days; cold = file cache evicted ({self.eviction})")
         say("| query | cache | runs | median s | worst s | peak RSS MB | cgroup peak MB (with "
-            "page cache) | limits | outcome |")
-        say("|---|---|---|---|---|---|---|---|---|")
+            "page cache) | MB read, most | limits | outcome |")
+        say("|---|---|---|---|---|---|---|---|---|---|")
         for r in self.rows:
             say(f"| {r['query']} | {r['cache']} | {r['runs']} | {number(r['median'], '{:.2f}')} | "
                 f"{number(r['worst'], '{:.2f}')} | {number(r['rss'], '{:.0f}')} | "
-                f"{number(r['cgroup'], '{:.0f}')} | {r['limits']} | {r['outcome']} |")
+                f"{number(r['cgroup'], '{:.0f}')} | {number(r['read'], '{:.0f}')} | "
+                f"{r['limits']} | {r['outcome']} |")
         for note in self.notes:
             say(note)
         measured = [v for v in self.rss.values() if v is not None]
