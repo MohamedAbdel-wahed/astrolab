@@ -1,5 +1,7 @@
 //! The service provider.
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
+
+use astrolab::{config::SourceConfig, error::SpecIssue};
 
 use laravel::{
     config::{Config, Env},
@@ -7,7 +9,32 @@ use laravel::{
     foundation::ServiceProvider,
 };
 
-use crate::{Astrolab, AstrolabConfig, Report, Reports};
+use crate::{Astrolab, AstrolabConfig, Error, Report, Reports};
+
+/// Puts relative storage and log directories under the application's base path, so they do not
+/// depend on the process working directory. Joining keeps an absolute directory as it is.
+fn anchor(base: &Path, config: &mut astrolab::config::Config) -> Result<(), Error> {
+    let logs = config
+        .sources
+        .values_mut()
+        .filter_map(|source| match source {
+            SourceConfig::Logs { base_dir, .. } => Some(base_dir),
+            _ => None,
+        });
+    for directory in [&mut config.storage.root, &mut config.storage.export_dir]
+        .into_iter()
+        .chain(logs)
+    {
+        *directory = base
+            .join(&directory)
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::SpecInvalid {
+                issue: SpecIssue::Configuration,
+            })?;
+    }
+    Ok(())
+}
 
 /// Registers Astrolab: `providers.add(AstrolabServiceProvider::default())`.
 #[derive(Default)]
@@ -31,7 +58,8 @@ impl ServiceProvider for AstrolabServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(async |app| {
-            let config = app.config().section::<AstrolabConfig>().engine_config();
+            let mut config = app.config().section::<AstrolabConfig>().engine_config();
+            anchor(&app.config().app.base_path, &mut config)?;
             Ok(Astrolab::new(config))
         });
         let reports = self.reports.clone();
