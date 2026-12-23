@@ -283,7 +283,7 @@ asserts the resulting modes under `umask 077`.
 
 ## 8. Binary distribution
 
-- Binaries come from `https://github.com/MohamedAbdel-wahed/astrolab/releases`. Nothing downloads them at run
+- Binaries come from `https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases`. Nothing downloads them at run
   time: a person puts the file in place and records its version and SHA256 in config.
 - **Never auto-updates.** A version mismatch is reported by `astrolab:doctor` as a finding with
   the command to run; it is not resolved silently.

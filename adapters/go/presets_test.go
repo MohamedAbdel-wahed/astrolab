@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 const dayBefore = "2026-12-03T00:00:00Z"

@@ -11,7 +11,7 @@ use Opis\JsonSchema\Validator;
  */
 final class Specs
 {
-    public const SCHEMA_ID = 'https://github.com/MohamedAbdel-wahed/astrolab/spec/v1/astrolab-spec-1.0.json';
+    public const SCHEMA_ID = 'https://github.com/MohamedAbdel-wahed/laravel-astrolab/spec/v1/astrolab-spec-1.0.json';
 
     public static function root(): string
     {

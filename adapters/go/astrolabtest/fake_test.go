@@ -8,8 +8,8 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/laraveltest"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
-	"github.com/MohamedAbdel-wahed/astrolab/adapters/go/astrolabtest"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
+	"github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go/astrolabtest"
 )
 
 type byCity struct{}

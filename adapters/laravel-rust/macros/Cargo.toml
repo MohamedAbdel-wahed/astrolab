@@ -1,11 +1,11 @@
 [package]
-name = "astrolab-laravel-macros"
+name = "laravel-astrolab-macros"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
-description = "The #[report] attribute of astrolab-laravel."
+description = "The #[report] attribute of laravel-astrolab."
 license = "MIT"
-repository = "https://github.com/MohamedAbdel-wahed/astrolab"
+repository = "https://github.com/MohamedAbdel-wahed/laravel-astrolab"
 readme = "README.md"
 keywords = ["analytics", "laravel"]
 categories = ["development-tools::procedural-macro-helpers"]
@@ -13,6 +13,7 @@ include = ["/src/**/*", "/README.md", "/LICENSE"]
 publish = false
 
 [lib]
+name = "astrolab_laravel_macros"
 proc-macro = true
 
 [dependencies]

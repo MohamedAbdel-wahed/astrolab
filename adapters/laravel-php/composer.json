@@ -1,12 +1,12 @@
 {
-    "name": "mohamedabdel-wahed/astrolab",
+    "name": "mohamedabdel-wahed/laravel-astrolab",
     "description": "Laravel adapter for the Astrolab analytics engine: a strict spec builder, typed results, and a socket/CLI transport. Contains no query engine.",
     "type": "library",
     "license": "MIT",
-    "homepage": "https://github.com/MohamedAbdel-wahed/astrolab",
+    "homepage": "https://github.com/MohamedAbdel-wahed/laravel-astrolab",
     "support": {
-        "issues": "https://github.com/MohamedAbdel-wahed/astrolab/issues",
-        "source": "https://github.com/MohamedAbdel-wahed/astrolab"
+        "issues": "https://github.com/MohamedAbdel-wahed/laravel-astrolab/issues",
+        "source": "https://github.com/MohamedAbdel-wahed/laravel-astrolab"
     },
     "keywords": [
         "laravel",

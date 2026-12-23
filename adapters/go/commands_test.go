@@ -20,7 +20,7 @@ import (
 	"go.laravel.com/console"
 	"go.laravel.com/laraveltest"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // engineScript writes an executable at storage/astrolab/bin/astrolab under base.

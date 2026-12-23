@@ -45,13 +45,13 @@ astrolab/
 │       └── daemon/                       # Unix socket, length-prefixed JSON, versioned
 │
 ├── adapters/
-│   ├── laravel-php/                      # composer mohamedabdel-wahed/astrolab, ns Astrolab\
+│   ├── laravel-php/                      # composer mohamedabdel-wahed/laravel-astrolab, ns Astrolab\
 │   │   ├── src/{Astrolab.php,Report.php,Query.php,Client/,Commands/,Jobs/,Support/}
 │   │   ├── config/astrolab.php
 │   │   └── tests/                        # Pest
-│   ├── laravel-rust/                     # crate `astrolab-laravel` — core IN-PROCESS
+│   ├── laravel-rust/                     # crate `laravel-astrolab` — core IN-PROCESS
 │   │   └── src/{lib.rs,provider.rs,config.rs,report.rs,commands/,jobs/}
-│   └── go/                               # module github.com/MohamedAbdel-wahed/astrolab/adapters/go
+│   └── go/                               # module github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
 │       ├── *.go                          # package astrolab: the Laravel Go package and the
 │       │                                 # client it is built on
 │       └── astrolabtest/                 # fake for application tests

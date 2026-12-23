@@ -14,7 +14,7 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/laraveltest"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 var dryRun = map[string]any{"dry_run": true}

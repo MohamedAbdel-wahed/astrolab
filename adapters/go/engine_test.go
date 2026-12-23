@@ -27,7 +27,7 @@ import (
 	"go.laravel.com/console"
 	"go.laravel.com/laraveltest"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 const engineVariable = "ASTROLAB_TEST_ENGINE"

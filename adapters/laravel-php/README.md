@@ -17,15 +17,15 @@ The package is not finished. Read [What does not work yet](#what-does-not-work-y
 release. From that day:
 
 ```bash
-composer require mohamedabdel-wahed/astrolab
+composer require mohamedabdel-wahed/laravel-astrolab
 php artisan astrolab:install
 ```
 
-Until then, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/astrolab):
+Until then, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/laravel-astrolab):
 
 ```bash
-composer config repositories.astrolab path /path/to/astrolab/adapters/laravel-php
-composer require mohamedabdel-wahed/astrolab:@dev
+composer config repositories.astrolab path /path/to/laravel-astrolab/adapters/laravel-php
+composer require mohamedabdel-wahed/laravel-astrolab:@dev
 ```
 
 `astrolab:install` publishes `config/astrolab.php`, creates `storage/astrolab/`, writes
@@ -33,7 +33,7 @@ composer require mohamedabdel-wahed/astrolab:@dev
 step if the binary is missing.
 
 The engine is a separate binary that Composer does not install. From the first release, download it
-from the [releases page](https://github.com/MohamedAbdel-wahed/astrolab/releases) together with `SHA256SUMS`, check it,
+from the [releases page](https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases) together with `SHA256SUMS`, check it,
 and put it in place (`x86_64` or `aarch64`):
 
 ```bash
@@ -42,7 +42,7 @@ install -m 0755 astrolab-0.1.0-linux-x86_64 /path/to/app/storage/astrolab/bin/as
 ```
 
 The checksum shows that the file arrived as listed, not who built it; see
-[verifying a download](https://github.com/MohamedAbdel-wahed/astrolab/blob/main/docs/RELEASING.md#verifying-a-download).
+[verifying a download](https://github.com/MohamedAbdel-wahed/laravel-astrolab/blob/main/docs/RELEASING.md#verifying-a-download).
 Or build it yourself from a checkout:
 
 ```bash
@@ -55,7 +55,7 @@ Then check the setup with `php artisan astrolab:doctor`.
 ## Configuration and the engine binary
 
 `config/astrolab.php` is the only place for paths, limits, sources and allowlists. Every key is
-described in [`docs/configuration.md`](https://github.com/MohamedAbdel-wahed/astrolab/blob/main/docs/configuration.md). Relative paths start at
+described in [`docs/configuration.md`](https://github.com/MohamedAbdel-wahed/laravel-astrolab/blob/main/docs/configuration.md). Relative paths start at
 `base_path()`.
 
 The engine does not read PHP. It reads `astrolab.toml`, which `astrolab:install` writes from your

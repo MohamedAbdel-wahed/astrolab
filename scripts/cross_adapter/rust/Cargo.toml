@@ -7,7 +7,7 @@ rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-astrolab-laravel = { path = "../../../adapters/laravel-rust" }
+laravel-astrolab = { path = "../../../adapters/laravel-rust" }
 laravel-rust = { version = "=0.5.0", default-features = false }
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 tokio = { version = "=1.55.0", features = ["rt-multi-thread"] }

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 const oneRow = `{"rows":[{"revenue":"45075"}],"meta":{"columns":[{"name":"revenue","type":"money","currency":"EGP","scale":2}],"rows_scanned":3,"skipped_lines":0,"duration_ms":1}}`

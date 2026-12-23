@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // 2^53 + 1 is the first integer a float64 cannot hold.

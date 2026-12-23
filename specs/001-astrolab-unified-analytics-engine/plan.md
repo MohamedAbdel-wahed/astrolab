@@ -21,9 +21,9 @@ versioned JSON spec in `/spec` is the only contract, and the conformance suite i
 | Columnar storage | Parquet, partitioned `dt=YYYY-MM-DD/` | 0640, outside web roots |
 | Spec validation | JSON Schema draft 2020-12 + serde `deny_unknown_fields` | differential fuzz proves agreement |
 | Wire protocol | Unix socket, `u32` length-prefixed JSON, versioned | 256 KiB request cap, socket 0600 |
-| PHP adapter | PHP 8.5 / Composer, Pest | `mohamedabdel-wahed/astrolab`, ns `Astrolab\` |
+| PHP adapter | PHP 8.5 / Composer, Pest | `mohamedabdel-wahed/laravel-astrolab`, ns `Astrolab\` |
 | Laravel Rust adapter | `laravel-rust = "=0.5.0"`, `default-features = false` | beta `0.x`; in-process core |
-| Laravel Go adapter | Go 1.27, `go.laravel.com v0.5.0` | `github.com/MohamedAbdel-wahed/astrolab/adapters/go` |
+| Laravel Go adapter | Go 1.27, `go.laravel.com v0.5.0` | `github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go` |
 | Optional SQL | `sqlx` behind a cargo feature | read-only creds, parameterised, allowlisted |
 | Benchmarks | criterion | targets measured on 2 vCPU / 2 GB, published as measured |
 | Fuzzing | cargo-fuzz | 5 parser targets + spec + differential target |

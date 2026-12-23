@@ -31,12 +31,12 @@ send the same strict spec document to the same core, and all three run the same 
 
 | You use | Add | Engine binary |
 | --- | --- | --- |
-| Laravel (PHP) | `composer require mohamedabdel-wahed/astrolab` | Needed, see below |
-| Laravel Rust | `cargo add astrolab-laravel` | Not needed: the core runs inside your application |
-| Laravel Go | `go get github.com/MohamedAbdel-wahed/astrolab/adapters/go@v0.1.0` | Needed, see below |
+| Laravel (PHP) | `composer require mohamedabdel-wahed/laravel-astrolab` | Needed, see below |
+| Laravel Rust | `cargo add laravel-astrolab` | Not needed: the core runs inside your application |
+| Laravel Go | `go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v0.1.0` | Needed, see below |
 
 The engine is one static binary for Linux x86_64 or aarch64. Download it from the
-[releases page](https://github.com/MohamedAbdel-wahed/astrolab/releases) with `SHA256SUMS`, check it
+[releases page](https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases) with `SHA256SUMS`, check it
 ([how, and what that proves](docs/RELEASING.md#verifying-a-download)) and put it where your
 configuration's `engine.binary` points. Each adapter's README has the details:
 [PHP](adapters/laravel-php/README.md), [Rust](adapters/laravel-rust/README.md).

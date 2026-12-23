@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // TestMain doubles as the fake engine binary: re-executing the test binary with

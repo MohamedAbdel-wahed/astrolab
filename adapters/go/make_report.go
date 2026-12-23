@@ -24,7 +24,7 @@ var (
 
 const reportStub = `package %[1]s
 
-import astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+import astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 
 // %[2]s is the %[3]q report.
 type %[2]s struct{}

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ad3a34a0eba5fecdf1d681735ff8351a",
+    "content-hash": "c14292839ea2866c6704c49a3f045ab4",
     "packages": [
         {
             "name": "brick/math",
@@ -2097,7 +2097,7 @@
             "time": "2026-11-28T14:18:10+00:00"
         },
         {
-            "name": "mohamedabdel-wahed/astrolab",
+            "name": "mohamedabdel-wahed/laravel-astrolab",
             "version": "dev-main",
             "dist": {
                 "type": "path",
@@ -2147,11 +2147,16 @@
                 "MIT"
             ],
             "description": "Laravel adapter for the Astrolab analytics engine: a strict spec builder, typed results, and a socket/CLI transport. Contains no query engine.",
+            "homepage": "https://github.com/MohamedAbdel-wahed/laravel-astrolab",
             "keywords": [
                 "analytics",
                 "astrolab",
                 "laravel"
             ],
+            "support": {
+                "issues": "https://github.com/MohamedAbdel-wahed/laravel-astrolab/issues",
+                "source": "https://github.com/MohamedAbdel-wahed/laravel-astrolab"
+            },
             "transport-options": {
                 "symlink": true,
                 "relative": true
@@ -8253,7 +8258,7 @@
     "aliases": [],
     "minimum-stability": "stable",
     "stability-flags": {
-        "mohamedabdel-wahed/astrolab": 20
+        "mohamedabdel-wahed/laravel-astrolab": 20
     },
     "prefer-stable": true,
     "prefer-lowest": false,

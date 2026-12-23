@@ -1,4 +1,4 @@
-# astrolab-laravel
+# laravel-astrolab
 
 The Astrolab adapter for [Laravel for Rust](https://laravel.com/rust) (`laravel-rust` 0.5.0). The
 analytics core runs inside your application; there is no separate service.
@@ -9,14 +9,16 @@ Rust 1.100.1 or newer. **Not on crates.io yet**; from the first release:
 
 ```toml
 [dependencies]
-astrolab-laravel = "0.1"
+laravel-astrolab = "0.1"
 laravel = { package = "laravel-rust", version = "=0.5.0" }
 ```
+
+The package is `laravel-astrolab`; in code it is `astrolab_laravel`.
 
 Until then, depend on a checkout of the repository by path:
 
 ```toml
-astrolab-laravel = { path = "../astrolab/adapters/laravel-rust" }
+laravel-astrolab = { path = "../laravel-astrolab/adapters/laravel-rust" }
 ```
 
 ## Register the provider
@@ -48,7 +50,7 @@ boot. Without the attribute, implement `ReportName` yourself.
 ### Without a list: `auto-discover`
 
 ```toml
-astrolab-laravel = { path = "../astrolab/adapters/laravel-rust", features = ["auto-discover"] }
+laravel-astrolab = { path = "../laravel-astrolab/adapters/laravel-rust", features = ["auto-discover"] }
 ```
 
 Every `#[report]` linked into the program then registers itself, and `with_reports` is only needed

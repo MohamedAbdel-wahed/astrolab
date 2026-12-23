@@ -1,4 +1,4 @@
-module github.com/MohamedAbdel-wahed/astrolab/adapters/go
+module github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
 
 // go.laravel.com v0.5.0 needs Go 1.27 (docs/upstream-versions.md). No `toolchain` line
 // (decision A20): our own checks choose their Go release in scripts/go-toolchain.sh.

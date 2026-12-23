@@ -1,4 +1,4 @@
-//! The `#[report]` attribute of `astrolab-laravel`, which re-exports it.
+//! The `#[report]` attribute of `laravel-astrolab`, which re-exports it.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 

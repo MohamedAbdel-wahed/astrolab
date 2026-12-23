@@ -202,29 +202,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "astrolab-laravel"
-version = "0.1.0"
-dependencies = [
- "astrolab",
- "astrolab-laravel-macros",
- "laravel-rust",
- "linkme",
- "serde",
- "serde_json",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "astrolab-laravel-macros"
-version = "0.1.0"
-dependencies = [
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "async-channel"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2012,6 +1989,29 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "laravel-astrolab"
+version = "0.1.0"
+dependencies = [
+ "astrolab",
+ "laravel-astrolab-macros",
+ "laravel-rust",
+ "linkme",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "laravel-astrolab-macros"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

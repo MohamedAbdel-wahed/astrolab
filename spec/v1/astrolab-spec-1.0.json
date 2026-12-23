@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/MohamedAbdel-wahed/astrolab/spec/v1/astrolab-spec-1.0.json",
+  "$id": "https://github.com/MohamedAbdel-wahed/laravel-astrolab/spec/v1/astrolab-spec-1.0.json",
   "title": "Astrolab Query Spec v1.0",
   "description": "Closed, strict schema for every query crossing an Astrolab adapter boundary. Callers never send SQL, expressions, closures or file paths. Unknown properties are rejected. Enforced twice: here, and in Rust with #[serde(deny_unknown_fields)].",
   "type": "object",

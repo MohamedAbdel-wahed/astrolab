@@ -123,8 +123,8 @@ The package is not published, so Composer takes it from your clone of this repos
 
 ```bash
 # in your app; adjust the path to your clone
-composer config repositories.astrolab path ../astrolab/adapters/laravel-php
-composer require "mohamedabdel-wahed/astrolab:@dev"
+composer config repositories.astrolab path ../laravel-astrolab/adapters/laravel-php
+composer require "mohamedabdel-wahed/laravel-astrolab:@dev"
 php artisan astrolab:install
 ```
 

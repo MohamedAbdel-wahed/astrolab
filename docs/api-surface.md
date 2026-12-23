@@ -118,7 +118,7 @@ is a hard error at discovery time naming both classes, never a silent last-one-w
 
 ## Laravel Rust
 
-Package crate `astrolab-laravel`, which uses `astrolab` **in-process**.
+Package crate `laravel-astrolab`, which uses `astrolab` **in-process**.
 
 ```rust
 use astrolab_laravel::{Query, Report, report};
@@ -204,7 +204,7 @@ so a silently-empty registry is visible immediately instead of at the first 404.
 
 ## Laravel Go
 
-One module, `github.com/MohamedAbdel-wahed/astrolab/adapters/go`, added with `go get` and listed
+One module, `github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go`, added with `go get` and listed
 in `bootstrap/app.go`. The blocks below are compiled by `adapters/go/example_test.go` and
 `adapters/go/astrolabtest/example_test.go`.
 

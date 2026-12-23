@@ -6,7 +6,7 @@ A release is four things, all from one commit on `main` and one version number:
 | --- | --- | --- |
 | Engine binaries (Linux x86_64 and aarch64), `LICENSE`, third-party notices, `SHA256SUMS` | GitHub release | A release can be deleted; downloaded copies stay. Never move a published tag. |
 | PHP adapter | A repository of its own, read by Packagist | A version can be deleted, but copies and mirrors stay. Never reuse its number. |
-| Rust crates `astrolab`, `astrolab-laravel-macros`, `astrolab-laravel` | crates.io | **No.** A version can only be yanked; the name and number are used for good. |
+| Rust crates `laravel-astrolab-core`, `laravel-astrolab-macros`, `laravel-astrolab` | crates.io | **No.** A version can only be yanked; the name and number are used for good. |
 | Go adapter | A tag in this repository, served by the Go module proxy | **No.** The proxy keeps what it has served. |
 
 GitHub Actions is locked for this account, so the steps below build and upload by hand. Nothing
@@ -35,6 +35,10 @@ The examples use `0.1.0`.
 
 ### 1. Prepare the commit
 
+**Not done yet: the core crate's rename.** It is still the package `astrolab`, and it must become
+`laravel-astrolab-core` (library name `astrolab`, so no source changes) before anything is published
+to crates.io. That is one commit of its own, to be made when nothing else is building the project.
+
 For a new version, set it in `engine/Cargo.toml`. The same number is in `core/Cargo.toml`,
 `adapters/laravel-rust/Cargo.toml` (its own version and the two `version = "=…"` of its
 dependencies), `adapters/laravel-rust/macros/Cargo.toml`, `core/src/config.rs`,
@@ -51,7 +55,7 @@ Merge to `main` and push. On the build server run `scripts/verify.sh` and the `l
 ### 2. Build the release files (build server)
 
 ```bash
-git clone https://github.com/MohamedAbdel-wahed/astrolab.git && cd astrolab
+git clone https://github.com/MohamedAbdel-wahed/laravel-astrolab.git && cd laravel-astrolab
 git checkout main
 bash scripts/release/build-release.sh 0.1.0
 ```
@@ -103,7 +107,7 @@ proxy, has fetched `adapters/go/v0.1.0`, it cannot be changed or withdrawn.** To
 fetch it now, from any empty directory:
 
 ```bash
-GOPROXY=https://proxy.golang.org go list -m github.com/MohamedAbdel-wahed/astrolab/adapters/go@v0.1.0
+GOPROXY=https://proxy.golang.org go list -m github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v0.1.0
 ```
 
 ### 5. GitHub release
@@ -113,25 +117,25 @@ gh release create v0.1.0 --draft --verify-tag --title "Astrolab 0.1.0" \
   --notes "Engine binaries for Linux. See docs/RELEASING.md to check a download." /path/to/0.1.0/*
 ```
 
-Or upload the same files at <https://github.com/MohamedAbdel-wahed/astrolab/releases/new>. Check that the draft has `LICENSE`, `SHA256SUMS`,
+Or upload the same files at <https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/new>. Check that the draft has `LICENSE`, `SHA256SUMS`,
 `THIRD-PARTY-NOTICES.txt` and the two binaries (and `SHA256SUMS.sigstore.json` if you signed),
 verify one download as below, then press **Publish release**.
 
 ### 6. PHP: Packagist
 
-Once, create an empty public repository at <https://github.com/new>, named `astrolab-laravel-php`.
+Once, create an empty public repository at <https://github.com/new>, named `laravel-astrolab-php`.
 Then, in a checkout of the tagged commit:
 
 ```bash
-bash scripts/release/split-php.sh /tmp/astrolab-laravel-php
-cd /tmp/astrolab-laravel-php
+bash scripts/release/split-php.sh /tmp/laravel-astrolab-php
+cd /tmp/laravel-astrolab-php
 git tag -a v0.1.0 -m "0.1.0"
-git push git@github.com:MohamedAbdel-wahed/astrolab-laravel-php.git main v0.1.0
+git push git@github.com:MohamedAbdel-wahed/laravel-astrolab-php.git main v0.1.0
 ```
 
 The first time only, paste that repository's address at <https://packagist.org/packages/submit>.
 Allow Packagist's GitHub hook when it asks, so that later tags appear by themselves. The package is
-`mohamedabdel-wahed/astrolab`. Changes are made here and split again, never in that repository.
+`mohamedabdel-wahed/laravel-astrolab`. Changes are made here and split again, never in that repository.
 
 ### 7. Rust: crates.io
 
@@ -140,15 +144,15 @@ Once, make a token at <https://crates.io/settings/tokens> with the scopes `publi
 
 ```bash
 cargo login                       # paste the token at the prompt
-cargo publish -p astrolab
+cargo publish -p laravel-astrolab-core
 cd adapters/laravel-rust
-cargo publish -p astrolab-laravel-macros
-cargo publish -p astrolab-laravel
+cargo publish -p laravel-astrolab-macros
+cargo publish -p laravel-astrolab
 cargo logout
 ```
 
 In this order: the adapter needs the other two to be on crates.io. **None of this can be undone.**
-The three names were free on 2026-12-23; try `cargo publish --dry-run -p astrolab` first.
+The three names were free on 2026-12-23; try `cargo publish --dry-run -p laravel-astrolab-core` first.
 
 ### 8. Afterwards
 
@@ -203,11 +207,11 @@ cosign verify-blob --key cosign.pub --bundle SHA256SUMS.sigstore.json SHA256SUMS
 ```bash
 cosign verify-blob \
   --bundle "$FILE.sigstore.json" \
-  --certificate-identity "https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/v$V" \
+  --certificate-identity "https://github.com/MohamedAbdel-wahed/laravel-astrolab/.github/workflows/release.yml@refs/tags/v$V" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$FILE"
-gh attestation verify "$FILE" --repo MohamedAbdel-wahed/astrolab \
-  --signer-workflow MohamedAbdel-wahed/astrolab/.github/workflows/release.yml
+gh attestation verify "$FILE" --repo MohamedAbdel-wahed/laravel-astrolab \
+  --signer-workflow MohamedAbdel-wahed/laravel-astrolab/.github/workflows/release.yml
 ```
 
 This shows that this repository's release workflow, run for that tag, produced the file. Keep the

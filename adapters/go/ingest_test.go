@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // recorder is a Transport that keeps every ingest batch. before, when set, runs outside the lock

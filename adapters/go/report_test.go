@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 type dailyRevenue struct{}

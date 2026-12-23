@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // trackOne tracks one event and returns it as the transport received it.

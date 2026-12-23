@@ -128,7 +128,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          identity="https://github.com/MohamedAbdel-wahed/astrolab/.github/workflows/release.yml@refs/tags/$TAG"
+          identity="https://github.com/MohamedAbdel-wahed/laravel-astrolab/.github/workflows/release.yml@refs/tags/$TAG"
           for file in astrolab-* LICENSE THIRD-PARTY-NOTICES.txt SHA256SUMS; do
             cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
             cosign verify-blob --bundle "$file.sigstore.json" \

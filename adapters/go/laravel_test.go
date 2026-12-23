@@ -17,7 +17,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	astrolab "github.com/MohamedAbdel-wahed/astrolab/adapters/go"
+	astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"
 )
 
 // wire is the transport of an application under test: it records every op and answers what the
