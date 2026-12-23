@@ -4,9 +4,9 @@
 //!
 //! # Columns
 //!
-//! `ts` (`Datetime`, microseconds, UTC), `ts_offset` (nullable `i32`, seconds east of UTC), `event`, `user_id`, `session_id`, `anon_id`, `writer_id`
-//! (nullable strings), `ingest_seq` (nullable `u64`) and `props`, the event's properties as one
-//! JSON object. One JSON column is what keeps the round trip exact: a property may change type
+//! `ts` (`Datetime`, microseconds, UTC), `ts_offset` (nullable `i32`, seconds east of UTC),
+//! `event`, `user_id`, `session_id`, `anon_id`, `writer_id` (nullable strings), `ingest_seq`
+//! (nullable `u64`) and `props`, the event's properties as one JSON object. One JSON column is what keeps the round trip exact: a property may change type
 //! from event to event, `null` differs from absent, and a number keeps its literal text.
 //!
 //! A timestamp is its instant in `ts` plus the offset it was written with in `ts_offset`, null for
