@@ -24,17 +24,27 @@ type CLITransport struct {
 	ConfigPath string
 	// Timeout bounds the child process.
 	Timeout time.Duration
+	// MaintenanceTimeout bounds it for compact, aggregate and prune. Zero means one hour.
+	MaintenanceTimeout time.Duration
 	// MaxResponseBytes caps the output read from the child.
 	MaxResponseBytes int
 }
 
 // NewCLITransport returns a transport with the documented defaults.
 func NewCLITransport(binary string) *CLITransport {
-	return &CLITransport{Binary: binary, Timeout: 6 * time.Second, MaxResponseBytes: DefaultMaxResponseBytes}
+	return &CLITransport{
+		Binary: binary, Timeout: 6 * time.Second, MaintenanceTimeout: maintenanceTimeout,
+		MaxResponseBytes: DefaultMaxResponseBytes,
+	}
 }
 
 // Send runs one child process for one request.
 func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error) {
+	return t.SendContext(context.Background(), op, payload)
+}
+
+// SendContext is Send, but stops the child process when ctx ends.
+func (t *CLITransport) SendContext(parent context.Context, op string, payload map[string]any) (*Response, error) {
 	args, stdin, err := t.commandFor(op, payload)
 	if err != nil {
 		return nil, err
@@ -49,7 +59,15 @@ func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error
 	if timeout <= 0 {
 		timeout = 6 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	if maintenance(op) {
+		if timeout = t.MaintenanceTimeout; timeout <= 0 {
+			timeout = maintenanceTimeout
+		}
+	}
+	if parent.Err() != nil {
+		return nil, stopped(parent, false)
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	// exec.CommandContext takes the argument slice directly: there is no shell, so a hostile
@@ -61,6 +79,9 @@ func (t *CLITransport) Send(op string, payload map[string]any) (*Response, error
 	cmd.Stderr = &stderr
 
 	runErr := cmd.Run()
+	if runErr != nil && parent.Err() != nil {
+		return nil, stopped(parent, true)
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, &UnavailableError{
 			Message:                     "the Astrolab engine did not finish within the timeout.",

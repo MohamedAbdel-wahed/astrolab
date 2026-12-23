@@ -358,10 +358,10 @@ func TestMaintenanceCommandsSendTheirOp(t *testing.T) {
 }
 
 func TestMaintenanceCommandsPassTheEnginesTypedErrorThrough(t *testing.T) {
-	refused := &astrolab.EngineError{Code: "unsupported", Message: "compact is not available."}
+	refused := &astrolab.EngineError{Code: "unsupported", Message: "aggregate is not available."}
 	client := laraveltest.New(t, options(&wire{err: refused}))
 
-	result := client.Command("astrolab:compact").AssertFailed()
+	result := client.Command("astrolab:aggregate").AssertFailed()
 
 	var engine *astrolab.EngineError
 	if !errors.As(result.Err, &engine) || engine != refused {

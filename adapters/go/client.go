@@ -32,6 +32,9 @@ type Config struct {
 	// Timeout bounds the daemon's answer and, separately, the child process, so a fallback in
 	// auto mode can take up to twice as long. Zero keeps the transports' defaults.
 	Timeout time.Duration
+	// MaintenanceTimeout bounds compact, aggregate and prune in place of Timeout: a first
+	// compaction may rightly take minutes. Zero keeps the transports' default, one hour.
+	MaintenanceTimeout time.Duration
 	// ConnectTimeout bounds only the connect to the daemon socket. Zero keeps the default.
 	ConnectTimeout time.Duration
 	// MaxResponseBytes caps what is read back from the engine. Zero keeps the default.
@@ -98,6 +101,9 @@ func newTransport(config Config) (Transport, error) {
 	cli.ConfigPath = config.EngineConfig
 	if config.Timeout > 0 {
 		socket.ReadTimeout, cli.Timeout = config.Timeout, config.Timeout
+	}
+	if config.MaintenanceTimeout > 0 {
+		socket.MaintenanceTimeout, cli.MaintenanceTimeout = config.MaintenanceTimeout, config.MaintenanceTimeout
 	}
 	if config.ConnectTimeout > 0 {
 		socket.ConnectTimeout = config.ConnectTimeout

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -671,6 +672,155 @@ func TestEngineAcceptsWhatTheBuilderWrites(t *testing.T) {
 		_, err := astrolab.From(ctx).Export(ctx, viewed().Count("n"), transport+".csv")
 		if !errors.Is(err, &astrolab.EngineError{Code: "export_target_exists"}) {
 			t.Fatalf("%s: second export: %v", transport, err)
+		}
+	}
+}
+
+// compact runs astrolab:compact through client and requires it to succeed.
+func compact(t *testing.T, client *laraveltest.Client, transport string) *laraveltest.CommandResult {
+	t.Helper()
+	return client.Command("astrolab:compact").AssertSuccessful().
+		AssertErrorOutputContains("compact finished (via " + transport + ").")
+}
+
+func (i *installation) parts(t *testing.T) []string {
+	t.Helper()
+	parts, err := filepath.Glob(filepath.Join(i.base, "storage", "astrolab", "events", "parquet", "dt=*", "*.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parts
+}
+
+func TestEngineCompactionKeepsTheResults(t *testing.T) {
+	for _, transport := range []string{"cli", "socket"} {
+		t.Run(transport, func(t *testing.T) {
+			i := install(t)
+			mode := astrolab.ModeCLI
+			if transport == "socket" {
+				i.startDaemon(t)
+				mode = astrolab.ModeSocket
+			}
+			client := i.app(t, mode)
+			const large = int64(1)<<53 + 1
+			send(t, client,
+				tracked{"purchase", astrolab.Props{"ts": "2026-01-14T12:00:00Z", "user_id": 1, "city": "Cairo", "amount": large}},
+				tracked{"purchase", astrolab.Props{"ts": noon, "user_id": 2, "city": "Giza", "amount": 2}},
+				tracked{"purchase", astrolab.Props{"ts": "2026-01-15T13:00:00+02:00", "user_id": 1, "city": "Cairo"}},
+			)
+			answers := func() [][]astrolab.Row {
+				bought := january(astrolab.New().Events("purchase"))
+				return [][]astrolab.Row{
+					ask(t, client, bought.Count("n").CountDistinct("user_id", "users").Sum("amount", "revenue")).Rows,
+					ask(t, client, bought.Count("n").Sum("amount", "revenue").GroupBy("city").Daily().
+						Timezone("Africa/Cairo").OrderBy("city", "asc")).Rows,
+					ask(t, client, bought.WhereEq("city", "Cairo").Count("n")).Rows,
+				}
+			}
+			before := answers()
+			wantRows(t, before[0], astrolab.Row{"n": int64(3), "users": int64(2), "revenue": large + 2})
+			if parts := i.parts(t); len(parts) != 0 {
+				t.Fatalf("parts before compaction: %v", parts)
+			}
+
+			compact(t, client, transport).AssertOutputContains("Compacted 3 rows from 2 raw files into 2 parts (")
+
+			if parts := i.parts(t); len(parts) != 2 {
+				t.Fatalf("parts = %v", parts)
+			}
+			if after := answers(); !reflect.DeepEqual(after, before) {
+				t.Fatalf("after compaction %v, before %v", after, before)
+			}
+			compact(t, client, transport).AssertOutputContains("Nothing to compact.").AssertOutputMissing("Compacted")
+
+			// What arrives later is read beside the compacted part, then compacted too.
+			send(t, client, tracked{"purchase", astrolab.Props{"ts": noon, "user_id": 3, "amount": 3}})
+			total := january(astrolab.New().Events("purchase").Count("n").Sum("amount", "revenue"))
+			want := astrolab.Row{"n": int64(4), "revenue": large + 5}
+			wantRows(t, ask(t, client, total).Rows, want)
+			compact(t, client, transport).AssertOutputContains("Compacted 1 row from 1 raw file into 1 part (")
+			wantRows(t, ask(t, client, total).Rows, want)
+		})
+	}
+}
+
+// The test holds the engine's compaction lock, as a running compaction does.
+func TestEngineSaysThatAnotherCompactionIsRunning(t *testing.T) {
+	i := install(t)
+	clients := i.both(t)
+	send(t, clients["cli"], tracked{"signup", astrolab.Props{"ts": noon}})
+	checkpoints := filepath.Join(i.base, "storage", "astrolab", "checkpoints")
+	if err := os.MkdirAll(checkpoints, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(checkpoints, "compact.lock"), os.O_CREATE|os.O_RDWR, 0o640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	for transport, client := range clients {
+		result := client.Command("astrolab:compact").AssertFailed().
+			AssertErrorOutputContains("Another compaction is running, so this one did nothing")
+		if !errors.Is(result.Err, &astrolab.EngineError{Code: astrolab.CodeCompactionLocked}) {
+			t.Errorf("%s: %v", transport, result.Err)
+		}
+	}
+	if parts := i.parts(t); len(parts) != 0 {
+		t.Fatalf("compacted under a held lock: %v", parts)
+	}
+}
+
+// Which of two compactions gets there first is not fixed; neither may lose or double an event.
+func TestEngineTwoCompactionsAtOnce(t *testing.T) {
+	i := install(t)
+	clients := i.both(t)
+	const total = 3000
+	events := make([]tracked, total)
+	for n := range events {
+		events[n] = tracked{"signup", astrolab.Props{"ts": noon, "amount": 1}}
+	}
+	send(t, clients["cli"], events...)
+
+	failures := make(chan error, len(clients))
+	for _, client := range clients {
+		transport := astrolab.From(client.Context()).Transport()
+		go func() {
+			_, err := transport.Send("compact", nil)
+			failures <- err
+		}()
+	}
+	succeeded := 0
+	for range clients {
+		switch err := <-failures; {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, &astrolab.EngineError{Code: astrolab.CodeCompactionLocked}):
+			t.Errorf("compaction: %v", err)
+		}
+	}
+	if succeeded == 0 {
+		t.Fatal("neither compaction ran")
+	}
+	wantRows(t, ask(t, clients["cli"], january(astrolab.New().Events("signup").Count("n").Sum("amount", "revenue"))).Rows,
+		astrolab.Row{"n": int64(total), "revenue": int64(total)})
+	if len(i.parts(t)) != 1 {
+		t.Fatalf("parts = %v", i.parts(t))
+	}
+}
+
+func TestEngineAggregateAndPruneAreNotImplemented(t *testing.T) {
+	i := install(t)
+	clients := i.both(t)
+	for transport, client := range clients {
+		for _, command := range []string{"astrolab:aggregate", "astrolab:prune"} {
+			result := client.Command(command).AssertFailed()
+			if !errors.Is(result.Err, &astrolab.EngineError{Code: "not_implemented"}) {
+				t.Errorf("%s %s: %v", transport, command, result.Err)
+			}
 		}
 	}
 }

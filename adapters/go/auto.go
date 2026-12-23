@@ -1,6 +1,9 @@
 package astrolab
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // A Logger is the minimal logging surface this package needs; *log.Logger satisfies it.
 type Logger interface {
@@ -22,13 +25,18 @@ type AutoTransport struct {
 
 // Send tries the daemon, then the CLI.
 func (t *AutoTransport) Send(op string, payload map[string]any) (*Response, error) {
-	response, err := t.Socket.Send(op, payload)
+	return t.SendContext(context.Background(), op, payload)
+}
+
+// SendContext is Send, but stops waiting when ctx ends, and then tries nothing else.
+func (t *AutoTransport) SendContext(ctx context.Context, op string, payload map[string]any) (*Response, error) {
+	response, err := sendContext(ctx, t.Socket, op, payload)
 	if err == nil {
 		return response, nil
 	}
 
 	var unavailable *UnavailableError
-	if !errors.As(err, &unavailable) {
+	if !errors.As(err, &unavailable) || ctx.Err() != nil {
 		// A real engine answer — a limit, a timeout, a bad spec — is the answer. Retrying it
 		// over the CLI would only ask the same question again and double the work.
 		return nil, err
@@ -44,7 +52,7 @@ func (t *AutoTransport) Send(op string, payload map[string]any) (*Response, erro
 		t.Log.Printf("astrolab: daemon unavailable, falling back to the CLI (op=%s): %s", op, unavailable.Message)
 	}
 
-	cliResponse, cliErr := t.CLI.Send(op, payload)
+	cliResponse, cliErr := sendContext(ctx, t.CLI, op, payload)
 	if cliErr != nil {
 		var cliUnavailable *UnavailableError
 		if errors.As(cliErr, &cliUnavailable) {
