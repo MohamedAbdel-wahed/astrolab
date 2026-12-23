@@ -12,7 +12,7 @@ use laravel::{
 
 use crate::{
     Astrolab, AstrolabConfig, Error, Report, Reports,
-    commands::{Compact, Doctor, Install, MakeReport},
+    commands::{Compact, Doctor, Install, MakeReport, Prune},
     track::flush_tracked,
 };
 
@@ -70,6 +70,7 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<Doctor>();
         app.commands().add::<MakeReport>();
         app.commands().add::<Compact>();
+        app.commands().add::<Prune>();
         if app.config().section::<AstrolabConfig>().schedule {
             app.schedule()
                 .command("astrolab:compact")
