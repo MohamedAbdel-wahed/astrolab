@@ -1,19 +1,12 @@
 //! `astrolab:compact`: the core's compaction, on a blocking thread.
-use std::task::Poll;
-
-use astrolab::{
-    compact::{CompactReport, run},
-    limits::CancellationToken,
-};
+use astrolab::compact::{CompactReport, run};
 use laravel::{
-    console::{Console, Signal, clap},
+    console::{Console, clap},
     container::Inject,
 };
 
+use super::{STOPPED, stop_on_signals};
 use crate::{Astrolab, Error};
-
-/// What a command stopped by a signal exits with.
-const STOPPED: u8 = 130;
 
 /// Move raw events into Parquet parts
 #[derive(clap::Parser)]
@@ -23,19 +16,7 @@ pub(crate) struct Compact;
 #[laravel::console::command]
 impl Compact {
     async fn handle(self, console: &mut Console, astrolab: Inject<Astrolab>) -> u8 {
-        // The core stops at its next safe point; what it had committed stays.
-        let token = CancellationToken::default();
-        let stop = token.clone();
-        if console
-            .trap([Signal::Interrupt, Signal::Terminate], move |_| {
-                stop.cancel();
-            })
-            .is_err()
-        {
-            console.warn("Signals cannot be trapped here: stopping the process stops the run.");
-        }
-        // A signal that is already waiting is delivered before any work starts.
-        yield_once().await;
+        let token = stop_on_signals(console).await;
 
         let config = astrolab.shared_config();
         let task = laravel::task::spawn_blocking(move || run(&config, &token));
@@ -64,19 +45,6 @@ impl Compact {
             }
         }
     }
-}
-
-async fn yield_once() {
-    let mut yielded = false;
-    std::future::poll_fn(|context| {
-        if yielded {
-            return Poll::Ready(());
-        }
-        yielded = true;
-        context.waker().wake_by_ref();
-        Poll::Pending
-    })
-    .await;
 }
 
 /// The report in plain words.

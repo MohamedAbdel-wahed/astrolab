@@ -216,6 +216,11 @@ impl Astrolab {
         Arc::clone(&self.config)
     }
 
+    /// The clock, for work done on a blocking thread.
+    pub(crate) fn shared_clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
     /// Records an event; see [`crate::track`]. It only buffers.
     pub async fn track(name: &str, props: Props) {
         crate::track(name, props).await;

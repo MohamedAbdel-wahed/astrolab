@@ -60,6 +60,7 @@ The provider registers these:
 | `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
 | `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
 | `astrolab:compact` | Moves raw events into Parquet parts and says what it did. Succeeds when there is nothing to do; fails when another compaction is running. On `SIGINT` or `SIGTERM` it stops at a safe point, keeps what it committed and exits 130. |
+| `astrolab:prune` | Deletes data past `storage.retention_days_raw` (14) and `storage.retention_days_parquet` (400) and says what it did. `--dry-run` reports the same and changes nothing. A raw file that is not fully compacted and verified is kept and counted, so run `astrolab:compact` first. Fails while a compaction or another prune is running; stops on a signal like `astrolab:compact`, and what it had deleted stays deleted. |
 
 `astrolab:install` changes the permissions only of a directory it created, of `storage.root`, and of
 an export directory inside it. A `storage.root` that is a link or that the application also uses, and
@@ -96,9 +97,15 @@ missing.
 ## Schedule
 
 Nothing is scheduled by default. With `ASTROLAB_SCHEDULE=true` (or `astrolab.schedule = true`) the
-provider adds `astrolab:compact`, daily at 03:00 UTC, without overlapping. That takes a cache lock:
-use a cache store that every scheduler process shares, not the in-memory one. There is no
-`astrolab:aggregate` or `astrolab:prune` yet.
+provider adds `astrolab:compact`, daily at 03:00 UTC, and `astrolab:prune`, daily at 04:00 UTC,
+neither overlapping itself. That takes a cache lock: use a cache store that every scheduler process
+shares, not the in-memory one. There is no `astrolab:aggregate` yet.
+
+**Switching the schedule on also deletes data:** `astrolab:prune` removes what is past
+`storage.retention_days_raw` (14 days) and `storage.retention_days_parquet` (400 days). Before you
+switch it on, look at what it would delete with `astrolab:prune --dry-run`. It deletes only what is
+compacted, so on an application that was never compacted, run `astrolab:compact` first and then the
+dry run.
 
 ## Export
 
@@ -135,7 +142,7 @@ your application's `with_config` through `config.section_mut::<AstrolabConfig>()
 | `ASTROLAB_HASH_KEY` | Secret for hashing, read by the core |
 | `ASTROLAB_TIMEOUT_MS`, `ASTROLAB_MAX_MEMORY_MB` | Query time and memory ceilings |
 | `ASTROLAB_MAX_ROWS_SCANNED`, `ASTROLAB_MAX_RESULT_ROWS` | Query size ceilings |
-| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` (default `false`) |
+| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` and `astrolab:prune`, which deletes data past retention (default `false`) |
 
 Relative storage and log directories are resolved against the application's base path
 (`APP_BASE_PATH`, default `.`, which is the working directory). `Astrolab::new`, used by hand,
@@ -240,6 +247,6 @@ fake.assert_queried_count(1);
 
 - `cached()`: running such a query returns `Error::CacheUnsupported`.
 - Parquet and compressed export.
-- `astrolab:aggregate` and `astrolab:prune`.
+- `astrolab:aggregate`.
 - Error-rate division: `error_rate()` returns `requests` and `errors` counts, not a ratio.
 - Retrying or persisting tracked events that could not be written.
