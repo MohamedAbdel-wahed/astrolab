@@ -2,14 +2,11 @@
 
 Two walkthroughs: run the demo app, or add Astrolab to a Laravel app you already have.
 
-**What "NOT YET VERIFIED" means.** These steps were written on a machine without the engine
-binary. Anything that needs PHP talking to the real engine is marked **NOT YET VERIFIED**.
-Unmarked steps were run.
-
-The engine's side was checked separately on a Linux server: a release build accepted the demo's
-generated events with none rejected, answered the dashboard's revenue, funnel and endpoint
-queries, returned `first_seen_unavailable` for retention, and its totals matched what
-`demo:seed` printed. The commands were not run there through PHP.
+**What was checked.** `scripts/demo_e2e.sh path/to/astrolab` walks the demo with PHP and the real
+engine: install, doctor, seeding, the data behind every panel, the engine disappearing and coming
+back, and the daemon. It last passed on 2026-12-23 on a Linux server (it deletes and recreates the
+demo's stored data). It reads the page's data, not its looks. Steps marked **NOT YET VERIFIED**
+were not run.
 
 ## Run the demo
 
@@ -19,7 +16,7 @@ not changed).
 
 All commands start from the repository root.
 
-### 1. Build the engine (built on a Linux server, NOT YET VERIFIED on a desktop)
+### 1. Build the engine (built on a Linux server only)
 
 ```bash
 cargo build --release -p astrolab-engine
@@ -41,7 +38,7 @@ npm run build
 
 No database is needed.
 
-### 3. Connect the engine (NOT YET VERIFIED)
+### 3. Connect the engine
 
 ```bash
 mkdir -p storage/astrolab/bin
@@ -56,7 +53,7 @@ warning that `engine.sha256` is not set; `doctor` should end with no failures.
 ### 4. Make the data
 
 ```bash
-php artisan demo:seed     # 90 days of shop events, up to yesterday (NOT YET VERIFIED)
+php artisan demo:seed     # 90 days of shop events, up to yesterday
 php artisan demo:nginx    # 30 days of access log in storage/app/nginx
 ```
 
@@ -81,7 +78,7 @@ Open <http://127.0.0.1:8000/astrolab>. Press Ctrl+C to stop the server.
 The demo has no login. The `viewAstrolab` gate (in `app/Providers/AppServiceProvider.php`) lets
 guests in only when `APP_ENV=local`; anywhere else the page answers 403.
 
-### What to check (NOT YET VERIFIED)
+### What to check
 
 1. **Totals.** This must print exactly the orders and revenue that `demo:seed` printed (revenue in
    piastres, so without the decimal point):
@@ -104,10 +101,9 @@ guests in only when `APP_ENV=local`; anywhere else the page answers 403.
 6. **No double counting.** Reload several times; the numbers do not change.
 7. **Narrow window.** At phone width nothing scrolls sideways.
 8. **Engine gone.** Move `storage/astrolab/bin/astrolab` away and reload: each panel shows
-   `engine_unavailable`. Put it back and press "Try again". (Seeing the error with no binary was
-   run; recovering with the real engine was not.)
+   `engine_unavailable`. Put it back and press "Try again".
 
-### Optional: the daemon (NOT YET VERIFIED)
+### Optional: the daemon
 
 Set `ASTROLAB_MODE=auto` in `.env`, run `php artisan astrolab:daemon` in a second terminal, and
 reload. The socket path must stay under about 100 characters; if the daemon cannot start, set
