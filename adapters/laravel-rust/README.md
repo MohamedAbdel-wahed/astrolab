@@ -97,25 +97,15 @@ missing.
 ## Schedule
 
 Nothing is scheduled by default. With `ASTROLAB_SCHEDULE=true` (or `astrolab.schedule = true`) the
-provider adds `astrolab:compact`, daily at 03:00 UTC, without overlapping. That takes a cache lock:
-use a cache store that every scheduler process shares, not the in-memory one. There is no
-`astrolab:aggregate` yet.
+provider adds `astrolab:compact`, daily at 03:00 UTC, and `astrolab:prune`, daily at 04:00 UTC,
+neither overlapping itself. That takes a cache lock: use a cache store that every scheduler process
+shares, not the in-memory one. There is no `astrolab:aggregate` yet.
 
-`astrolab:prune` deletes data, so the provider never schedules it. To run it daily, after compact,
-add it in one of your own providers:
-
-```rust,no_run
-# use laravel::{container::Registrar, foundation::ServiceProvider};
-# struct AppServiceProvider;
-impl ServiceProvider for AppServiceProvider {
-    fn register(&self, app: &mut Registrar) {
-        app.schedule()
-            .command("astrolab:prune")
-            .daily_at("04:00")
-            .without_overlapping();
-    }
-}
-```
+**Switching the schedule on also deletes data:** `astrolab:prune` removes what is past
+`storage.retention_days_raw` (14 days) and `storage.retention_days_parquet` (400 days). Before you
+switch it on, look at what it would delete with `astrolab:prune --dry-run`. It deletes only what is
+compacted, so on an application that was never compacted, run `astrolab:compact` first and then the
+dry run.
 
 ## Export
 
@@ -152,7 +142,7 @@ your application's `with_config` through `config.section_mut::<AstrolabConfig>()
 | `ASTROLAB_HASH_KEY` | Secret for hashing, read by the core |
 | `ASTROLAB_TIMEOUT_MS`, `ASTROLAB_MAX_MEMORY_MB` | Query time and memory ceilings |
 | `ASTROLAB_MAX_ROWS_SCANNED`, `ASTROLAB_MAX_RESULT_ROWS` | Query size ceilings |
-| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` (default `false`) |
+| `ASTROLAB_SCHEDULE` | Schedule `astrolab:compact` and `astrolab:prune`, which deletes data past retention (default `false`) |
 
 Relative storage and log directories are resolved against the application's base path
 (`APP_BASE_PATH`, default `.`, which is the working directory). `Astrolab::new`, used by hand,

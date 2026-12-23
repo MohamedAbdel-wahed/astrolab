@@ -72,10 +72,13 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<Compact>();
         app.commands().add::<Prune>();
         if app.config().section::<AstrolabConfig>().schedule {
-            app.schedule()
-                .command("astrolab:compact")
-                .daily_at("03:00")
-                .without_overlapping();
+            // Prune deletes only what compact has verified, so it runs after it.
+            for (command, at) in [("astrolab:compact", "03:00"), ("astrolab:prune", "04:00")] {
+                app.schedule()
+                    .command(command)
+                    .daily_at(at)
+                    .without_overlapping();
+            }
         }
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();

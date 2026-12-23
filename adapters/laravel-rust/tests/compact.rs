@@ -307,17 +307,37 @@ fn scheduled() -> Application {
 }
 
 #[laravel::test(app = scheduled)]
-async fn the_schedule_runs_compact_daily_without_overlapping(app: Application) {
+async fn the_schedule_runs_compact_then_prune_daily_without_overlapping(app: Application) {
     let (code, text) = run(&app, "schedule:list --json").await;
 
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("astrolab:compact"), "{text}");
-    assert!(text.contains("0 3 * * *"), "{text}");
-    // The scheduler warns about a per-process lock store only for a task that takes a lock.
+    // Warnings follow the list, so only the first JSON value is read.
+    let list: serde_json::Value = serde_json::Deserializer::from_str(&text)
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let scheduled: Vec<(&str, &str)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| {
+            let field = |name: &str| task[name].as_str().unwrap();
+            (field("command"), field("expression"))
+        })
+        .collect();
+    assert_eq!(
+        scheduled,
+        [
+            ("app astrolab:compact", "0 3 * * *"),
+            ("app astrolab:prune", "0 4 * * *"),
+        ],
+        "{text}"
+    );
+    // The scheduler warns about a per-process lock store only for a task that takes a lock. The
+    // list does not say which, so the provider gives every task one in the same place.
     assert!(text.contains("without_overlapping"), "{text}");
-    // Deleting data is never scheduled for you, and aggregate does not exist yet.
-    for unscheduled in ["astrolab:aggregate", "astrolab:prune"] {
-        assert!(!text.contains(unscheduled), "{text}");
-    }
+    assert!(!text.contains("--dry-run"), "{text}");
+    assert!(!text.contains("astrolab:aggregate"), "{text}");
     clean(app);
 }
