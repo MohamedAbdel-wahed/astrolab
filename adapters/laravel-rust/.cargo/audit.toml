@@ -1,0 +1,8 @@
+# `cargo audit` reads Cargo.lock, which also lists optional dependencies that no build of ours can
+# reach. `cargo deny check` (deny.toml) checks the same advisories against the graph that is really
+# compiled, so it still fails if one of these is ever pulled in. Never copy these ids to deny.toml.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0194", # quick-xml, an unused optional dependency below polars
+    "RUSTSEC-2026-0195", # quick-xml, the same
+]
