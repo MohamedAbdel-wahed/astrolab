@@ -3,13 +3,14 @@
 #![cfg(unix)]
 use astrolab::{
     compact::manifest::{
-        Compaction, MAX_MANIFEST_BYTES, Manifest, ManifestError, Part, RawCheckpoint, Step,
+        Compaction, MAX_MANIFEST_BYTES, Manifest, ManifestError, Part, RawCheckpoint, RawScan, Step,
     },
     error::{IoKind, PathRefusal},
 };
+use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, Cursor},
+    io::{self, Cursor, Read, Seek, SeekFrom},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
@@ -45,7 +46,10 @@ fn part(name: &str, rows: u64) -> Part {
     Part {
         dt: DT.into(),
         name: name.into(),
+        writer_id: "w1".into(),
         rows,
+        skipped_lines: 0,
+        oversize_lines: 0,
     }
 }
 fn checkpoint(data: &[u8], offset: u64) -> RawCheckpoint {
@@ -189,9 +193,15 @@ fn a_second_compactor_is_refused_until_the_first_is_gone() {
 fn a_corrupt_manifest_is_an_error_never_empty() {
     let hash = "0".repeat(64);
     let raw = |w: &str, dt: &str, offset: u64, h: &str| {
-        format!(r#"{{"writer_id":"{w}","dt":"{dt}","offset":{offset},"sha256":"{h}"}}"#)
+        format!(
+            r#"{{"writer_id":"{w}","dt":"{dt}","offset":{offset},"sha256":"{h}","edges_sha256":"{h}"}}"#
+        )
     };
-    let part = |dt: &str, name: &str| format!(r#"{{"dt":"{dt}","name":"{name}","rows":1}}"#);
+    let part = |dt: &str, name: &str| {
+        format!(
+            r#"{{"dt":"{dt}","name":"{name}","writer_id":"w1","rows":1,"skipped_lines":0,"oversize_lines":0}}"#
+        )
+    };
     let doc =
         |parts: &str, raw: &str| format!(r#"{{"version":1,"parts":[{parts}],"raw":[{raw}]}}"#);
     let good_raw = raw("w1", DT, 4, &hash);
@@ -209,11 +219,34 @@ fn a_corrupt_manifest_is_an_error_never_empty() {
         r#"{"version":1,"parts":[],"raw":[],"extra":0}"#.into(),
         r#"{"version":1,"version":1,"parts":[],"raw":[]}"#.into(),
         format!("{}x", doc("", "")),
+        doc(&good_part.replace("}", r#","x":1}"#), ""),
+        doc(&good_part.replace(r#""rows":1"#, r#""rows":-1"#), ""),
         doc(
-            r#"{"dt":"2026-12-04","name":"a.parquet","rows":1,"x":1}"#,
+            &good_part.replace(r#""skipped_lines":0"#, r#""skipped_lines":-1"#),
             "",
         ),
-        doc(r#"{"dt":"2026-12-04","name":"a.parquet","rows":-1}"#, ""),
+        doc(&good_part.replace(r#","skipped_lines":0"#, ""), ""),
+        doc(&good_part.replace(r#""writer_id":"w1","#, ""), ""),
+        doc(&good_part.replace("w1", "../w"), ""),
+        // `oversize_lines` counts some of the skipped lines, and is required.
+        doc(
+            &good_part.replace(r#""oversize_lines":0"#, r#""oversize_lines":1"#),
+            "",
+        ),
+        doc(&good_part.replace(r#","oversize_lines":0"#, ""), ""),
+        doc(&part(DT, "a.parquet").replace("w1", ""), ""),
+        // `edges_sha256` is held to the same rule as `sha256`, and is required.
+        doc(
+            "",
+            &good_raw.replace(
+                &format!(r#""edges_sha256":"{hash}""#),
+                r#""edges_sha256":"ab""#,
+            ),
+        ),
+        doc(
+            "",
+            &good_raw.replace(&format!(r#","edges_sha256":"{hash}""#), ""),
+        ),
         doc(&part("2026-13-04", "a.parquet"), ""),
         doc(&part("2026-1-4", "a.parquet"), ""),
         doc(&part("..", "a.parquet"), ""),
@@ -403,4 +436,289 @@ fn errors_carry_stable_codes_and_no_paths() {
     ] {
         assert_eq!(error.code(), code);
     }
+}
+
+#[test]
+fn part_order_is_the_commit_order_and_a_part_may_hold_no_rows() {
+    let tmp = Tmp::new("part-order");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    let mut m = Manifest::default();
+    for name in ["c.parquet", "a.parquet", "b.parquet"] {
+        m.parts.push(Part {
+            skipped_lines: 3,
+            ..part(name, 0)
+        });
+    }
+    lock.commit(&m).unwrap();
+    assert_eq!(lock.load().unwrap(), m);
+}
+
+/// Deterministic bytes in which every 100th byte is a newline, ending with one.
+fn lines(seed: u8, len: usize) -> Vec<u8> {
+    let mut data: Vec<u8> = (0..len)
+        .map(|i| {
+            if i % 100 == 99 {
+                b'\n'
+            } else {
+                b'a' + ((i / 7 + seed as usize) % 23) as u8
+            }
+        })
+        .collect();
+    *data.last_mut().unwrap() = b'\n';
+    data
+}
+
+/// Counts the bytes handed out, and remembers the furthest one.
+struct Counting<'a> {
+    inner: Cursor<&'a [u8]>,
+    read: u64,
+}
+impl Read for Counting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+impl Seek for Counting<'_> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(from)
+    }
+}
+
+#[test]
+fn the_edge_fingerprint_is_sha256_of_offset_first_and_last_64_kib() {
+    const EDGE: usize = 64 * 1024;
+    for len in [
+        4,
+        EDGE - 1,
+        EDGE,
+        EDGE + 1,
+        2 * EDGE,
+        2 * EDGE + 1,
+        5 * EDGE + 17,
+    ] {
+        let data = lines(1, len);
+        let c = checkpoint(&data, len as u64);
+        let first = len.min(EDGE);
+        let mut input = (len as u64).to_be_bytes().to_vec();
+        input.extend_from_slice(&data[..first]);
+        input.extend_from_slice(&data[first.max(len.saturating_sub(EDGE))..]);
+        let want: String = Sha256::digest(&input)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(c.edges_sha256, want, "len {len}");
+    }
+}
+
+#[test]
+fn the_reader_check_finds_rotation_truncation_and_edge_changes_within_128_kib() {
+    const LEN: usize = 400_000;
+    let data = lines(1, LEN);
+    let mut m = Manifest::default();
+    m.set_raw(checkpoint(&data, LEN as u64));
+    let resume = |bytes: &[u8]| {
+        let mut reader = Counting {
+            inner: Cursor::new(bytes),
+            read: 0,
+        };
+        let offset = m.resume_offset_edges("w1", DT, &mut reader).unwrap();
+        assert!(reader.read <= 128 * 1024, "read {}", reader.read);
+        offset
+    };
+    let mut appended = data.clone();
+    appended.extend_from_slice(&lines(2, 5_000));
+    assert_eq!(resume(&data), LEN as u64);
+    assert_eq!(resume(&appended), LEN as u64);
+    // Rotation: a different file, longer than the old one.
+    assert_eq!(resume(&lines(2, LEN + 1_000)), 0);
+    // copytruncate, then regrown past the offset with new lines.
+    let mut regrown = lines(3, 1_000);
+    regrown.extend_from_slice(&lines(4, LEN));
+    assert_eq!(resume(&regrown), 0);
+    for at in [0, 10, LEN - 10, LEN - 2] {
+        let mut changed = appended.clone();
+        changed[at] ^= 1;
+        assert_eq!(resume(&changed), 0, "change at {at}");
+    }
+    assert_eq!(resume(&data[..LEN - 1]), 0);
+    assert_eq!(resume(&data[..100]), 0);
+    assert_eq!(resume(b""), 0);
+    // No checkpoint for this writer or day.
+    let other = &mut Cursor::new(&data);
+    assert_eq!(m.resume_offset_edges("w2", DT, other).unwrap(), 0);
+    assert_eq!(m.resume_offset_edges("w1", "2026-12-05", other).unwrap(), 0);
+}
+
+#[test]
+fn a_change_in_the_middle_is_seen_by_the_full_check_only() {
+    const LEN: usize = 400_000;
+    let mut data = lines(1, LEN);
+    let mut m = Manifest::default();
+    m.set_raw(checkpoint(&data, LEN as u64));
+    data[LEN / 2] ^= 1;
+    // The reader check is deliberately blind here (R5); the compactor's check is not.
+    let reader = &mut Cursor::new(&data);
+    assert_eq!(m.resume_offset_edges("w1", DT, reader).unwrap(), LEN as u64);
+    assert_eq!(m.resume_offset("w1", DT, reader).unwrap(), 0);
+}
+
+fn drain<R: Read + Seek>(scan: &mut RawScan<R>) -> Vec<u8> {
+    let mut all = Vec::new();
+    loop {
+        let window = scan.fill(1000).unwrap().to_vec();
+        if window.is_empty() {
+            return all;
+        }
+        scan.consume(window.len());
+        all.extend_from_slice(&window);
+    }
+}
+
+#[test]
+fn a_scan_resumes_after_the_committed_prefix_without_reading_it_twice() {
+    let data = lines(1, 500_000);
+    let previous = checkpoint(&data, 200_000);
+    let mut reader = Counting {
+        inner: Cursor::new(&data),
+        read: 0,
+    };
+    let mut scan = RawScan::open("w1", DT, Some(&previous), &mut reader).unwrap();
+    assert_eq!((scan.position(), scan.restarted()), (200_000, false));
+    // Before anything new is consumed the checkpoint is the old one.
+    assert_eq!(scan.checkpoint().unwrap(), previous);
+    assert_eq!(drain(&mut scan), data[200_000..]);
+    assert_eq!(scan.checkpoint().unwrap(), checkpoint(&data, 500_000));
+    drop(scan);
+    assert_eq!(reader.read, 500_000);
+}
+
+#[test]
+fn a_scan_checkpoints_at_the_newline_the_caller_chooses() {
+    let data = lines(1, 300_000);
+    let mut scan = RawScan::open("w1", DT, None, Cursor::new(&data)).unwrap();
+    assert_eq!((scan.position(), scan.restarted()), (0, false));
+    // A window holds at least what was asked for and keeps what is not consumed.
+    let window = scan.fill(70_000).unwrap();
+    assert!(window.len() >= 70_000);
+    assert_eq!(window[..], data[..window.len()]);
+    scan.consume(150);
+    assert_eq!(scan.checkpoint(), Err(ManifestError::NotLineBoundary));
+    scan.consume(50);
+    assert_eq!(scan.position(), 200);
+    assert_eq!(scan.checkpoint().unwrap(), checkpoint(&data, 200));
+    let window = scan.fill(140_000).unwrap();
+    assert!(window.len() >= 140_000);
+    assert_eq!(window[..], data[200..200 + window.len()]);
+    // Larger than 128 KiB in one step, then in small steps.
+    scan.consume(139_900);
+    assert_eq!(scan.checkpoint().unwrap(), checkpoint(&data, 140_100));
+    scan.fill(100).unwrap();
+    scan.consume(100);
+    assert_eq!(scan.checkpoint().unwrap(), checkpoint(&data, 140_200));
+    // Consuming more than is buffered consumes what is buffered.
+    let buffered = scan.fill(1).unwrap().len() as u64;
+    scan.consume(usize::MAX);
+    assert_eq!(scan.position(), 140_200 + buffered);
+}
+
+#[test]
+fn a_scan_restarts_at_zero_when_the_prefix_no_longer_matches_and_says_so() {
+    let old = lines(1, 200_000);
+    let previous = checkpoint(&old, 200_000);
+    let mut middle = old.clone();
+    middle[100_000] ^= 1;
+    // Changed in the middle, rotated, and truncated.
+    for new in [middle, lines(2, 300_000), lines(1, 1_000)] {
+        let mut scan = RawScan::open("w1", DT, Some(&previous), Cursor::new(&new)).unwrap();
+        assert_eq!((scan.position(), scan.restarted()), (0, true));
+        assert_eq!(drain(&mut scan), new);
+        assert_eq!(
+            scan.checkpoint().unwrap(),
+            checkpoint(&new, new.len() as u64)
+        );
+    }
+}
+
+#[test]
+fn manifest_errors_become_the_core_codes() {
+    use astrolab::Error;
+    let cases = [
+        (ManifestError::Locked, "compaction_locked", None),
+        (ManifestError::Corrupt, "manifest_corrupt", Some("corrupt")),
+        (
+            ManifestError::VersionUnsupported,
+            "manifest_corrupt",
+            Some("version_unsupported"),
+        ),
+        (
+            ManifestError::TooLarge,
+            "manifest_corrupt",
+            Some("too_large"),
+        ),
+        (ManifestError::Invalid, "io_error", None),
+        (ManifestError::NotLineBoundary, "io_error", None),
+        (
+            ManifestError::Refused(PathRefusal::Symlink),
+            "path_refused",
+            Some("symlink"),
+        ),
+        (
+            ManifestError::Io(IoKind::PermissionDenied),
+            "io_error",
+            None,
+        ),
+    ];
+    for (from, code, reason) in cases {
+        let error = Error::from(from.clone());
+        assert_eq!(error.code(), code, "{from:?}");
+        let value = serde_json::to_value(&error).unwrap();
+        assert_eq!(value["code"], code);
+        if let Some(reason) = reason {
+            assert_eq!(value["details"]["reason"], reason);
+        }
+        if matches!(code, "io_error" | "path_refused") {
+            assert_eq!(value["details"]["source"], "events", "{from:?}");
+        }
+    }
+    assert_eq!(
+        serde_json::to_value(Error::from(ManifestError::Io(IoKind::PermissionDenied))).unwrap()["details"]
+            ["kind"],
+        "permission_denied"
+    );
+}
+
+#[test]
+fn oversize_lines_are_never_more_than_the_skipped_lines() {
+    let with = |skipped_lines, oversize_lines| {
+        let mut m = Manifest::default();
+        m.parts.push(Part {
+            skipped_lines,
+            oversize_lines,
+            ..part("a.parquet", 1)
+        });
+        m
+    };
+    let tmp = Tmp::new("oversize");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    // All of them oversize is allowed; so is none, and some.
+    for (skipped, oversize) in [(3, 3), (3, 0), (3, 2), (0, 0)] {
+        lock.commit(&with(skipped, oversize)).unwrap();
+        assert_eq!(lock.load().unwrap(), with(skipped, oversize));
+    }
+    for (skipped, oversize) in [(0, 1), (3, 4)] {
+        assert_eq!(
+            lock.commit(&with(skipped, oversize)),
+            Err(ManifestError::Invalid),
+            "{skipped} {oversize}"
+        );
+    }
+    assert_eq!(lock.load().unwrap(), with(0, 0));
+
+    let text = fs::read_to_string(file(&tmp.root())).unwrap();
+    let bad = text.replace(r#""oversize_lines":0"#, r#""oversize_lines":1"#);
+    assert_ne!(bad, text);
+    fs::write(file(&tmp.root()), bad).unwrap();
+    assert_eq!(Manifest::load(&tmp.root()), Err(ManifestError::Corrupt));
 }

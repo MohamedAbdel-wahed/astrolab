@@ -9,18 +9,43 @@
 //!
 //! ```json
 //! {"version":1,
-//!  "parts":[{"dt":"2026-12-04","name":"<name>.parquet","rows":10}],
-//!  "raw":[{"writer_id":"web-1","dt":"2026-12-04","offset":812,"sha256":"<64 hex>"}]}
+//!  "parts":[{"dt":"2026-12-04","name":"<name>.parquet","writer_id":"web-1","rows":10,
+//!            "skipped_lines":0,"oversize_lines":0}],
+//!  "raw":[{"writer_id":"web-1","dt":"2026-12-04","offset":812,"sha256":"<64 hex>",
+//!          "edges_sha256":"<64 hex>"}]}
 //! ```
 //!
 //! A part's `name` is a single file name inside `events/parquet/dt=<dt>/`; `(dt, name)` is unique.
+//! `writer_id` is the writer whose raw lines it holds, `skipped_lines` counts the malformed lines
+//! consumed into it, `oversize_lines` (at most `skipped_lines`) those among them that exceeded
+//! `max_record_bytes`, and `rows` may be 0 (a part made only of such lines).
+//!
+//! **The order of `parts` is the commit order and readers rely on it**: within one `(dt,
+//! writer_id)` they read the parts in this order, then the raw tail, which is the order the lines
+//! were written in. A compactor appends and never reorders.
 //! A raw entry stands for `events/raw/dt=<dt>/events-<writer_id>.ndjson`; `(writer_id, dt)` is
 //! unique, `offset` is just after a newline, and `sha256` covers the bytes `[0, offset)`.
+//!
+//! # Two fingerprints
+//!
+//! `sha256` is what the compactor verifies ([`RawScan`], [`Manifest::resume_offset`]); it costs a
+//! read of everything consumed. `edges_sha256` is what a reader verifies
+//! ([`Manifest::resume_offset_edges`]); it costs at most 128 KiB. It is the SHA-256 of these bytes,
+//! concatenated, where `E` is 65536 and `a = min(E, offset)`:
+//!
+//! 1. `offset` as 8 bytes, big-endian;
+//! 2. the file's bytes `[0, a)`;
+//! 3. the file's bytes `[max(a, offset - E), offset)`.
+//!
+//! So up to 128 KiB it covers the whole consumed range, each byte once. Beyond that a change in the
+//! middle is **not** seen by it. That is enough for readers because every stored line carries its
+//! `writer_id` and a never-repeated `ingest_seq`, so a rotated or rewritten log does not reproduce
+//! both edges.
 //!
 //! # Rotation
 //!
 //! A raw file whose consumed prefix no longer has that fingerprint (rotation, `copytruncate`) is a
-//! new file, read from offset 0 ([`Manifest::resume_offset`]). Parts already committed stay.
+//! new file, read from offset 0. Parts already committed stay.
 //!
 //! # Commit
 //!
@@ -42,7 +67,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     fmt,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
@@ -51,6 +76,8 @@ use std::{
 /// The largest manifest that is read or written.
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const VERSION: u64 = 1;
+/// The bytes of each end of a consumed range that `edges_sha256` covers.
+const EDGE: usize = 64 * 1024;
 const DIR: &str = "checkpoints";
 const FILE: &str = "compact.json";
 /// Reads that lose a race with a committing compactor are repeated this many times.
@@ -121,7 +148,7 @@ impl From<Error> for ManifestError {
     }
 }
 
-/// One committed Parquet part.
+/// One committed Parquet part. Their order in [`Manifest::parts`] is the commit order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
@@ -129,8 +156,15 @@ pub struct Part {
     pub dt: String,
     /// File name inside that partition: `[A-Za-z0-9._-]`, ending `.parquet`, not starting `.`.
     pub name: String,
-    /// Rows in the part.
+    /// The writer whose raw lines the part holds.
+    pub writer_id: String,
+    /// Rows in the part; may be 0.
     pub rows: u64,
+    /// Malformed raw lines consumed into the part.
+    pub skipped_lines: u64,
+    /// Those of [`Part::skipped_lines`] that exceeded `max_record_bytes`, so that the query
+    /// warning counting them survives compaction. Never more than `skipped_lines`.
+    pub oversize_lines: u64,
 }
 
 /// How far one raw file has been consumed.
@@ -145,6 +179,8 @@ pub struct RawCheckpoint {
     pub offset: u64,
     /// Lowercase hex SHA-256 of the consumed bytes.
     pub sha256: String,
+    /// The reader's cheap fingerprint of the consumed bytes; see the module docs.
+    pub edges_sha256: String,
 }
 impl RawCheckpoint {
     /// Fingerprints the first `offset` bytes of `raw`, which must end with a newline.
@@ -154,55 +190,101 @@ impl RawCheckpoint {
         raw: &mut R,
         offset: u64,
     ) -> Result<Self, ManifestError> {
-        match prefix(raw, offset)? {
-            Some((sha256, Some(b'\n'))) => Ok(Self {
-                writer_id: writer_id.to_owned(),
-                dt: dt.to_owned(),
-                offset,
-                sha256,
-            }),
-            _ => Err(ManifestError::NotLineBoundary),
+        let mut scan = RawScan::open(writer_id, dt, None, raw)?;
+        if scan.advance(offset)? {
+            scan.checkpoint()
+        } else {
+            Err(ManifestError::NotLineBoundary)
         }
     }
-    /// Whether `raw` still begins with the consumed bytes.
+    /// The full check: whether `raw` still begins with the consumed bytes. Reads all of them.
     pub fn matches<R: Read + Seek>(&self, raw: &mut R) -> Result<bool, ManifestError> {
-        Ok(prefix(raw, self.offset)?.is_some_and(|(sha256, _)| sha256 == self.sha256))
+        Ok(!RawScan::open(&self.writer_id, &self.dt, Some(self), raw)?.restarted)
+    }
+    /// The reader's check, from `edges_sha256` alone: reads at most 128 KiB and does not see a
+    /// change in the middle of a longer range.
+    pub fn matches_edges<R: Read + Seek>(&self, raw: &mut R) -> Result<bool, ManifestError> {
+        Ok(read_edges(raw, self.offset)?.is_some_and(|edges| edges == self.edges_sha256))
     }
     fn is_valid(&self) -> bool {
         WriterId::new(&self.writer_id).is_ok()
             && valid_dt(&self.dt)
             && self.offset > 0
-            && self.sha256.len() == 64
-            && self
-                .sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && valid_sha256(&self.sha256)
+            && valid_sha256(&self.edges_sha256)
     }
 }
 
-/// The SHA-256 and last byte of the first `len` bytes, or `None` if there are fewer.
-fn prefix<R: Read + Seek>(raw: &mut R, len: u64) -> io::Result<Option<(String, Option<u8>)>> {
-    raw.seek(SeekFrom::Start(0))?;
-    let mut limited = raw.take(len);
+fn valid_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The edge digest of `offset` consumed bytes, given the two ranges the module docs name.
+fn edges_digest(offset: u64, first: &[u8], last: [&[u8]; 2]) -> String {
     let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    let (mut seen, mut last) = (0u64, None);
-    loop {
-        let n = match limited.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        hash.update(&buffer[..n]);
-        seen += n as u64;
-        last = Some(buffer[n - 1]);
+    hash.update(offset.to_be_bytes());
+    hash.update(first);
+    for bytes in last {
+        hash.update(bytes);
     }
-    if seen != len {
+    hex(hash)
+}
+
+/// The edge digest read from a file, or `None` if it is shorter than `offset`.
+fn read_edges<R: Read + Seek>(raw: &mut R, offset: u64) -> io::Result<Option<String>> {
+    fn range<R: Read + Seek>(raw: &mut R, from: u64, to: u64) -> io::Result<Option<Vec<u8>>> {
+        let mut bytes = Vec::new();
+        raw.seek(SeekFrom::Start(from))?;
+        raw.take(to - from).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 == to - from).then_some(bytes))
+    }
+    let a = offset.min(EDGE as u64);
+    let b = a.max(offset.saturating_sub(EDGE as u64));
+    let Some(first) = range(raw, 0, a)? else {
         return Ok(None);
+    };
+    let Some(last) = range(raw, b, offset)? else {
+        return Ok(None);
+    };
+    Ok(Some(edges_digest(offset, &first, [&last, &[]])))
+}
+
+/// What both fingerprints need of the bytes consumed so far.
+#[derive(Debug, Default)]
+struct Consumed {
+    len: u64,
+    hash: Sha256,
+    /// The first [`EDGE`] bytes.
+    head: Vec<u8>,
+    /// The last [`EDGE`] bytes.
+    tail: VecDeque<u8>,
+}
+impl Consumed {
+    fn push(&mut self, bytes: &[u8]) {
+        self.hash.update(bytes);
+        self.len += bytes.len() as u64;
+        let room = EDGE - self.head.len();
+        self.head.extend_from_slice(&bytes[..room.min(bytes.len())]);
+        let keep = &bytes[bytes.len().saturating_sub(EDGE)..];
+        let excess = (self.tail.len() + keep.len()).saturating_sub(EDGE);
+        self.tail.drain(..excess);
+        self.tail.extend(keep);
     }
-    let hex = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Ok(Some((hex, last)))
+    fn sha256(&self) -> String {
+        hex(self.hash.clone())
+    }
+    fn edges(&self) -> String {
+        let after_head = self.len - self.head.len() as u64;
+        // At most `tail.len()`, which is `min(len, EDGE)`.
+        let skip = self.tail.len() - after_head.min(EDGE as u64) as usize;
+        let (x, y) = self.tail.as_slices();
+        let last = [&x[skip.min(x.len())..], &y[skip.saturating_sub(x.len())..]];
+        edges_digest(self.len, &self.head, last)
+    }
 }
 
 fn valid_dt(dt: &str) -> bool {
@@ -221,6 +303,114 @@ fn valid_part_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// One pass over one open raw file: verifies what was committed, then hands out the bytes after it
+/// while continuing the same hash, so that what is fingerprinted is exactly what was parsed.
+///
+/// Ask for a window with [`fill`](Self::fill), parse whole lines out of it, then
+/// [`consume`](Self::consume) exactly the bytes parsed and take the [`checkpoint`](Self::checkpoint).
+/// Bytes not consumed are offered again by the next `fill`. A line longer than the window may be
+/// consumed in pieces; a checkpoint can only be taken just after a newline.
+#[derive(Debug)]
+pub struct RawScan<R> {
+    raw: R,
+    writer_id: String,
+    dt: String,
+    consumed: Consumed,
+    /// Bytes read; those before `start` are already consumed.
+    buffer: Vec<u8>,
+    start: usize,
+    restarted: bool,
+}
+impl<R: Read + Seek> RawScan<R> {
+    /// Verifies `previous` (the manifest's checkpoint for this raw file, if it has one) against the
+    /// whole prefix of `raw` and positions after it. If the file no longer begins with those bytes,
+    /// the scan starts at offset 0 instead and [`restarted`](Self::restarted) is true.
+    pub fn open(
+        writer_id: &str,
+        dt: &str,
+        previous: Option<&RawCheckpoint>,
+        raw: R,
+    ) -> Result<Self, ManifestError> {
+        let mut scan = Self {
+            raw,
+            writer_id: writer_id.to_owned(),
+            dt: dt.to_owned(),
+            consumed: Consumed::default(),
+            buffer: Vec::new(),
+            start: 0,
+            restarted: false,
+        };
+        scan.raw.seek(SeekFrom::Start(0))?;
+        if let Some(previous) = previous
+            && !(scan.advance(previous.offset)? && scan.consumed.sha256() == previous.sha256)
+        {
+            scan.raw.seek(SeekFrom::Start(0))?;
+            scan.consumed = Consumed::default();
+            scan.buffer.clear();
+            scan.start = 0;
+            scan.restarted = true;
+        }
+        Ok(scan)
+    }
+    /// Bytes consumed, counted from the start of the file. Right after `open` this is where new
+    /// input begins.
+    pub fn position(&self) -> u64 {
+        self.consumed.len
+    }
+    /// Whether the previous checkpoint did not match, so that the file is being read from 0.
+    pub fn restarted(&self) -> bool {
+        self.restarted
+    }
+    /// The unconsumed bytes from [`position`](Self::position), reading until there are at least
+    /// `want` of them or the file ends. Empty only at the end of the file (or for `want == 0`).
+    pub fn fill(&mut self, want: usize) -> Result<&[u8], ManifestError> {
+        // Move the remainder down only once it is the smaller part, so small steps stay linear.
+        if self.start >= self.buffer.len() - self.start {
+            self.buffer.drain(..self.start);
+            self.start = 0;
+        }
+        let more = want.saturating_sub(self.buffer.len() - self.start);
+        if more > 0 {
+            (&mut self.raw)
+                .take(more as u64)
+                .read_to_end(&mut self.buffer)?;
+        }
+        Ok(&self.buffer[self.start..])
+    }
+    /// Takes the first `len` bytes of the window into the fingerprints (at most what is buffered).
+    pub fn consume(&mut self, len: usize) {
+        let end = self.start + len.min(self.buffer.len() - self.start);
+        self.consumed.push(&self.buffer[self.start..end]);
+        self.start = end;
+    }
+    /// The checkpoint for everything consumed. [`ManifestError::NotLineBoundary`] unless the last
+    /// consumed byte is a newline.
+    pub fn checkpoint(&self) -> Result<RawCheckpoint, ManifestError> {
+        if self.consumed.tail.back() != Some(&b'\n') {
+            return Err(ManifestError::NotLineBoundary);
+        }
+        Ok(RawCheckpoint {
+            writer_id: self.writer_id.clone(),
+            dt: self.dt.clone(),
+            offset: self.consumed.len,
+            sha256: self.consumed.sha256(),
+            edges_sha256: self.consumed.edges(),
+        })
+    }
+    /// Consumes up to `offset`; false if the file ends first.
+    fn advance(&mut self, offset: u64) -> Result<bool, ManifestError> {
+        while self.consumed.len < offset {
+            let step = (offset - self.consumed.len).min(EDGE as u64) as usize;
+            let got = self.fill(step)?.len().min(step);
+            if got == 0 {
+                return Ok(false);
+            }
+            self.consume(got);
+        }
+        Ok(true)
+    }
 }
 
 /// The committed state. [`Manifest::default`] is the empty one.
@@ -256,7 +446,8 @@ impl Manifest {
         self.raw.push(checkpoint);
     }
     /// Where to start reading a raw file: the consumed offset if the file still begins with the
-    /// consumed bytes, otherwise 0.
+    /// consumed bytes, otherwise 0. This is the full check, over everything consumed; readers use
+    /// [`Manifest::resume_offset_edges`].
     pub fn resume_offset<R: Read + Seek>(
         &self,
         writer_id: &str,
@@ -265,6 +456,20 @@ impl Manifest {
     ) -> Result<u64, ManifestError> {
         match self.checkpoint(writer_id, dt) {
             Some(c) if c.matches(raw)? => Ok(c.offset),
+            _ => Ok(0),
+        }
+    }
+
+    /// As [`Manifest::resume_offset`], for readers: checks only `edges_sha256`, reading at most
+    /// 128 KiB.
+    pub fn resume_offset_edges<R: Read + Seek>(
+        &self,
+        writer_id: &str,
+        dt: &str,
+        raw: &mut R,
+    ) -> Result<u64, ManifestError> {
+        match self.checkpoint(writer_id, dt) {
+            Some(c) if c.matches_edges(raw)? => Ok(c.offset),
             _ => Ok(0),
         }
     }
@@ -296,7 +501,11 @@ impl Manifest {
         let mut raw = BTreeSet::new();
         self.version == VERSION
             && self.parts.iter().all(|p| {
-                valid_dt(&p.dt) && valid_part_name(&p.name) && parts.insert((&p.dt, &p.name))
+                valid_dt(&p.dt)
+                    && valid_part_name(&p.name)
+                    && WriterId::new(&p.writer_id).is_ok()
+                    && p.oversize_lines <= p.skipped_lines
+                    && parts.insert((&p.dt, &p.name))
             })
             && self
                 .raw
@@ -325,7 +534,7 @@ impl Manifest {
 
 /// The storage root as a contained directory.
 fn contained(root: &Path) -> Result<SourceDir, Error> {
-    SourceDir::open_dir(Ident::new("compaction")?, root, "*")
+    SourceDir::open_dir(Ident::new("events")?, root, "*")
 }
 
 fn read(root: &Path, between: &mut dyn FnMut()) -> Result<Manifest, ManifestError> {
