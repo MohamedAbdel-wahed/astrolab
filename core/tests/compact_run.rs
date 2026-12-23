@@ -87,7 +87,13 @@ fn compact(config: &Config) -> CompactReport {
     run(config, &CancellationToken::default()).unwrap()
 }
 fn compact_in(config: &Config, part_rows: usize) -> CompactReport {
-    run_with_hook(config, &CancellationToken::default(), part_rows, &mut |_| Ok(())).unwrap()
+    run_with_hook(
+        config,
+        &CancellationToken::default(),
+        part_rows,
+        &mut |_| Ok(()),
+    )
+    .unwrap()
 }
 
 /// One stored line.
@@ -97,7 +103,9 @@ fn line(writer: &str, seq: u64) -> String {
     )
 }
 fn lines(writer: &str, seqs: std::ops::Range<u64>) -> Vec<u8> {
-    seqs.map(|s| line(writer, s)).collect::<String>().into_bytes()
+    seqs.map(|s| line(writer, s))
+        .collect::<String>()
+        .into_bytes()
 }
 /// A valid event line of exactly `len` bytes, newline included.
 fn padded(seq: u64, len: usize) -> Vec<u8> {
@@ -349,7 +357,10 @@ fn appended_lines_and_a_completed_torn_line_become_new_parts() {
     tmp.append(DAY, "a", tail.as_bytes());
     tmp.append(DAY, "a", &lines("a", 4..6));
     let second = compact(&config);
-    assert_eq!((second.raw_files, second.parts_written, second.rows), (1, 1, 3));
+    assert_eq!(
+        (second.raw_files, second.parts_written, second.rows),
+        (1, 1, 3)
+    );
     assert_eq!(manifest(&tmp).parts[0], part);
     assert_accounted(&tmp, 1 << 20);
 }
@@ -400,7 +411,10 @@ fn a_torn_over_long_line_stays_raw_and_the_lines_before_it_are_committed() {
     // Nothing but the torn line.
     tmp.append(DAY, "b", &vec![b'z'; 3 << 20]);
     let report = compact(&config);
-    assert_eq!((report.parts_written, report.rows, report.skipped_lines), (1, 2, 0));
+    assert_eq!(
+        (report.parts_written, report.rows, report.skipped_lines),
+        (1, 2, 0)
+    );
     assert_eq!(report.bytes_read, lines("a", 1..3).len() as u64);
     assert_accounted(&tmp, 1 << 20);
     assert_eq!(compact(&config), CompactReport::default());
@@ -482,7 +496,10 @@ fn rotation_and_copytruncate_restart_and_keep_the_committed_parts() {
         assert_eq!(after.parts[0], old);
         assert!(part_path(&tmp, &old).exists());
         assert_eq!(range(&after.parts[1]).0, 0);
-        assert_eq!(after.checkpoint("a", DAY).unwrap().offset, lines("a", 5..12).len() as u64);
+        assert_eq!(
+            after.checkpoint("a", DAY).unwrap().offset,
+            lines("a", 5..12).len() as u64
+        );
         assert_eq!(compact(&config), CompactReport::default());
     }
 }
@@ -501,7 +518,10 @@ fn a_file_cut_back_to_an_earlier_part_does_not_list_it_twice() {
     let report = compact(&config);
     assert_eq!((report.restarted_files, report.parts_written), (1, 0));
     assert_eq!(manifest(&tmp).parts, parts);
-    assert_eq!(fs::metadata(part_path(&tmp, &parts[0])).unwrap().ino(), written);
+    assert_eq!(
+        fs::metadata(part_path(&tmp, &parts[0])).unwrap().ino(),
+        written
+    );
     assert_eq!(compact(&config), CompactReport::default());
 
     fs::write(tmp.raw(DAY, "a"), b"").unwrap();
@@ -713,7 +733,10 @@ fn modes_do_not_depend_on_the_umask() {
     let tmp = Tmp::new();
     tmp.append(DAY, "a", &lines("a", 1..3));
     let status = std::process::Command::new("sh")
-        .args(["-c", "umask 077; exec \"$0\" --exact compact_under_the_inherited_umask"])
+        .args([
+            "-c",
+            "umask 077; exec \"$0\" --exact compact_under_the_inherited_umask",
+        ])
         .arg(std::env::current_exe().unwrap())
         .env(
             "COMPACT_UMASK_CONFIG",

@@ -25,8 +25,8 @@
 //! A part holds at most [`MAX_PART_ROWS`] rows and [`MAX_PART_BYTES`] of raw input. A single line
 //! longer than the byte bound cannot be split: it makes the range of its part longer. Such a line
 //! is either a row of its own part, or (over `max_record_bytes`) a counted line with no row.
-use super::manifest::{Compaction, Manifest, Part, RawCheckpoint, RawScan};
 use super::manifest::Step as CommitStep;
+use super::manifest::{Compaction, Manifest, Part, RawCheckpoint, RawScan};
 use super::parquet;
 use crate::{
     Error,
@@ -287,9 +287,8 @@ impl Run<'_> {
         let skipped: u64 = staged.parts.iter().map(|p| p.skipped_lines).sum();
         manifest.parts.extend(staged.parts);
         manifest.set_raw(checkpoint);
-        self.lock.commit_with_hook(manifest, &mut |step| {
-            before(Step::Commit(step))
-        })?;
+        self.lock
+            .commit_with_hook(manifest, &mut |step| before(Step::Commit(step)))?;
         before(Step::Committed).map_err(io_error)?;
         self.report.raw_files += 1;
         self.report.parts_written += parts;

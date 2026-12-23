@@ -50,13 +50,20 @@ fn a_held_lock_is_compaction_locked_for_the_cli_and_the_daemon() {
     let d = sb.spawn_daemon(&[]);
     let held = Compaction::begin(&sb.path("storage")).unwrap();
     let out = sb.cli(&["compact"], b"");
-    assert_eq!((out.code, out.error_code().as_str()), (1, "compaction_locked"));
+    assert_eq!(
+        (out.code, out.error_code().as_str()),
+        (1, "compaction_locked")
+    );
     assert!(out.stdout.is_empty());
     let reply = call(&d.socket, "compact", &json!({}));
     assert_eq!(reply["error"]["code"], "compaction_locked");
     drop(held);
     let reply = call(&d.socket, "compact", &json!({}));
-    assert_eq!(reply["result"], report(6, 1, &json!(raw_len(&sb))), "{reply}");
+    assert_eq!(
+        reply["result"],
+        report(6, 1, &json!(raw_len(&sb))),
+        "{reply}"
+    );
 }
 
 // ------------------------------------------------------------ the daemon's rules for compaction
@@ -140,10 +147,17 @@ fn shutdown_cancels_a_running_compaction_and_still_answers() {
     let socket = d.sb.socket();
     let compaction = thread::spawn(move || call(&socket, "compact", &json!({})));
     d.started.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Still running past the query timeout: the cancellation below is the shutdown's.
+    thread::sleep(Duration::from_millis(400));
+    assert!(!compaction.is_finished());
     let asked = Instant::now();
     d.stop.trigger();
     let reply = compaction.join().unwrap();
     assert_eq!(reply["error"]["code"], "timeout", "{reply}");
     d.server.join().unwrap();
-    assert!(asked.elapsed() < Duration::from_secs(4), "{:?}", asked.elapsed());
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
 }

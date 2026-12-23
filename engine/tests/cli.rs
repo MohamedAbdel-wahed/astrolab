@@ -115,7 +115,7 @@ fn usage_errors_exit_2_and_a_spec_on_argv_is_refused() {
 #[test]
 fn maintenance_subcommands_are_stubs_that_say_so_and_fail() {
     let sb = sandbox();
-    for sub in ["compact", "aggregate", "prune"] {
+    for sub in ["aggregate", "prune"] {
         let out = sb.cli(&[sub], b"");
         assert_eq!(out.code, 1, "{sub}");
         assert!(
