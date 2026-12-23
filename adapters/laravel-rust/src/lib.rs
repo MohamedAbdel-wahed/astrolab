@@ -7,6 +7,7 @@
 #![deny(missing_docs)]
 
 mod client;
+mod commands;
 mod config;
 mod error;
 mod provider;

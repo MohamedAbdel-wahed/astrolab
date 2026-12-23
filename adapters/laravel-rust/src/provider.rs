@@ -12,6 +12,7 @@ use laravel::{
 
 use crate::{
     Astrolab, AstrolabConfig, Error, Report, Reports,
+    commands::Install,
     track::flush_tracked,
 };
 
@@ -65,6 +66,7 @@ impl ServiceProvider for AstrolabServiceProvider {
             .every(1.seconds(), flush_tracked)
             .name("astrolab:flush")
             .run_on_shutdown();
+        app.commands().add::<Install>();
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();
             anchor(&app.config().app.base_path, &mut config)?;
