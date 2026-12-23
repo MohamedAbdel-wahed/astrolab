@@ -13,7 +13,8 @@
 #   scripts/perf.sh --quick    about a minute on small data; NOT a measurement
 #
 # Environment: PERF_DATA (kept between runs; default target/perf-data), PERF_STAGES
-# (events,nginx), PERF_COLD_RUNS, PERF_WARM_RUNS, PERF_TARGET_EVENTS_S, PERF_TARGET_NGINX_S,
+# (events: compaction and SC-003; nginx: SC-004; extras: raw files, daemon, funnel, threshold,
+# retention; default all), PERF_COLD_RUNS, PERF_WARM_RUNS, PERF_TARGET_EVENTS_S, PERF_TARGET_NGINX_S,
 # PERF_TARGET_RSS_MB (the targets; scripts/tests/perf_can_fail.sh lowers them), PERF_IMAGE.
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2

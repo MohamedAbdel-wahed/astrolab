@@ -206,7 +206,7 @@ class Bench:
         self.targets = {"SC-003": float(env("PERF_TARGET_EVENTS_S") or 2),
                         "SC-004": float(env("PERF_TARGET_NGINX_S") or 15),
                         "SC-005": float(env("PERF_TARGET_RSS_MB") or 1000)}
-        self.stages = (env("PERF_STAGES") or "events,nginx").split(",")
+        self.stages = (env("PERF_STAGES") or "events,nginx,extras").split(",")
         self.image = env("PERF_IMAGE") or "python:3.13-slim-trixie"
         self.bin = self.data + "/bin"
         self.logs = self.data + "/nginx"
@@ -361,7 +361,7 @@ class Bench:
         for _ in range(self.cold_runs):
             self.eviction = evict([work, self.logs, self.bin])
             cold.append(self.engine(work, "query", spec))
-        self.engine(work, "query", spec)  # primes the file cache
+        # The cold runs have just read every file, so the cache is warm from here on.
         warm = [self.engine(work, "query", spec) for _ in range(self.warm_runs)]
         self.row(name, "cold", cold, label)
         self.row(name, "warm", warm, label)
@@ -382,56 +382,92 @@ class Bench:
 
     # -- stages -----------------------------------------------------------------------------------
 
-    def events_stage(self):
-        made = self.event_data()
-        start = f"2026-11-20T00:00:00Z"
-        window = {"from": start, "to": END}
-        daily = {"spec_version": "1.0", "source": {"kind": "events"},
-                 "time": {**window, "bucket": "day", "timezone": "UTC"},
-                 "query": {"kind": "aggregate", "events": ["order_paid"],
-                           "select": [{"as": "amount_sum", "fn": "sum", "field": "amount"}],
-                           "group_by": [{"field": "city"}],
-                           "order_by": [{"key": "bucket", "dir": "asc"},
-                                        {"key": "city", "dir": "asc"}]}}
-        funnel = {"spec_version": "1.0", "source": {"kind": "events"}, "time": window,
-                  "query": {"kind": "funnel", "identity": "user_id", "within_seconds": 86400,
-                            "mode": "ordered",
-                            "steps": [{"event": "product_viewed"}, {"event": "added_to_cart"},
-                                      {"event": "order_paid"}]}}
-        threshold = {"spec_version": "1.0", "source": {"kind": "events"}, "time": window,
-                     "query": {"kind": "threshold", "events": ["order_paid"],
-                               "measure": {"as": "orders", "fn": "count"},
-                               "group_by": [{"field": "city"}], "window_seconds": 600,
-                               "window_mode": "sliding", "op": "gte", "value": 20}}
-        raw = self.store("raw-store")
-        _, _, _, raw_digest = self.measure("daily revenue, raw files", raw, daily)
+    def event_specs(self):
+        window = {"from": "2026-11-20T00:00:00Z", "to": END}
 
-        compactions, sizes = [], None
-        for number in range(1 if self.quick else 3):
+        def spec(time_window, query):
+            return {"spec_version": "1.0", "source": {"kind": "events"}, "time": time_window,
+                    "query": query}
+
+        daily = spec({**window, "bucket": "day", "timezone": "UTC"},
+                     {"kind": "aggregate", "events": ["order_paid"],
+                      "select": [{"as": "amount_sum", "fn": "sum", "field": "amount"}],
+                      "group_by": [{"field": "city"}],
+                      "order_by": [{"key": "bucket", "dir": "asc"},
+                                   {"key": "city", "dir": "asc"}]})
+        funnel = spec(window, {"kind": "funnel", "identity": "user_id", "within_seconds": 86400,
+                               "mode": "ordered",
+                               "steps": [{"event": "product_viewed"}, {"event": "added_to_cart"},
+                                         {"event": "order_paid"}]})
+        threshold = spec(window, {"kind": "threshold", "events": ["order_paid"],
+                                  "measure": {"as": "orders", "fn": "count"},
+                                  "group_by": [{"field": "city"}], "window_seconds": 600,
+                                  "window_mode": "sliding", "op": "gte",
+                                  "value": max(2, self.events // 150_000)})
+        retention = spec(window, {"kind": "retention", "cohort_event": "product_viewed",
+                                  "identity": "user_id", "cohort_bucket": "week",
+                                  "offsets": [0, 1, 7]})
+        return daily, funnel, threshold, retention
+
+    def compact(self, times):
+        """Compacts a fresh store `times` times, leaving the last one in place."""
+        made = self.event_data()
+        results = []
+        for number in range(times):
             work = self.store("compact-store")
-            raised = {}
-            self.configure(work, raised)
+            self.configure(work, {})
             if number == 0:
                 self.eviction = evict([work, self.bin])
             result = self.engine(work, "compact", keep=True)
             if result["exit"] != 0:
                 self.row("compaction", "cold" if number == 0 else "warm", [result], "default")
                 fail("compaction did not complete")
-            compactions.append(result)
-            parts = work + "/storage/astrolab/events/parquet"
-            sizes = (made["size"], size_of(parts), result["output"])
-        self.row("compaction", "cold", compactions[:1], "default")
-        if compactions[1:]:
-            self.row("compaction", "warm", compactions[1:], "default")
-        self.notes.append(f"compaction: {sizes[0] / 1e6:.0f} MB of raw files into "
-                          f"{sizes[1] / 1e6:.0f} MB of parts; {json.dumps(sizes[2])}")
+            results.append(result)
+        self.row("compaction", "cold", results[:1], "default")
+        if results[1:]:
+            self.row("compaction", "warm", results[1:], "default")
+        parts = work + "/storage/astrolab/events/parquet"
+        self.notes.append(f"compaction: {made['size'] / 1e6:.0f} MB of raw files into "
+                          f"{size_of(parts) / 1e6:.0f} MB of parts; "
+                          f"{json.dumps(results[-1]['output'])}")
+
+    def same_rows(self, way, digest):
+        """Every way of asking for daily revenue must give the same rows, across stages too."""
+        if not digest:
+            return
+        path = f"{self.data}/daily-digest-{self.events}"
+        try:
+            with open(path) as f:
+                known = f.read()
+        except OSError:
+            with open(path, "w") as f:
+                f.write(digest)
+            return
+        if known != digest:
+            self.verdicts["rows"] = (False, f"daily revenue rows differ: {way}")
+
+    def events_stage(self):
+        daily = self.event_specs()[0]
+        self.compact(1 if self.quick else 3)
+        worst, rss, _, digest = self.measure("daily revenue, compacted",
+                                             self.data + "/compact-store", daily)
+        self.judge("SC-003", worst, rss)
+        self.same_rows("compacted", digest)
+
+    def extras_stage(self):
+        daily, funnel, threshold, retention = self.event_specs()
+        raw = self.store("raw-store")
+        self.same_rows("raw", self.measure("daily revenue, raw files", raw, daily)[3])
 
         store = self.data + "/compact-store"
-        worst, rss, raised, digest = self.measure("daily revenue, compacted", store, daily)
-        self.judge("SC-003", worst, rss)
-        if raw_digest and digest and raw_digest != digest:
-            self.verdicts["rows"] = (False, "raw and compacted rows differ")
-
+        if not os.path.isdir(store + "/storage/astrolab/events/parquet"):
+            self.compact(1)
+        # The daemon runs under the limits that let the CLI complete this query.
+        self.configure(store, {})
+        probe = self.engine(store, "query", daily)
+        raised = {}
+        if probe["exit"] != 0:
+            raised = {"timeout_ms": RAISED["timeout_ms"]}
         self.configure(store, raised)
         with open(store + "/spec.json", "w") as f:
             json.dump(daily, f)
@@ -444,11 +480,12 @@ class Bench:
         self.row("daily revenue, daemon", "warm",
                  [{**entry, "wall_s": t} for t in through["times"]],
                  "raised " + ",".join(raised) if raised else "default")
-        if digest and through["digests"] and through["digests"] != [digest]:
-            self.verdicts["rows"] = (False, "daemon and CLI rows differ")
+        for digest in through["digests"]:
+            self.same_rows("daemon", digest)
 
         self.measure("funnel, compacted", store, funnel)
         self.measure("threshold, compacted", store, threshold)
+        self.measure("retention, compacted", store, retention)
 
     def nginx_stage(self):
         self.nginx_data()
@@ -460,7 +497,7 @@ class Bench:
                           "select": [{"as": "p95_request_time", "fn": "quantile",
                                       "field": "request_time", "q": 0.95},
                                      {"as": "requests", "fn": "count"}],
-                          "group_by": [{"field": "path", "as": "endpoint"}],
+                          "group_by": [{"field": "endpoint"}],  # as slowestEndpoints()
                           "order_by": [{"key": "p95_request_time", "dir": "desc"}],
                           "limit": 10}}
         worst, rss, _, _ = self.measure("slowest endpoints, nginx", work, spec)
@@ -500,11 +537,15 @@ class Bench:
         say("|---|---|---|")
         for code, (met, text) in sorted(self.verdicts.items()):
             say(f"| {code} | {text} | {'met' if met else 'MISS'} |")
-        missed = not self.verdicts or not all(met for met, _ in self.verdicts.values())
+        targets = any(code.startswith("SC-") for code in self.verdicts)
+        missed = not all(met for met, _ in self.verdicts.values())
+        if not targets:
+            self.notes.append("no target was measured")
         say("")
-        say(("QUICK (not a measurement): " if self.quick else "") + "; ".join(
-            f"{code} {'met' if met else 'MISS'} {text}"
-            for code, (met, text) in sorted(self.verdicts.items())))
+        summary = "; ".join(f"{code} {'met' if met else 'MISS'} {text}"
+                            for code, (met, text) in sorted(self.verdicts.items()))
+        say(("QUICK (not a measurement): " if self.quick else "")
+            + (summary or f"no target measured (stages {','.join(self.stages)})"))
         return 1 if missed else 0
 
 
@@ -532,6 +573,8 @@ def host(options):
         bench.events_stage()
     if "nginx" in bench.stages:
         bench.nginx_stage()
+    if "extras" in bench.stages:
+        bench.extras_stage()
     return bench.report(load)
 
 
