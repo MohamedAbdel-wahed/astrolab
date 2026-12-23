@@ -5,7 +5,7 @@ analytics core runs inside your application; there is no separate service.
 
 ## Install
 
-The crate is not published. Depend on it by path (Rust 1.99 or newer):
+The crate is not published. Depend on it by path (Rust 1.100.1 or newer):
 
 ```toml
 [dependencies]
