@@ -38,9 +38,13 @@ use crate::{
     config::{EndpointFallback, EndpointRule, LogParser, Segment, SourceConfig},
     error::SpecIssue,
     redact::Redactor,
+    spec::Ident,
     timestamp::Timestamp,
 };
+use chrono::Datelike;
+use memchr::{memchr, memchr_iter, memrchr};
 use serde_json::{Map, Number, Value};
+use std::sync::Arc;
 
 /// The fixed set of fields a nginx record exposes, in documentation order.
 pub const CANONICAL_FIELDS: [&str; 13] = [
@@ -279,19 +283,46 @@ impl NginxParser {
 
     /// The endpoint for a request path.
     pub fn endpoint_for(&self, path: &str) -> String {
-        for rule in &self.rules {
-            if template_matches(rule.segments(), path) {
-                return rule.template().to_owned();
-            }
-        }
-        match self.fallback {
-            EndpointFallback::Path => path.to_owned(),
-            EndpointFallback::Other => "(other)".to_owned(),
+        match self.rule_for(path) {
+            Some(rule) => rule.template().to_owned(),
+            None => self.unmatched(path).to_owned(),
         }
     }
 
-    fn parse(&self, text: &str) -> Option<NginxRecord> {
-        let mut rec = Slots::default();
+    fn rule_for(&self, path: &str) -> Option<&EndpointRule> {
+        self.rules
+            .iter()
+            .find(|rule| template_matches(rule.segments(), path))
+    }
+
+    fn unmatched<'a>(&self, path: &'a str) -> &'a str {
+        match self.fallback {
+            EndpointFallback::Path => path,
+            EndpointFallback::Other => "(other)",
+        }
+    }
+
+    fn redacted(&self, addr: &str) -> Option<String> {
+        match &self.ip {
+            Some(redactor) => redactor.redact_ip(addr),
+            None => Some(addr.to_owned()),
+        }
+    }
+
+    /// A parser that builds only `wanted`, for scans. See [`NarrowNginx`].
+    #[doc(hidden)]
+    pub fn narrow(&self, wanted: &[Ident]) -> NarrowNginx {
+        NarrowNginx {
+            fields: wanted.iter().map(|w| Field::named(w.as_str())).collect(),
+            rule_names: self.rules.iter().map(|r| r.template().into()).collect(),
+            parser: self.clone(),
+        }
+    }
+
+    /// Everything that decides whether a line is a record, borrowing from it. Both the full and
+    /// the narrow parse go through here, so they cannot accept different lines.
+    fn check<'a>(&self, text: &'a str) -> Option<Checked<'a>> {
+        let mut slots = Slots::default();
         let mut pos = 0usize;
         let elements = &self.format.0;
         for (i, element) in elements.iter().enumerate() {
@@ -310,7 +341,7 @@ impl NginxParser {
                         _ => rest.len(),
                     };
                     let value = rest.get(..len)?;
-                    rec.set(*var, value);
+                    slots.set(*var, value);
                     pos += len;
                 }
             }
@@ -318,33 +349,209 @@ impl NginxParser {
         if pos != text.len() {
             return None;
         }
-        self.finish(rec)
+        let time_local = parse_time_local(slots.time_local?)?;
+        let (method, target, protocol) = split_request(slots.request?)?;
+        Some(Checked {
+            time_local,
+            method,
+            target,
+            path: memchr(b'?', target.as_bytes())
+                .and_then(|at| target.get(..at))
+                .unwrap_or(target),
+            protocol,
+            status: optional_int(slots.status)?,
+            body_bytes_sent: optional_int(slots.body_bytes_sent)?,
+            request_time: optional_float(slots.request_time)?,
+            slots,
+        })
     }
 
-    fn finish(&self, rec: Slots<'_>) -> Option<NginxRecord> {
-        let time_local = parse_time_local(rec.time_local?)?;
-        let (method, target, protocol) = split_request(rec.request?)?;
-        let path = target.split('?').next().unwrap_or(target).to_owned();
-        let remote_addr = match (rec.remote_addr, &self.ip) {
-            (Some(addr), Some(redactor)) => redactor.redact_ip(addr),
-            (Some(addr), None) => Some(addr.to_owned()),
-            (None, _) => None,
-        };
+    fn parse(&self, text: &str) -> Option<NginxRecord> {
+        let c = self.check(text)?;
         Some(NginxRecord {
-            remote_addr,
-            remote_user: rec.remote_user.map(str::to_owned),
-            time_local,
-            method: method.to_owned(),
-            endpoint: self.endpoint_for(&path),
-            target: target.to_owned(),
-            path,
-            protocol: protocol.to_owned(),
-            status: optional_int(rec.status)?,
-            body_bytes_sent: optional_int(rec.body_bytes_sent)?,
-            http_referer: rec.http_referer.map(str::to_owned),
-            http_user_agent: rec.http_user_agent.map(str::to_owned),
-            request_time: optional_float(rec.request_time)?,
+            remote_addr: c.slots.remote_addr.and_then(|a| self.redacted(a)),
+            remote_user: c.slots.remote_user.map(str::to_owned),
+            time_local: c.time_local,
+            method: c.method.to_owned(),
+            endpoint: self.endpoint_for(c.path),
+            target: c.target.to_owned(),
+            path: c.path.to_owned(),
+            protocol: c.protocol.to_owned(),
+            status: c.status,
+            body_bytes_sent: c.body_bytes_sent,
+            http_referer: c.slots.http_referer.map(str::to_owned),
+            http_user_agent: c.slots.http_user_agent.map(str::to_owned),
+            request_time: c.request_time,
         })
+    }
+}
+
+/// A line that passed every check, still borrowed.
+struct Checked<'a> {
+    slots: Slots<'a>,
+    time_local: Timestamp,
+    method: &'a str,
+    target: &'a str,
+    path: &'a str,
+    protocol: &'a str,
+    status: Option<i64>,
+    body_bytes_sent: Option<i64>,
+    request_time: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    RemoteAddr,
+    RemoteUser,
+    TimeLocal,
+    Method,
+    Target,
+    Path,
+    Protocol,
+    Status,
+    BodyBytesSent,
+    HttpReferer,
+    HttpUserAgent,
+    RequestTime,
+    Endpoint,
+}
+impl Field {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "remote_addr" => Self::RemoteAddr,
+            "remote_user" => Self::RemoteUser,
+            "time_local" => Self::TimeLocal,
+            "method" => Self::Method,
+            "target" => Self::Target,
+            "path" => Self::Path,
+            "protocol" => Self::Protocol,
+            "status" => Self::Status,
+            "body_bytes_sent" => Self::BodyBytesSent,
+            "http_referer" => Self::HttpReferer,
+            "http_user_agent" => Self::HttpUserAgent,
+            "request_time" => Self::RequestTime,
+            "endpoint" => Self::Endpoint,
+            _ => return None,
+        })
+    }
+}
+
+/// Puts `text` in `slot`, reusing the string already there.
+fn set_text(slot: &mut Value, text: &str) {
+    match slot {
+        Value::String(held) => {
+            held.clear();
+            held.push_str(text);
+        }
+        _ => *slot = Value::String(text.to_owned()),
+    }
+}
+
+/// [`NginxParser`] restricted to some fields. It accepts exactly the lines the full parser does
+/// and yields, for each wanted name, what [`NginxRecord::to_json_map`] holds under it.
+///
+/// The caller passes the same `out` for every line, one slot per wanted name. Strings are written
+/// into the buffers already there, so no allocation is made for them after the first lines.
+/// Numbers always allocate (serde_json keeps their digits as text).
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct NarrowNginx {
+    parser: NginxParser,
+    /// `None` for a name nginx records do not have.
+    fields: Vec<Option<Field>>,
+    rule_names: Vec<Arc<str>>,
+}
+impl NarrowNginx {
+    /// The endpoint templates, in the order [`NarrowNginx::parse_indexed`] counts them.
+    pub fn rule_names(&self) -> &[Arc<str>] {
+        &self.rule_names
+    }
+
+    /// Parses one line (without its terminator, already checked to be UTF-8). `None` means the
+    /// line is skipped, and `out` is then left as it was.
+    pub fn parse(&self, line: &str, out: &mut [Value]) -> Option<Timestamp> {
+        let (ts, rule) = self.parse_indexed(line, out)?;
+        if let Some(name) = rule.and_then(|i| self.rule_names.get(i)) {
+            for (slot, field) in out.iter_mut().zip(&self.fields) {
+                if *field == Some(Field::Endpoint) {
+                    set_text(slot, name);
+                }
+            }
+        }
+        Some(ts)
+    }
+
+    /// As [`NarrowNginx::parse`], but an endpoint that a rule matched is returned as that rule's
+    /// index into [`NarrowNginx::rule_names`] and its slots are **not written** (they keep
+    /// whatever they held). The index is `None` when no rule matched, and the slot is then filled,
+    /// and always `None` when `endpoint` is not wanted.
+    pub fn parse_indexed(
+        &self,
+        line: &str,
+        out: &mut [Value],
+    ) -> Option<(Timestamp, Option<usize>)> {
+        debug_assert_eq!(out.len(), self.fields.len());
+        if memchr(0, line.as_bytes()).is_some() {
+            return None;
+        }
+        let c = self.parser.check(line)?;
+        let mut rule = None;
+        for (slot, field) in out.iter_mut().zip(&self.fields) {
+            let text = match field {
+                None => None,
+                Some(Field::RemoteAddr) => match (c.slots.remote_addr, &self.parser.ip) {
+                    (Some(addr), None) => Some(addr),
+                    (addr, _) => {
+                        *slot = addr
+                            .and_then(|a| self.parser.redacted(a))
+                            .map_or(Value::Null, Value::String);
+                        continue;
+                    }
+                },
+                Some(Field::RemoteUser) => c.slots.remote_user,
+                Some(Field::TimeLocal) => {
+                    *slot = Value::String(c.time_local.to_string());
+                    continue;
+                }
+                Some(Field::Method) => Some(c.method),
+                Some(Field::Target) => Some(c.target),
+                Some(Field::Path) => Some(c.path),
+                Some(Field::Protocol) => Some(c.protocol),
+                Some(Field::Status) => {
+                    *slot = c.status.map_or(Value::Null, Value::from);
+                    continue;
+                }
+                Some(Field::BodyBytesSent) => {
+                    *slot = c.body_bytes_sent.map_or(Value::Null, Value::from);
+                    continue;
+                }
+                Some(Field::HttpReferer) => c.slots.http_referer,
+                Some(Field::HttpUserAgent) => c.slots.http_user_agent,
+                Some(Field::RequestTime) => {
+                    *slot = c
+                        .request_time
+                        .and_then(Number::from_f64)
+                        .map_or(Value::Null, Value::Number);
+                    continue;
+                }
+                Some(Field::Endpoint) => {
+                    rule = self
+                        .parser
+                        .rules
+                        .iter()
+                        .position(|r| template_matches(r.segments(), c.path));
+                    if rule.is_some() {
+                        continue;
+                    }
+                    Some(self.parser.unmatched(c.path))
+                }
+            };
+            match text {
+                Some(text) => set_text(slot, text),
+                None => *slot = Value::Null,
+            }
+        }
+        Some((c.time_local, rule))
     }
 }
 
@@ -387,17 +594,17 @@ impl<'a> Slots<'a> {
 
 /// First occurrence of `needle` in `hay`, as an offset. `needle` is never empty here.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
+    let Some(&first) = needle.first() else {
         return Some(0);
-    }
-    hay.windows(needle.len()).position(|w| w == needle)
+    };
+    memchr_iter(first, hay).find(|&at| hay[at..].starts_with(needle))
 }
 
 /// `GET /path?q HTTP/1.1` -> `("GET", "/path?q", "HTTP/1.1")`. The target is everything between
 /// the first and the last space, so a stray space inside it does not shift the other two.
 fn split_request(request: &str) -> Option<(&str, &str, &str)> {
-    let first = request.find(' ')?;
-    let last = request.rfind(' ')?;
+    let first = memchr(b' ', request.as_bytes())?;
+    let last = memrchr(b' ', request.as_bytes())?;
     if last <= first {
         return None;
     }
@@ -415,8 +622,60 @@ fn split_request(request: &str) -> Option<(&str, &str, &str)> {
 
 /// `04/Dec/2026:09:30:17 +0200` -> UTC microseconds.
 fn parse_time_local(text: &str) -> Option<Timestamp> {
-    let parsed = chrono::DateTime::parse_from_str(text, "%d/%b/%Y:%H:%M:%S %z").ok()?;
-    Timestamp::from_micros(parsed.timestamp_micros()).ok()
+    let micros = match fixed_time_local(text.as_bytes()) {
+        Some(micros) => micros,
+        // Anything the fixed reading is not sure of is chrono's to accept or refuse.
+        None => chrono::DateTime::parse_from_str(text, "%d/%b/%Y:%H:%M:%S %z")
+            .ok()?
+            .timestamp_micros(),
+    };
+    Timestamp::from_micros(micros).ok()
+}
+
+/// The exact shape nginx writes, `dd/Mon/yyyy:HH:MM:SS +ZZZZ`, when every part of it is
+/// unambiguously valid. `None` means undecided, not invalid.
+fn fixed_time_local(text: &[u8]) -> Option<i64> {
+    let b: &[u8; 26] = text.try_into().ok()?;
+    if [b[2], b[6], b[11], b[14], b[17], b[20]] != *b"//::: " {
+        return None;
+    }
+    let digit = |i: usize| {
+        let d = b[i].wrapping_sub(b'0');
+        (d < 10).then_some(u32::from(d))
+    };
+    let two = |i: usize| Some(digit(i)? * 10 + digit(i + 1)?);
+    let month = match &b[3..6] {
+        b"Jan" => 1,
+        b"Feb" => 2,
+        b"Mar" => 3,
+        b"Apr" => 4,
+        b"May" => 5,
+        b"Jun" => 6,
+        b"Jul" => 7,
+        b"Aug" => 8,
+        b"Sep" => 9,
+        b"Oct" => 10,
+        b"Nov" => 11,
+        b"Dec" => 12,
+        _ => return None,
+    };
+    let year = i32::try_from(two(7)? * 100 + two(9)?).ok()?;
+    let (hour, minute, second) = (two(12)?, two(15)?, two(18)?);
+    let (east_hours, east_minutes) = (two(22)?, two(24)?);
+    let sign = match b[21] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    if hour > 23 || minute > 59 || second > 59 || east_hours > 23 || east_minutes > 59 {
+        return None;
+    }
+    let date = chrono::NaiveDate::from_ymd_opt(year, month, two(0)?)?;
+    // 1970-01-01 is day 719163 of the common era.
+    let days = i64::from(date.num_days_from_ce()) - 719_163;
+    let local = days * 86_400 + i64::from(hour * 3600 + minute * 60 + second);
+    let east = sign * i64::from(east_hours * 3600 + east_minutes * 60);
+    Some((local - east) * 1_000_000)
 }
 
 /// `-` is null; digits are an integer; anything else makes the whole line malformed (`None`).

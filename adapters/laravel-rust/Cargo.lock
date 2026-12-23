@@ -191,6 +191,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hmac",
+ "memchr",
  "polars",
  "polars-io",
  "rustix",

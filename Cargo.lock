@@ -107,6 +107,7 @@ dependencies = [
  "chrono-tz",
  "hmac",
  "jsonschema",
+ "memchr",
  "polars",
  "polars-io",
  "proptest",
