@@ -95,7 +95,7 @@
                 @foreach ($data['table']['rows'] as $row)
                     <tr>
                         @foreach ($row as $i => $cell)
-                            <td @class(['number' => $data['table']['columns'][$i]['number']])>{{ $cell }}</td>
+                            <td @class(['number' => $data['table']['columns'][$i]['number']])>@if ($i === 0 && isset($data['table']['links'][$loop->parent->index]))<a href="{{ $data['table']['links'][$loop->parent->index] }}">{{ $cell }}</a>@else{{ $cell }}@endif</td>
                         @endforeach
                     </tr>
                 @endforeach

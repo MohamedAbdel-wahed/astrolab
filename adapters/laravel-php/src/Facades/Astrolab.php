@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Astrolab\Facades;
 
 use Astrolab\Contracts\AstrolabClient;
+use Astrolab\EntryQuery;
 use Astrolab\Query;
 use Astrolab\Security;
 use Astrolab\Testing\FakeAstrolab;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static void track(string $name, array $properties = [])
  * @method static Query events(string ...$names)
  * @method static Query logs(string $source)
+ * @method static EntryQuery entries(string $source)
  * @method static Query funnel(array $steps)
  * @method static Query retention(string $cohortEvent)
  * @method static Security security()
@@ -26,6 +28,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static void assertTrackedCount(int $expected, ?string $name = null)
  * @method static FakeAstrolab fakeReport(string $name, iterable|\Astrolab\Result $rows)
  * @method static FakeAstrolab fakeResult(iterable|\Astrolab\Result $rows)
+ * @method static FakeAstrolab fakeEntries(array $answer)
  *
  * @see AstrolabClient
  * @see FakeAstrolab

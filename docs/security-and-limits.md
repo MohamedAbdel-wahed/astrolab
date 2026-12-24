@@ -335,9 +335,16 @@ list). `ASTROLAB_DASHBOARD_ENABLED=false` removes the routes. So a server must n
 `APP_ENV=local`.
 
 It only reads: every route is a GET, and nothing in it changes data. A visitor chooses a report by its
-name, a time range from four, a declared log source and an event name of the form `track()` accepts;
-never a field, a filter, a path or a query. Values from events and logs are escaped, engine details are shown
-only with `APP_DEBUG=true`, and no file is loaded from another server. There is no token-in-query-string mode.
+name, a time range from four and an event name of the form `track()` accepts; never a field or a query.
+Values from events and logs are escaped, engine details are shown only with `APP_DEBUG=true`, and no file
+is loaded from another server. There is no token-in-query-string mode.
+
+The log pages show what the log files hold to whoever passes the gate; `ASTROLAB_LOGS_ENABLED=false`
+removes them. There a visitor also chooses a declared log source and filters of fixed kinds: a time,
+levels, a status class, a part of a URL path, a duration and a search text. No file path: an entry is
+named by an id the engine made, which it looks up only among the source's own files. The engine reads,
+masks and pages ([`log-entries.md`](log-entries.md)). Masking is pattern matching and does not recognise
+every secret, so treat access to these pages as access to the logs.
 
 ## 11. Error messages
 

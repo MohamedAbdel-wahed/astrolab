@@ -193,6 +193,7 @@ that contains them:
 | `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
 | `enabled` | `true` | `ASTROLAB_ENABLED`. Off: `track()` records nothing, there is no dashboard and nothing is scheduled. Reports the application asks for still answer. Good for tests: set it to `false` in `phpunit.xml` |
 | `dashboard.enabled` | `true` | `ASTROLAB_DASHBOARD_ENABLED`. Off: no dashboard routes exist |
+| `dashboard.logs` | `true` | `ASTROLAB_LOGS_ENABLED`. Off: the log pages and their link do not exist; the rest of the dashboard does. A config file without this key means on |
 | `dashboard.path` | `astrolab` | `ASTROLAB_DASHBOARD_PATH`. Where the dashboard is |
 | `dashboard.domain` | `null` | `ASTROLAB_DASHBOARD_DOMAIN`. Serve it on this domain only |
 | `dashboard.middleware` | `['web']` | Middleware before the check of the gate, which is always there |

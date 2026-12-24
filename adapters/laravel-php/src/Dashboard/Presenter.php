@@ -34,8 +34,13 @@ final class Presenter
 
     public function __construct(private readonly Settings $settings) {}
 
-    /** @return array<string, mixed> */
-    public function present(Query $query): array
+    /**
+     * @param  array<string, string>  $slots  For series that have a colour of their own: lower-case
+     *                                        name => colour slot, in the order to list them. A name
+     *                                        that is not there is `other`, listed last.
+     * @return array<string, mixed>
+     */
+    public function present(Query $query, array $slots = []): array
     {
         $spec = $query->toSpec();
         $result = $query->get();
@@ -52,7 +57,7 @@ final class Presenter
             'funnel' => $this->funnel($rows, $columns),
             'retention' => $this->retention($rows, $timezone),
             'aggregate' => is_string($bucket) && $bucket !== 'none' && isset($columns['bucket'])
-                ? ['charts' => $this->overTime($result, $columns, $bucket, $timezone)]
+                ? ['charts' => $this->overTime($result, $columns, $bucket, $timezone, $slots)]
                 : $this->summary($rows, $columns),
             default => [],
         };
@@ -126,9 +131,10 @@ final class Presenter
      * One chart for each measure: two measures never share an axis.
      *
      * @param  array<string, array<string, mixed>>  $columns
+     * @param  array<string, string>  $slots
      * @return list<array<string, mixed>>
      */
-    private function overTime(Result $result, array $columns, string $bucket, string $timezone): array
+    private function overTime(Result $result, array $columns, string $bucket, string $timezone, array $slots): array
     {
         $rows = $result->rows->all();
         $points = Timeline::buckets(array_column($rows, 'bucket'), $bucket, $timezone, $result->meta->effectiveWindow);
@@ -160,16 +166,26 @@ final class Presenter
                 $series[] = ['name' => $dimensions === [] ? $column['label'] : (string) $name, 'values' => $values, 'texts' => $texts];
             }
             usort($series, static fn (array $a, array $b): int => array_sum($b['values']) <=> array_sum($a['values']));
+            // Series with colours of their own keep one order, and none is left out: the rare one
+            // is often the one that matters.
+            $most = self::MAX_SERIES;
+            if ($slots !== []) {
+                $rank = array_flip(array_keys($slots));
+                usort($series, static fn (array $a, array $b): int => ($rank[strtolower($a['name'])] ?? count($rank)) <=> ($rank[strtolower($b['name'])] ?? count($rank)));
+                $series = array_map(static fn (array $one): array => $one + ['slot' => $slots[strtolower($one['name'])] ?? 'other'], $series);
+                $most = count($series);
+            }
 
             $charts[] = [
+                'starts' => array_map(static fn ($at): string => $at->utc()->format('Y-m-d\TH:i:s\Z'), $points),
                 'title' => $column['label'].($column['currency'] !== null ? ' ('.$column['currency'].')' : ''),
-                'shown' => min(count($series), self::MAX_SERIES),
+                'shown' => min(count($series), $most),
                 'total' => count($series),
                 'data' => [
                     'type' => count($series) === 1 && $additive ? 'columns' : 'lines',
                     'x' => array_map(static fn ($at): string => Timeline::label($at, $bucket), $points),
                     'when' => array_map(static fn ($at): string => Timeline::longLabel($at, $bucket), $points),
-                    'series' => array_slice($series, 0, self::MAX_SERIES),
+                    'series' => array_slice($series, 0, $most),
                 ],
             ];
         }
@@ -290,6 +306,7 @@ final class Presenter
     private function table(array $rows, array $columns, ?string $bucket, string $timezone): array
     {
         return [
+            'starts' => array_map(static fn (array $row): ?string => isset($row['bucket']) ? (string) $row['bucket'] : null, array_slice($rows, 0, self::MAX_TABLE_ROWS)),
             'columns' => array_values(array_map(static fn (array $column): array => [
                 'label' => $column['label'],
                 'number' => $column['role'] === 'measure',

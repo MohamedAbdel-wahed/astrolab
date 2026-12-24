@@ -60,6 +60,12 @@ final class Settings
         return $this->enabled() && $this->flag('dashboard.enabled', true);
     }
 
+    /** The log pages. A config published before this switch existed has no key and means on. */
+    public function logsEnabled(): bool
+    {
+        return $this->dashboardEnabled() && $this->flag('dashboard.logs', true);
+    }
+
     public function scheduleEnabled(): bool
     {
         return $this->enabled() && $this->flag('schedule.enabled', false);

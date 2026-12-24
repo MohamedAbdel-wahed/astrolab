@@ -8,11 +8,14 @@ use Astrolab\Client\Protocol;
 use Astrolab\Client\Transport;
 use Astrolab\Contracts\AstrolabClient;
 use Astrolab\Exceptions\AstrolabException;
+use Astrolab\Exceptions\EngineError;
+use Astrolab\Exceptions\NewerEngineRequired;
 use Astrolab\Exceptions\ProtocolError;
 use Astrolab\Reports\ReportRegistry;
 use Astrolab\Support\EventBuffer;
 use Astrolab\Support\EventNormalizer;
 use Astrolab\Support\Json;
+use Astrolab\Support\Name;
 use Astrolab\Support\Settings;
 use Psr\Log\LoggerInterface;
 use Throwable;
@@ -63,6 +66,11 @@ final class Astrolab implements AstrolabClient
         return Query::onLogs($source, $this);
     }
 
+    public function entries(string $source): EntryQuery
+    {
+        return new EntryQuery($this->readEntries(...), ['source' => Name::assert($source, 'log source')]);
+    }
+
     public function funnel(array $steps): Query
     {
         return Query::funnel($steps, $this);
@@ -96,6 +104,25 @@ final class Astrolab implements AstrolabClient
         $result = Result::fromArray($response->result);
 
         return $result->withMeta($result->meta->withTransport($response->transport, $response->fallbackReason));
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function readEntries(array $payload): Entries
+    {
+        try {
+            return Entries::fromArray($this->transport->send('entries', $payload)->result);
+        } catch (EngineError $e) {
+            // An older daemon does not know the op; an older binary does not know the subcommand.
+            if (! in_array($e->errorCode(), ['unknown_op', 'usage_error'], true)) {
+                throw $e;
+            }
+
+            throw new NewerEngineRequired(
+                'Reading log entries needs a newer engine. Update the engine binary, and restart astrolab:daemon if it runs.',
+                'newer_engine_required',
+                previous: $e,
+            );
+        }
     }
 
     public function export(Query $query): ExportResult
