@@ -13,6 +13,22 @@ astrolab-laravel = { path = "../astrolab/adapters/laravel-rust" }
 laravel = { package = "laravel-rust", version = "=0.5.0" }
 ```
 
+### Build profile
+
+Cargo builds this crate and the analytics core with **your application's** release profile, not with
+this repository's. The released engine binary is built with the profile below; without it, queries in
+your application run slower than the figures published for the engine.
+
+```toml
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+```
+
+`lto` and `codegen-units` are what matter for speed (`strip` only shrinks the binary), and both make
+release builds take much longer.
+
 ## Register the provider
 
 ```rust,no_run
