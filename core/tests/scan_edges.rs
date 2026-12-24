@@ -440,8 +440,9 @@ fn what_threads_hold_of_long_lines_ahead_is_charged() {
     let two = Dir::events(&[row.clone(), row]);
     let queue = reserved(&few(), 2, MB, 1024);
     let held = charged(&two.config(), &count(), 2) - queue;
-    // Both lines are out at once, each reserved for itself.
-    assert!(held >= 2 * 2 * LEN, "{held}");
+    // Both lines are out at once, each reserved for itself: one alone comes to four times its
+    // length.
+    assert!(held >= 6 * LEN, "{held}");
 }
 
 #[test]
