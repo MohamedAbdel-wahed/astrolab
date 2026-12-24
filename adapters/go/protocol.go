@@ -25,10 +25,10 @@ const (
 )
 
 // Ops is the closed set of operations. A string that is not one of these never reaches the wire.
-var Ops = []string{"query", "export", "ingest", "compact", "aggregate", "prune", "ping", "version"}
+var Ops = []string{"query", "export", "ingest", "compact", "aggregate", "prune", "ping", "version", "entries"}
 
 // IdempotentOps are the operations a retry cannot double-apply.
-var IdempotentOps = []string{"query", "ping", "version"}
+var IdempotentOps = []string{"query", "ping", "version", "entries"}
 
 func knownOp(op string) bool {
 	for _, candidate := range Ops {

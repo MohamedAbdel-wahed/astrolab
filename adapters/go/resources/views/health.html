@@ -1,0 +1,22 @@
+{{template "astrolab::layout" .}}
+
+{{define "content"}}
+<div class="head">
+    <h1>Health</h1>
+</div>
+
+<p class="verdict{{if .Bad}} bad{{end}}">{{.Verdict}}</p>
+
+{{range .Groups}}
+    <section class="panel">
+        <h2>{{.Title}}</h2>
+        <ul class="checks">
+            {{$group := .}}
+            {{range .Checks}}
+                <li><span class="mark {{$group.Class}}" aria-hidden="true">{{$group.Mark}}</span><span class="what">{{.Name}}</span><span class="message">{{.Message}}</span></li>
+            {{end}}
+        </ul>
+    </section>
+{{end}}
+<p class="note">The same checks as laravel astrolab:doctor.</p>
+{{end}}

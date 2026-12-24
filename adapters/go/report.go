@@ -88,3 +88,10 @@ func (c *Client) Report(name string) (Query, error) {
 	}
 	return report.Query(New()).Named(name), nil
 }
+
+// reportType is the Go type of a registered report, for the dashboard's list.
+func (c *Client) reportType(name string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return fmt.Sprintf("%T", c.reports[name])
+}

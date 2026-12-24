@@ -1,0 +1,2 @@
+{{/* A panel that has nothing to draw: the problem, or that there is nothing. */}}
+{{if eq .Status "error"}}{{template "astrolab::problem" .}}{{else}}<p class="empty">Nothing in this time range.</p>{{end}}

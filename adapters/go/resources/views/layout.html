@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="color-scheme" content="light dark">
+    <title>{{.Title}} - Astrolab</title>
+    <link rel="stylesheet" href="{{.CSS}}">
+    <script src="{{.JS}}" defer></script>
+</head>
+<body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+        <div class="wrap">
+            <a class="brand" href="{{.Home}}">
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v6M12 15.5v6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2"/></svg>
+                Astrolab
+            </a>
+            <nav aria-label="Astrolab">
+                {{range .Links}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
+                {{end}}
+            </nav>
+            <span class="app">{{.App}}</span>
+        </div>
+    </header>
+    <main id="main" class="wrap"{{if .Live}} data-live="10"{{end}}>
+        {{block "content" .}}{{end}}
+    </main>
+</body>
+</html>

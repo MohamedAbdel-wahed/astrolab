@@ -1,0 +1,102 @@
+{{template "astrolab::layout" .}}
+
+{{define "content"}}
+{{if not .Source}}
+    <div class="head">
+        <h1>Logs</h1>
+    </div>
+    <section class="panel start">
+        <h2>No log sources</h2>
+        <p>Add one to Sources in the settings of astrolab.NewPackage, then run:</p>
+        <pre>laravel astrolab:install --force</pre>
+    </section>
+{{else}}
+    <div class="head">
+        <h1>Logs</h1>
+        {{if .Live}}<button type="button" class="live" data-live-toggle hidden>Pause updates</button>{{end}}
+        {{template "astrolab::ranges" .Ranges}}
+    </div>
+
+    {{if .Tabs}}
+        <nav class="tabs" aria-label="Log sources">
+            {{range .Tabs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
+            {{end}}
+        </nav>
+    {{end}}
+
+    <form class="filters" method="get" action="{{.Action}}" role="search" aria-label="Filter entries">
+        {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+        {{end}}
+        {{if .Nginx}}
+            <label>Status
+                <select name="status">
+                    <option value="">Any</option>
+                    {{range .Statuses}}<option{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+                </select>
+            </label>
+            <label class="grow">Path contains <input type="text" name="path" value="{{.Path}}" maxlength="512"></label>
+            <label>Slower than, seconds <input type="number" name="slow" value="{{.Slow}}" min="0" step="0.001"></label>
+        {{else}}
+            <fieldset>
+                <legend>Level</legend>
+                {{range .Levels}}<label><input type="checkbox" name="level[]" value="{{.Name}}"{{if .Selected}} checked{{end}}> {{.Name}}</label>
+                {{end}}
+            </fieldset>
+        {{end}}
+        <label class="grow">Search <input type="search" name="q" value="{{.Search}}" maxlength="200"></label>
+        <button type="submit">Show entries</button>
+        {{if .Narrows}}<a href="{{.Clear}}">Clear filters</a>{{end}}
+    </form>
+
+    {{if .Chip}}
+        <p><a class="chip" href="{{.ChipHref}}">{{.Chip}}<span aria-hidden="true">×</span><span class="hidden">Show the whole range</span></a></p>
+    {{end}}
+
+    <div data-live-part>
+        <section class="panel">
+            <h2>{{.ChartTitle}}</h2>
+            {{if eq .Chart.Status "ok"}}{{template "astrolab::result" .Chart.Data}}{{else}}{{template "astrolab::status" .Chart}}{{end}}
+        </section>
+
+        <nav class="tabs" aria-label="How to show the entries">
+            <a href="{{.EntriesHref}}"{{if not .Grouped}} aria-current="page"{{end}}>Entries</a>
+            <a href="{{.GroupHref}}"{{if .Grouped}} aria-current="page"{{end}}>Repeated</a>
+        </nav>
+
+        <section class="panel log">
+            {{if eq .List.Status "error"}}{{template "astrolab::problem" .List}}{{else}}
+                {{$list := .List.Data}}
+                {{if .Rows}}
+                    <ul class="entries">
+                        {{range .Rows}}
+                            <li>{{template "astrolab::entry" (dict "Row" . "Grouped" $.Grouped)}}</li>
+                        {{end}}
+                    </ul>
+                {{end}}
+
+                {{if and (not $list.Complete) (not .Rows)}}
+                    <p class="empty">Nothing found back to {{if $list.Reached}}{{$list.Reached}}{{else}}here{{end}}.
+                        {{if and (not .Grouped) $list.Older}}<a href="{{$list.Older}}">Keep looking</a>{{end}}
+                    </p>
+                {{else if and (not .Grouped) $list.Older}}
+                    <p class="older"><a href="{{$list.Older}}">Older entries</a></p>
+                {{else if not .Rows}}
+                    <p class="empty">No entries {{if .Narrows}}match these filters{{else}}in this time range{{end}}.</p>
+                {{end}}
+                {{if and .Grouped (not $list.Complete) .Rows}}
+                    <p class="note">Counted back to {{$list.Reached}} only. Choose a shorter range to count all of it.</p>
+                {{end}}
+                {{if $list.Unreadable}}<p class="note">{{$list.Unreadable}} lines belong to no entry and are not shown.</p>{{end}}
+            {{end}}
+        </section>
+
+        {{with .Slowest}}
+            <section class="panel">
+                <h2>Slowest pages</h2>
+                {{if eq .Status "ok"}}{{template "astrolab::result" .Data}}{{else}}{{template "astrolab::status" .}}{{end}}
+            </section>
+        {{end}}
+    </div>
+    <p class="note">Times are in {{.Timezone}}. Secrets are hidden by pattern matching; some may remain.</p>
+{{end}}
+{{end}}

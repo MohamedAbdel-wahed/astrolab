@@ -1,0 +1,4 @@
+<nav class="ranges" aria-label="Time range">
+    {{range .}}<a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}><span class="long">{{.Label}}</span><span class="short" aria-hidden="true">{{.Key}}</span></a>
+    {{end}}
+</nav>

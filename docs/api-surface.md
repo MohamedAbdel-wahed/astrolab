@@ -228,7 +228,7 @@ environment first (`ASTROLAB_MODE`, `ASTROLAB_SOCKET`, `ASTROLAB_BINARY`,
 `ASTROLAB_BINARY_SHA256`, `ASTROLAB_ENGINE_VERSION`, `ASTROLAB_STORAGE`, `ASTROLAB_WRITER_ID`,
 `ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_FLUSH_INTERVAL`, `ASTROLAB_MAINTENANCE_TIMEOUT`,
 `ASTROLAB_SCHEDULE`) and then from the function. A bad setting stops the application with a `*astrolab.ConfigError` naming it. There is
-no publishable config file and there are no HTTP routes.
+no publishable config file. The only HTTP routes are those of the dashboard, below.
 
 Reports are listed in the settings; Go has no discovery.
 
@@ -365,6 +365,49 @@ With `ASTROLAB_SCHEDULE=true`, `astrolab:compact` runs daily at 03:00 and `astro
 each so that it cannot overlap itself; `astrolab:aggregate` is not scheduled.
 The schedule's lock lives in the application's cache; across processes or servers that do not
 share it, the engine's own lock is what refuses a second compaction.
+
+### The dashboard
+
+The package serves the same pages as the PHP one at `/astrolab`: Overview, Reports, Logs and Health.
+They are registered in the `web` middleware group, only answer GET, and take their CSS and
+JavaScript from the module itself.
+
+With `APP_ENV=local` they are open. Everywhere else they answer 403 until the application says who
+may enter, with a policy of its own:
+
+```go
+astrolab.NewPackage(func(s *astrolab.Settings) {
+	s.Dashboard.Authorize = func(ctx context.Context) error {
+		return auth.Authorize(ctx, policies.ViewAstrolab())
+	}
+})
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ASTROLAB_ENABLED` | `true` | `false`: `Track` does nothing and nothing is scheduled |
+| `ASTROLAB_DASHBOARD_ENABLED` | `true` | `false`: no pages |
+| `ASTROLAB_DASHBOARD_PATH` | `astrolab` | where the pages are |
+| `ASTROLAB_DASHBOARD_DOMAIN` | any | the only host that serves them. In production Laravel Go answers the host of `APP_URL` and its subdomains; another host needs `middleware.TrustHosts` |
+| `ASTROLAB_DASHBOARD_TIMEZONE` | `UTC` | the zone of the pages |
+| `ASTROLAB_LOGS_ENABLED` | `true` | `false`: no log pages |
+
+An empty value is the same as none. To change the look of a page, put a view of the same name in
+`resources/views/vendor/astrolab/`.
+
+### Log entries
+
+`Client.Entries` reads single entries of a log source (`docs/log-entries.md`):
+
+```go
+answer, err := astrolab.From(ctx).Entries(ctx, astrolab.EntriesRequest{
+	Source: "app_log", Levels: []string{"error"}, From: time.Now().Add(-time.Hour),
+})
+```
+
+An engine without this operation gives an `*astrolab.EngineError` with
+`CodeNewerEngineRequired`. In tests, `LogEntries` stubs the entries and `AskedEntries` returns the
+questions.
 
 ### Error mapping
 

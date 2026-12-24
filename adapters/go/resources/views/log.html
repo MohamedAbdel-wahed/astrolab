@@ -1,0 +1,63 @@
+{{template "astrolab::layout" .}}
+
+{{define "content"}}
+<p class="back"><a href="{{.Back}}">Back to {{.BackLabel}}</a></p>
+<div class="head">
+    <h1>Log entry</h1>
+</div>
+
+{{if eq .Entry.Status "empty"}}
+    <section class="panel start">
+        <h2>This entry is no longer in the log</h2>
+        <p>The file may have been rotated, cleared or deleted since the list was made.</p>
+    </section>
+{{else if eq .Entry.Status "error"}}
+    <section class="panel">{{template "astrolab::problem" .Entry}}</section>
+{{else}}
+    {{$data := .Entry.Data}}
+    <section class="panel">
+        <p class="meta">
+            <span class="level {{$data.Tone}}">{{$data.Level}}</span>
+            <time>{{$data.Time}}</time>
+            {{if $data.Channel}}<span>channel {{$data.Channel}}</span>{{end}}
+        </p>
+        <pre class="message" tabindex="0">{{$data.Message}}</pre>
+
+        {{if .Nginx}}
+            <dl class="fields">
+                {{range $data.Fields}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
+                {{end}}
+            </dl>
+        {{else}}
+            {{with $data.Exception}}
+                <h2>Exception</h2>
+                <p class="exception"><strong>{{.Class}}</strong> {{.Message}}</p>
+                {{if .Where}}<p class="exception"><code>{{.Where}}</code></p>{{end}}
+            {{end}}
+            {{if $data.Context}}
+                <h2>Details</h2>
+                <pre class="wrapped" tabindex="0">{{$data.Context}}</pre>
+            {{end}}
+            {{if $data.Trace}}
+                <h2>Stack trace</h2>
+                <div class="trace">
+                    {{range $data.Trace}}
+                        {{if and .Vendor (gt (len .Lines) 1)}}
+                            <details>
+                                <summary>{{len .Lines}} framework lines</summary>
+                                {{range .Lines}}<div class="vendor">{{.}}</div>
+                                {{end}}
+                            </details>
+                        {{else}}
+                            {{$vendor := .Vendor}}
+                            {{range .Lines}}<div{{if $vendor}} class="vendor"{{end}}>{{.}}</div>
+                            {{end}}
+                        {{end}}
+                    {{end}}
+                </div>
+            {{end}}
+        {{end}}
+    </section>
+{{end}}
+<p class="note">Times are in {{.Timezone}}. Secrets are hidden by pattern matching; some may remain.</p>
+{{end}}

@@ -1,0 +1,11 @@
+{{/* One line of the list: the whole line is the link. */}}
+{{if .Row.URL}}<a class="entry" href="{{.Row.URL}}">{{else}}<div class="entry">{{end}}
+    <time title="{{.Row.Full}}">{{.Row.Time}}</time>
+    <span class="level {{.Row.Tone}}">{{.Row.Level}}</span>
+    <span class="text">{{.Row.Text}}{{if .Row.More}}<span class="more" title="There is more in the entry"> …</span>{{end}}</span>
+    {{if .Grouped}}
+        <span class="side">{{.Row.Count}} {{.Row.Times}}<span class="since">, first {{.Row.First}}</span></span>
+    {{else if .Row.Details}}
+        <span class="side">{{.Row.Details}}</span>
+    {{end}}
+{{if .Row.URL}}</a>{{else}}</div>{{end}}

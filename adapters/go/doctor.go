@@ -24,31 +24,83 @@ func (*doctorCommand) Description() string {
 	return "Check the engine, storage, socket, sources and reports"
 }
 
-func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
-	s := c.install.settings
-	client := From(ctx)
+// The results of one check.
+const (
+	checkPass = "PASS"
+	checkWarn = "WARN"
+	checkFail = "FAIL"
+	// engineCheck is the name of the check whose message is the engine's own report.
+	engineCheck = "engine doctor"
+)
 
-	failures := 0
-	fail := func(line string) {
-		failures++
-		out.Error(line)
+// A check is one thing astrolab:doctor looks at.
+type check struct{ status, name, message string }
+
+func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
+	checks, err := c.install.check(ctx, From(ctx).Transport(), From(ctx).ReportNames())
+	if err != nil {
+		return err
 	}
+	failures := 0
+	for _, one := range checks {
+		line := one.name + ": " + one.message
+		switch {
+		case one.name == engineCheck:
+			if one.message != "" {
+				out.Line(one.message)
+			}
+			if one.status == checkFail {
+				failures++
+				out.Error("engine doctor: failed")
+			}
+		case one.status == checkFail:
+			failures++
+			out.Error(line)
+		case one.status == checkWarn:
+			out.Warn(line)
+		default:
+			out.Info(line)
+		}
+	}
+	if failures > 0 {
+		out.Errorf("doctor: %d failure(s).", failures)
+		return console.Exit(1)
+	}
+	out.Info("doctor: no failures.")
+	return nil
+}
+
+// check looks at everything, for the command and the dashboard's health page.
+func (install *installation) check(ctx context.Context, engine Transport, reports []string) ([]check, error) {
+	s := install.settings
+
+	var checks []check
+	add := func(status, line string) {
+		name, message, found := strings.Cut(line, ": ")
+		if !found {
+			name, message = "astrolab", line
+		}
+		checks = append(checks, check{status, name, message})
+	}
+	pass := func(line string) { add(checkPass, line) }
+	warn := func(line string) { add(checkWarn, line) }
+	fail := func(line string) { add(checkFail, line) }
 
 	switch err := verifyBinary(s.Binary, s.SHA256); {
 	case errors.Is(err, errNoChecksum):
-		out.Warn("engine binary: present; ASTROLAB_BINARY_SHA256 is not set, so integrity is unverified")
+		warn("engine binary: present; ASTROLAB_BINARY_SHA256 is not set, so integrity is unverified")
 	case err != nil:
 		fail("engine binary: " + err.Error())
 	default:
-		out.Info("engine binary: present, SHA-256 matches")
+		pass("engine binary: present, SHA-256 matches")
 	}
 
-	response, err := client.Transport().Send("version", map[string]any{})
+	response, err := engine.Send("version", map[string]any{})
 	if err != nil {
 		fail("engine: unreachable (" + errorCode(err) + ")")
 	} else {
 		if response.FallbackReason != "" {
-			out.Warn("engine: daemon unavailable, answered by the CLI: " + response.FallbackReason)
+			warn("engine: daemon unavailable, answered by the CLI: " + response.FallbackReason)
 		}
 		found, ok := response.Result["version"].(string)
 		if !ok {
@@ -56,38 +108,38 @@ func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
 		}
 		switch {
 		case !ok:
-			out.Warn("engine version: the engine did not report one")
+			warn("engine version: the engine did not report one")
 		case s.Version != "" && found != s.Version:
 			fail(fmt.Sprintf("engine version: %s, but ASTROLAB_ENGINE_VERSION pins %s", found, s.Version))
 		default:
-			out.Info("engine version: " + found + " (via " + response.Transport + ")")
+			pass("engine version: " + found + " (via " + response.Transport + ")")
 		}
 	}
 
 	switch info, err := os.Stat(s.Root); {
 	case err != nil || !info.IsDir():
 		fail("storage root: does not exist; run astrolab:install")
-	case isUnder(c.install.public, s.Root):
+	case isUnder(install.public, s.Root):
 		fail("storage root: resolves under the web-served public directory")
 	case info.Mode().Perm() != s.DirMode:
 		fail(fmt.Sprintf("storage root: mode is %04o, expected %04o", info.Mode().Perm(), s.DirMode))
 	default:
-		out.Info("storage root: ready")
+		pass("storage root: ready")
 	}
 
 	expected, err := s.engineConfig()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch found, err := os.ReadFile(s.EngineConfig); {
 	case errors.Is(err, os.ErrNotExist):
-		out.Warn("engine config: astrolab.toml is not written, so the engine uses its defaults; run astrolab:install")
+		warn("engine config: astrolab.toml is not written, so the engine uses its defaults; run astrolab:install")
 	case err != nil:
 		fail("engine config: astrolab.toml could not be read")
 	case !bytes.Equal(found, expected):
-		out.Warn("engine config: astrolab.toml no longer matches the settings; run astrolab:install --force")
+		warn("engine config: astrolab.toml no longer matches the settings; run astrolab:install --force")
 	default:
-		out.Info("engine config: astrolab.toml matches the settings")
+		pass("engine config: astrolab.toml matches the settings")
 	}
 
 	if s.Mode != ModeCLI {
@@ -95,13 +147,13 @@ func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
 		case err != nil && s.Mode == ModeSocket:
 			fail("daemon socket: the mode is daemon but the socket does not exist")
 		case err != nil:
-			out.Warn("daemon socket: not present; the CLI answers instead")
+			warn("daemon socket: not present; the CLI answers instead")
 		case info.Mode().Type() != os.ModeSocket:
 			fail("daemon socket: the configured path is not a socket")
 		case info.Mode().Perm() != 0o600:
 			fail(fmt.Sprintf("daemon socket: mode is %04o, must be 0600", info.Mode().Perm()))
 		default:
-			out.Info("daemon socket: mode 0600")
+			pass("daemon socket: mode 0600")
 		}
 	}
 
@@ -113,7 +165,7 @@ func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
 		if _, err := os.ReadDir(dir); err != nil {
 			fail("source " + name + ": base_dir does not exist or is not readable")
 		} else {
-			out.Info("source " + name + ": base_dir readable")
+			pass("source " + name + ": base_dir readable")
 		}
 	}
 
@@ -122,33 +174,26 @@ func (c *doctorCommand) Run(ctx context.Context, out *console.Console) error {
 		if !ok {
 			variable = "ASTROLAB_HASH_KEY"
 		}
-		if c.install.env(variable) == "" {
+		if install.env(variable) == "" {
 			fail("hash key: ip_strategy is hash but " + variable + " is not set")
 		}
 	}
 
-	if names := client.ReportNames(); len(names) > 0 {
-		out.Info("reports: " + strings.Join(names, ", "))
+	if names := reports; len(names) > 0 {
+		pass("reports: " + strings.Join(names, ", "))
 	} else {
-		out.Warn("reports: none listed in the package's settings")
+		warn("reports: none listed in the package's settings")
 	}
 
 	if isExecutable(s.Binary) {
 		text, err := engineDoctor(ctx, s.Binary, s.EngineConfig)
-		if text != "" {
-			out.Line(text)
-		}
+		status := checkPass
 		if err != nil {
-			fail("engine doctor: failed")
+			status = checkFail
 		}
+		checks = append(checks, check{status, engineCheck, text})
 	}
-
-	if failures > 0 {
-		out.Errorf("doctor: %d failure(s).", failures)
-		return console.Exit(1)
-	}
-	out.Info("doctor: no failures.")
-	return nil
+	return checks, nil
 }
 
 // engineDoctor runs `astrolab doctor`, whose report never contains an absolute path.
