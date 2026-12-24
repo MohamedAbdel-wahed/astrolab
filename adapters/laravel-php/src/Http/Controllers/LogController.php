@@ -49,7 +49,7 @@ final class LogController
             'label' => $logs->label($source),
             'nginx' => $nginx,
             'entry' => $entry,
-            'related' => $nginx ? $logs->related($entry->data['moment'] ?? null) : null,
+            'reasons' => $nginx ? $logs->reasons($entry->data) : null,
             // A failed request has its own list of reasons instead.
             'around' => isset($entry->data['moment']) ? null : $logs->around($entry->data['at'] ?? null, $source, $id),
             'back' => route('astrolab.logs', ['source' => $source] + $request->query(), false),

@@ -26,19 +26,17 @@
                         @if ($data['meaning'] ?? null)
                             <p class="meaning">{{ $data['meaning'] }}</p>
                         @endif
-                        @if ($related !== null)
-                            <h2>What Laravel logged around this moment</h2>
-                            @if ($related->status === 'ok')
-                                <ul class="entries">
-                                    @foreach ($related->data['entries'] as $row)
-                                        <li><x-astrolab::entry :row="$row" /></li>
-                                    @endforeach
-                                </ul>
-                                <p class="note">Found by time only: one of these may belong to another request.</p>
-                            @elseif ($related->status === 'error')
-                                <p class="empty">{{ $related->title }}</p>
-                            @else
-                                <p class="empty">No warnings or errors. The reason is probably in nginx's error log.</p>
+                        @if ($reasons !== null)
+                            @if ($reasons['nginx'] !== null)
+                                <h2>What nginx says went wrong</h2>
+                                <x-astrolab::found :panel="$reasons['nginx']" empty="Nothing in nginx's error log about this request.">Found by time, address and path.</x-astrolab::found>
+                            @endif
+                            @if ($reasons['own'] !== null)
+                                <h2>What Laravel logged around this moment</h2>
+                                <x-astrolab::found :panel="$reasons['own']" empty="No warnings or errors.">Found by time only: one of these may belong to another request.</x-astrolab::found>
+                            @endif
+                            @if ($reasons['nginx'] === null)
+                                <p class="note">nginx writes its own reason in its error log. To see it here, add that log under sources in config/astrolab.php.</p>
                             @endif
                         @endif
                         <h2>Request</h2>
@@ -48,6 +46,14 @@
                             @endforeach
                         </dl>
                     @else
+                        @if ($data['fields'] !== [])
+                            <h2>Request</h2>
+                            <dl class="fields">
+                                @foreach ($data['fields'] as $label => $value)
+                                    <div><dt>{{ $label }}</dt><dd>{{ $value }}</dd></div>
+                                @endforeach
+                            </dl>
+                        @endif
                         @if ($data['exception'])
                             <h2>Exception</h2>
                             <p class="exception"><strong>{{ $data['exception']['class'] }}</strong> {{ $data['exception']['message'] }}@if ($data['exception']['code'] !== '') (code {{ $data['exception']['code'] }})@endif</p>

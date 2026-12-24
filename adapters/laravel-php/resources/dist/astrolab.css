@@ -185,6 +185,7 @@ a.entry:focus-visible { outline-offset: -2px; }
 .entry time { grid-area: time; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .entry .level { grid-area: level; color: color-mix(in srgb, var(--k) 62%, var(--ink)); font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .entry .text { grid-area: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.one .entry .text { white-space: normal; overflow-wrap: anywhere; }
 .entry.bad .text { font-weight: 600; }
 .side-note { grid-area: side; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .side-note b { color: var(--ink); font-weight: 650; }
@@ -342,7 +343,7 @@ tbody th { font-weight: 500; }
   .middle { padding: 20px 16px 48px; }
   .days { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .days a { padding: 8px 9px; }
-  .entry { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "level time" "text text" "side side"; }
+  .entry, .reading .entry, .one .entry { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "level time" "text text" "side side"; }
   .entry .text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
   .side-note { white-space: normal; }
   .fields div { grid-template-columns: 1fr; gap: 0; }

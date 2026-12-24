@@ -22,7 +22,7 @@
                             No problems in the {{ strtolower($range->label()) }}
                         @endif
                     </h2>
-                    <p class="lead">From your application's log, {{ strtolower($range->label()) }}. The same problem is counted once.
+                    <p class="lead">From your logs, {{ strtolower($range->label()) }}. The same problem is counted once.
                         @if ($found['reached'] ?? null) Read back to {{ $found['reached'] }} only: choose a shorter range for all of it. @endif
                     </p>
                     @if (($found['cards'] ?? []) !== [])

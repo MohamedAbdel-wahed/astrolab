@@ -113,6 +113,15 @@ return [
         //     ],
         // ],
 
+        // nginx's error log: why a request failed. The log pages show its lines beside a 502.
+        // 'nginx_error' => [
+        //     'kind' => 'logs',
+        //     'parser' => 'nginx_error',
+        //     'base_dir' => '/var/log/nginx',
+        //     'glob' => 'error.log*',
+        //     'timezone' => 'UTC', // of the server: nginx writes its times without one
+        // ],
+
         'app_log' => [                        // Laravel's own log format
             'kind' => 'logs',
             'parser' => 'laravel',

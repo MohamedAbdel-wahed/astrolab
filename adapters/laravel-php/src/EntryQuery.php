@@ -20,25 +20,31 @@ final class EntryQuery
      */
     public function __construct(private readonly Closure $send, private readonly array $payload) {}
 
-    /** Any of these levels, whatever their case. Not for nginx. */
+    /** Any of these levels, whatever their case. Not for nginx's access log. */
     public function levels(string ...$levels): self
     {
         return $this->with('levels', array_values($levels));
     }
 
-    /** nginx only, both ends included. */
+    /** nginx's access log only, both ends included. */
     public function status(int $min, int $max): self
     {
         return $this->with('status_min', $min)->with('status_max', $max);
     }
 
-    /** nginx only: part of the path. */
+    /** nginx's logs only: part of the path. */
     public function path(string $part): self
     {
         return $this->with('path', $part);
     }
 
-    /** nginx only: requests that took at least this long. */
+    /** nginx's logs only: the client's address, exactly as the log has it. */
+    public function ip(string $address): self
+    {
+        return $this->with('ip', $address);
+    }
+
+    /** nginx's access log only: requests that took at least this long. */
     public function slowerThan(int|float $seconds): self
     {
         return $this->with('min_seconds', $seconds);

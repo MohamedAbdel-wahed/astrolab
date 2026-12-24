@@ -62,14 +62,7 @@ final class LogPresenter
         ];
 
         if ($nginx) {
-            $fields = [];
-            // The path is in the target, and the endpoint says something only when it is a template.
-            foreach (['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'protocol' => 'Protocol', 'status' => 'Status', 'bytes' => 'Bytes', 'seconds' => 'Seconds', 'ip' => 'Address', 'user' => 'User', 'referer' => 'Referrer', 'user_agent' => 'User agent'] as $key => $label) {
-                if (isset($entry[$key]) && is_scalar($entry[$key]) && ! in_array($entry[$key], ['', '-'], true)
-                    && ! ($key === 'endpoint' && in_array($entry[$key], ['(other)', $entry['path'] ?? null], true))) {
-                    $fields[$label] = (string) $entry[$key];
-                }
-            }
+            $fields = $this->request($entry, ['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'protocol' => 'Protocol', 'status' => 'Status', 'bytes' => 'Bytes', 'seconds' => 'Seconds', 'ip' => 'Address', 'user' => 'User', 'referer' => 'Referrer', 'user_agent' => 'User agent']);
 
             return $head + [
                 'message' => $this->text($entry),
@@ -79,12 +72,15 @@ final class LogPresenter
             ];
         }
 
+        // nginx's error log names the request; an application's log has none of these.
+        $fields = $this->request($entry, ['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'upstream' => 'Sent on to', 'ip' => 'Address', 'host' => 'Host', 'server' => 'Server', 'referer' => 'Referrer']);
         $exception = is_array($entry['exception'] ?? null) ? $entry['exception'] : [];
         $exception = array_filter($exception, static fn (mixed $part): bool => is_scalar($part) && $part !== '');
         $context = $entry['context'] ?? null;
 
         return $head + [
             'message' => $this->text($entry),
+            'fields' => $fields,
             'channel' => isset($entry['channel']) ? (string) $entry['channel'] : '',
             'exception' => $exception === [] ? null : [
                 'class' => (string) ($exception['class'] ?? 'Exception'),
@@ -148,6 +144,27 @@ final class LogPresenter
         return $file.(is_int($exception['line'] ?? null) ? ':'.$exception['line'] : '');
     }
 
+    /**
+     * What an entry says about its request, by the names a reader knows. Without what says nothing:
+     * nginx writes "-" for a thing that is not there, and an endpoint only counts as a template.
+     *
+     * @param  array<string, mixed>  $entry
+     * @param  array<string, string>  $labels
+     * @return array<string, string>
+     */
+    private function request(array $entry, array $labels): array
+    {
+        $fields = [];
+        foreach ($labels as $key => $label) {
+            $value = $entry[$key] ?? null;
+            if (is_scalar($value) && ! in_array($value, ['', '-'], true) && ! ($key === 'endpoint' && in_array($value, ['(other)', $entry['path'] ?? null], true))) {
+                $fields[$label] = (string) $value;
+            }
+        }
+
+        return $fields;
+    }
+
     /** @return list<array<string, mixed>>  Entries shown on the page of another one. */
     public function related(Entries $answer, string $source, string $timezone): array
     {
@@ -158,7 +175,7 @@ final class LogPresenter
      * While a request that failed was running: nginx writes its line at the end, to the second.
      *
      * @param  array<string, mixed>  $entry
-     * @return ?array{from: string, to: string}
+     * @return ?array{from: string, to: string, ip: string, path: string}
      */
     private function moment(array $entry): ?array
     {
@@ -172,7 +189,8 @@ final class LogPresenter
         }
         $took = min(3600, max(0, (int) ceil((float) ($entry['seconds'] ?? 0))));
 
-        return ['from' => $end->subSeconds($took + 2)->format('Y-m-d\TH:i:s\Z'), 'to' => $end->addSeconds(3)->format('Y-m-d\TH:i:s\Z')];
+        return ['from' => $end->subSeconds($took + 2)->format('Y-m-d\TH:i:s\Z'), 'to' => $end->addSeconds(3)->format('Y-m-d\TH:i:s\Z'),
+            'ip' => is_string($entry['ip'] ?? null) ? $entry['ip'] : '', 'path' => is_string($entry['path'] ?? null) ? $entry['path'] : ''];
     }
 
     /**
@@ -216,6 +234,9 @@ final class LogPresenter
         $details = [];
         if (isset($entry['seconds'])) {
             $details[] = Format::number((float) $entry['seconds']).' s';
+        }
+        if (isset($entry['message'], $entry['method'], $entry['path'])) {
+            $details[] = $entry['method'].' '.$entry['path'];
         }
         if (isset($entry['ip'])) {
             $details[] = (string) $entry['ip'];

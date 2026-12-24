@@ -89,8 +89,8 @@ it('asks for entries with exactly what was chosen', function () {
         ->and($answer->entries->first()['message'])->toBe('Payment failed')
         ->and([$answer->next, $answer->complete, $answer->reached, $answer->unreadableLines])->toBe(['abc', false, '2026-12-17T12:00:00Z', 2]);
 
-    Astrolab::entries('nginx')->status(500, 599)->path('/api')->slowerThan(1.5)->after('c1')->groups();
-    expect($spy->sent[1]['payload'])->toEqual(['source' => 'nginx', 'status_min' => 500, 'status_max' => 599, 'path' => '/api', 'min_seconds' => 1.5, 'mode' => 'groups']);
+    Astrolab::entries('nginx')->status(500, 599)->path('/api')->ip('203.0.113.9')->slowerThan(1.5)->after('c1')->groups();
+    expect($spy->sent[1]['payload'])->toEqual(['source' => 'nginx', 'status_min' => 500, 'status_max' => 599, 'path' => '/api', 'ip' => '203.0.113.9', 'min_seconds' => 1.5, 'mode' => 'groups']);
 
     expect(Astrolab::entries('app_log')->search('x')->find('81-4096')['id'])->toBe('81-4096')
         ->and($spy->sent[2]['payload'])->toBe(['source' => 'app_log', 'mode' => 'entry', 'id' => '81-4096']);
@@ -375,13 +375,42 @@ it('explains a request that failed, with what the application logged while it ra
         : logAnswer());
 
     $this->get('/astrolab/logs/nginx/7-12')->assertOk()
-        ->assertSeeInOrder(['502', 'nginx got no valid answer from PHP', 'What Laravel logged around this moment', 'Payment failed', 'Found by time only'])
+        ->assertSeeInOrder(['502', 'nginx got no valid answer from PHP', 'What Laravel logged around this moment', 'Payment failed', 'Found by time only', 'add that log under sources'])
+        ->assertDontSee('What nginx says')
         ->assertSee('/astrolab/logs/app_log/81-4096', false)
         ->assertDontSee('Endpoint')->assertDontSee('<dt>User</dt>', false)->assertDontSee('Referrer');
 
     // It ended at 09:00:05 after 1.5 seconds.
     expect(asked($transport)[1])->toEqual(['source' => 'app_log', 'from' => '2026-12-24T09:00:01Z', 'to' => '2026-12-24T09:00:08Z',
         'levels' => ['warning', 'error', 'critical', 'alert', 'emergency'], 'limit' => 5]);
+});
+
+it('shows nginx’s own reason for a request that failed, found by time, address and path', function () {
+    withNginx();
+    config(['astrolab.sources.nginx_error' => ['kind' => 'logs', 'parser' => 'nginx_error', 'base_dir' => sys_get_temp_dir(), 'glob' => 'error.log*']]);
+    app()->forgetInstance(Settings::class);
+    $line = ['id' => '9-1', 'ts' => '2026-12-24T09:00:04Z', 'level' => 'error', 'channel' => 'nginx', 'message' => 'connect() failed (111: Connection refused) while connecting to upstream', 'truncated' => true, 'method' => 'GET', 'path' => '/orders/9', 'ip' => '203.0.113.9'];
+    $script = static fn (array $lines): Closure => static fn (array $payload): array => match ($payload['source']) {
+        'nginx' => logAnswer(['parser' => 'nginx', 'entries' => [nginxEntry()]]),
+        'nginx_error' => logAnswer(['parser' => 'nginx_error', 'entries' => $lines]),
+        default => logAnswer(['entries' => []]),
+    };
+
+    $transport = logEngine($script([$line]));
+    $this->get('/astrolab/logs/nginx/7-12')->assertOk()
+        ->assertSeeInOrder(['What nginx says went wrong', 'connect() failed (111: Connection refused)', 'Found by time, address and path', 'What Laravel logged', 'No warnings or errors.'])
+        ->assertSee('/astrolab/logs/nginx_error/9-1', false)->assertDontSee('add that log under sources');
+    $asked = array_values(array_filter(asked($transport), static fn (array $question): bool => $question['source'] === 'nginx_error'));
+    expect($asked)->toHaveCount(1)
+        ->and($asked[0])->toEqual(['source' => 'nginx_error', 'from' => '2026-12-24T09:00:01Z', 'to' => '2026-12-24T09:00:08Z', 'ip' => '203.0.113.9', 'path' => '/orders/9', 'limit' => 5]);
+
+    logEngine($script([]));
+    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertSee('error log about this request');
+
+    // As a log of its own: levels to choose, and the request on the page of an entry.
+    logEngine($script([$line + ['upstream' => 'fastcgi://127.0.0.1:9000', 'target' => '/orders/9?page=2']]));
+    $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('<h1>Nginx errors</h1>', false)->assertSee('name="level[]"', false)->assertDontSee('name="status"', false)->assertSee('GET /orders/9 · 203.0.113.9');
+    $this->get('/astrolab/logs/nginx_error/9-1')->assertOk()->assertSeeInOrder(['connect() failed', 'Request', '/orders/9?page=2', 'Sent on to', 'fastcgi://127.0.0.1:9000', '203.0.113.9']);
 });
 
 it('asks for no reason where a request did not fail', function () {

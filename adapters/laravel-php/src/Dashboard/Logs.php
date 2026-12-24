@@ -10,6 +10,7 @@ use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Query;
 use Astrolab\Support\Settings;
 use Carbon\CarbonImmutable;
+use Closure;
 
 /** What the log pages ask of a configured log source, by what its parser reads. */
 final class Logs
@@ -61,7 +62,7 @@ final class Logs
     /** The names the package gives its own sources say little to a reader; others keep theirs. */
     public function label(string $source): string
     {
-        return ['app_log' => 'Laravel log', 'nginx' => 'Nginx requests', 'nginx_error' => 'Nginx errors'][$source] ?? Format::label($source);
+        return ['app_log' => 'Laravel log', 'nginx' => 'Nginx requests', 'nginx_error' => 'Nginx errors', 'nginx_errors' => 'Nginx errors'][$source] ?? Format::label($source);
     }
 
     /** The files of a source, as the configuration names them. */
@@ -72,9 +73,15 @@ final class Logs
         return rtrim($file($this->settings->get('sources.'.$source.'.base_dir')), '/').'/'.$file($this->settings->get('sources.'.$source.'.glob'));
     }
 
+    /** nginx's access log: requests with a status, not entries with a level. */
     public function nginx(string $source): bool
     {
-        return str_starts_with((string) $this->settings->get('sources.'.$source.'.parser'), 'nginx');
+        return str_starts_with((string) $this->settings->get('sources.'.$source.'.parser'), 'nginx') && ! $this->nginxErrors($source);
+    }
+
+    private function nginxErrors(string $source): bool
+    {
+        return $this->settings->get('sources.'.$source.'.parser') === 'nginx_error';
     }
 
     /** Whether a question may name a time: a `queryable` list can leave the time out. */
@@ -223,24 +230,40 @@ final class Logs
     }
 
     /**
-     * What the application logged while a request that failed was running. An access log has no
-     * reason and no id that both logs know, so this goes by time alone.
+     * Why a request failed: nginx's own error lines about it, and what the application logged while
+     * it ran. The logs share no id, so nginx's go by time, address and path, the application's by
+     * time alone.
      *
-     * @param  ?array{from: string, to: string}  $moment
+     * @param  array<string, mixed>  $entry  What LogPresenter made of the request.
+     * @return ?array{nginx: ?Panel, own: ?Panel}  Null: it did not fail.
      */
-    public function related(?array $moment): ?Panel
+    public function reasons(array $entry): ?array
     {
-        $sources = $this->own();
-        if ($moment === null || $sources === []) {
+        $moment = $entry['moment'] ?? null;
+        if ($moment === null) {
             return null;
         }
+        $during = fn (string $source): EntryQuery => $this->client->astrolab->entries($source)->since($moment['from'])->until($moment['to'])->limit(self::RELATED);
+        // Without both, it would be a guess at another visitor's request.
+        $errors = $moment['ip'] === '' || $moment['path'] === '' ? [] : array_filter($this->sources(), fn (string $source): bool => $this->nginxErrors($source)
+            && $this->timed($source) && $this->shows($source, 'ip') && $this->shows($source, 'path'));
 
-        return Panel::of(function () use ($moment, $sources): array {
+        return [
+            'nginx' => $this->found($errors, static fn (string $source): EntryQuery => $during($source)->ip($moment['ip'])->path($moment['path'])),
+            'own' => $this->found(array_filter($this->own(), fn (string $source): bool => ! $this->nginxErrors($source)), static fn (string $source): EntryQuery => $during($source)->levels(...self::PROBLEMS)),
+        ];
+    }
+
+    /**
+     * @param  array<string>  $sources
+     * @param  Closure(string): EntryQuery  $ask
+     */
+    private function found(array $sources, Closure $ask): ?Panel
+    {
+        return $sources === [] ? null : Panel::of(function () use ($sources, $ask): array {
             $rows = [];
             foreach ($sources as $source) {
-                $answer = $this->client->astrolab->entries($source)->since($moment['from'])->until($moment['to'])
-                    ->levels(...self::PROBLEMS)->limit(self::RELATED)->get();
-                array_push($rows, ...$this->entries->related($answer, $source, $this->timezone));
+                array_push($rows, ...$this->entries->related($ask($source)->get(), $source, $this->timezone));
             }
 
             return $rows === [] ? [] : ['entries' => $rows];
@@ -369,7 +392,7 @@ final class Logs
         return $days;
     }
 
-    /** @return list<string>  The application's own logs that can be asked about a time. */
+    /** @return list<string>  The logs of things that went wrong, not of requests, that can be asked about a time. */
     private function own(): array
     {
         return array_slice(array_values(array_filter($this->sources(), fn (string $source): bool => ! $this->nginx($source) && $this->timed($source))), 0, 3);
