@@ -37,12 +37,14 @@ need() {
 tick() { say "  $GREEN$TICK$PLAIN $*"; }
 cross() { say "  $RED$CROSS$PLAIN $*"; }
 
-# step <what> <command...>: runs it quietly; its output is shown only if it fails.
+# step <what> <command...>: runs it quietly; its output is shown only if it fails, and its
+# warnings (a WARN line and what it wraps onto) if it succeeds.
 step() {
     what=$1
     shift
     if "$@" </dev/null >"$WORK/log" 2>&1; then
         tick "$what"
+        awk '/^[[:space:]]*$/ { warn = 0 } /^[[:space:]]*WARN[[:space:]]/ { warn = 1 } warn' "$WORK/log" | sed 's/^/  /'
         return 0
     fi
     cross "$what"
