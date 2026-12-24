@@ -10,6 +10,7 @@ mod client;
 mod commands;
 mod config;
 mod dashboard;
+mod entries;
 mod error;
 mod provider;
 mod query;
@@ -26,6 +27,7 @@ pub use astrolab::{
 pub use astrolab_laravel_macros::report;
 pub use client::{Astrolab, ExportResult, QueryResult, Row, row};
 pub use config::{AstrolabConfig, AstrolabSwitches};
+pub use entries::{Entries, EntryQuery};
 pub use error::Error;
 #[cfg(feature = "auto-discover")]
 #[doc(hidden)]

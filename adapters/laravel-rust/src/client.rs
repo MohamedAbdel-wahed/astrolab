@@ -18,7 +18,7 @@ use astrolab::{
 use serde::de::DeserializeOwned;
 
 use crate::{
-    Error, Props, Query, Security,
+    Entries, EntryQuery, Error, Props, Query, Security,
     track::{Buffer, warn_dropped},
 };
 
@@ -137,6 +137,11 @@ impl Astrolab {
         Query::new().logs(source)
     }
 
+    /// Single entries of a configured log source, newest first.
+    pub fn entries(source: &str) -> EntryQuery {
+        EntryQuery::new(source)
+    }
+
     /// A named report; it is looked up when the query runs.
     pub fn report(name: &str) -> Query {
         Query::for_report(name)
@@ -182,6 +187,31 @@ impl Astrolab {
             rows: result.rows,
             meta: result.meta,
         })
+    }
+
+    /// One `entries` request of `docs/log-entries.md`, on a blocking thread like a query. The
+    /// fake reads nothing and answers that there is nothing.
+    pub(crate) async fn read_entries(&self, request: serde_json::Value) -> Result<Entries, Error> {
+        if self.fake.is_some() {
+            return Ok(Entries {
+                source: request["source"].as_str().unwrap_or_default().to_owned(),
+                parser: "laravel",
+                entries: Vec::new(),
+                groups: Vec::new(),
+                next: None,
+                complete: true,
+                reached: None,
+                unreadable_lines: 0,
+            });
+        }
+        let config = Arc::clone(&self.config);
+        let run = move || {
+            let bytes = request.to_string().into_bytes();
+            astrolab::entries::run(&bytes, &config, &CancellationToken::default())
+        };
+        Ok(laravel::task::spawn_blocking(run)
+            .await
+            .map_err(|_| Error::Internal)??)
     }
 
     /// Runs a spec whose `output` names a file and writes it under `storage.export_dir`, by the

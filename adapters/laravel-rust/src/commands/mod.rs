@@ -4,12 +4,14 @@ mod doctor;
 mod install;
 mod make_report;
 mod prune;
+mod update;
 
 pub(crate) use compact::Compact;
-pub(crate) use doctor::{Check, Doctor, checks};
+pub(crate) use doctor::{Check, Doctor, checks, print};
 pub(crate) use install::Install;
 pub(crate) use make_report::MakeReport;
 pub(crate) use prune::Prune;
+pub(crate) use update::Update;
 
 use std::{
     path::{Path, PathBuf},

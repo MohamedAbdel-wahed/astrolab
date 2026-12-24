@@ -77,6 +77,29 @@ for reports without the attribute. It is off by default: it relies on a linker s
 which some `--gc-sections` and LTO setups drop, and a report in a library crate that nothing else
 references may not be linked at all. Run `astrolab:doctor` to see what was found.
 
+## Updating
+
+Run this where the application's source is:
+
+```bash
+laravel astrolab:update
+```
+
+It shows the installed and the newest version on crates.io, says what it will run, and asks once.
+Then it runs `cargo update` (and first `cargo add`, when your `Cargo.toml` asks for an older
+version; your features and the rest of the line stay), builds the application, and has the new build
+run the checks of `astrolab:doctor` and say what is left for you: build as you deploy, restart, and
+commit `Cargo.toml` and `Cargo.lock`. If cargo fails, the application does not build or the new
+build does not finish, both files are put back.
+
+`--dry-run` shows the plan and changes nothing. `--yes` does not ask; without a terminal nothing
+changes unless you give it. Nothing changes either where there is no `Cargo.toml` or no cargo, such
+as a server that only has the built program, or where the crate comes from a path or a git
+repository. A requirement written in `[workspace.dependencies]` is yours to raise. The command
+builds with cargo's default features, in the profile of the program you ran.
+
+Version 0.1.0 has no `astrolab:update`: from it, change the version in `Cargo.toml` yourself.
+
 ## Commands
 
 The provider registers these:
@@ -87,6 +110,7 @@ The provider registers these:
 | `astrolab:doctor` | Read-only checks of storage, log sources, hash key and money fields, and the list of reports. Exits 1 on a failure. |
 | `astrolab:make-report DailyRevenue` | Writes `src/reports/daily_revenue.rs`. Never overwrites. |
 | `astrolab:compact` | Moves raw events into Parquet parts and says what it did. Succeeds when there is nothing to do; fails when another compaction is running. On `SIGINT` or `SIGTERM` it stops at a safe point, keeps what it committed and exits 130. |
+| `astrolab:update` | Brings the crate to the newest version; see Updating. |
 | `astrolab:prune` | Deletes data past `storage.retention_days_raw` (14) and `storage.retention_days_parquet` (400) and says what it did. `--dry-run` reports the same and changes nothing. A raw file that is not fully compacted and verified is kept and counted, so run `astrolab:compact` first. Fails while a compaction or another prune is running; stops on a signal like `astrolab:compact`, and what it had deleted stays deleted. |
 
 `astrolab:install` changes the permissions only of a directory it created, of `storage.root`, and of
@@ -154,10 +178,10 @@ The pages only read; every route is a GET.
 | `ASTROLAB_DASHBOARD_TIMEZONE` | The IANA zone of the times and days on the pages (default `UTC`) |
 | `ASTROLAB_LOGS_ENABLED` | `false`: no log pages and no link to them (default `true`) |
 
-**The log pages** chart each log source you configure (below). Their list of single entries, the
-repeated entries and the page of one entry need an operation that this version's core does not have
-yet; until then those parts say that they need a newer engine. Secrets in log lines are hidden by
-pattern matching, so some may remain: treat access to these pages as access to the logs.
+**The log pages** chart each log source you configure (below), list its entries with filters and a
+search, count what repeats, and show one entry with its details and stack trace. Secrets in log
+lines are hidden by pattern matching, so some may remain: treat access to these pages as access to
+the logs.
 
 ## Log sources
 
@@ -183,6 +207,26 @@ let app = Application::configure()
 `logger` and `msg` fields from `storage/logs/app*.ndjson`; check that your logging channel writes
 that shape. To read a format or place of your own, insert a `core::config::SourceConfig::Logs`. `astrolab:doctor` fails when a configured log directory is
 missing.
+
+To read entries in your own code, with the same masking:
+
+```rust,no_run
+# async fn run() -> Result<(), astrolab_laravel::Error> {
+use astrolab_laravel::Astrolab;
+
+let page = Astrolab::entries("app_log")
+    .levels(["error", "critical"])
+    .search("payment")
+    .limit(20)
+    .get()
+    .await?;
+for entry in &page.entries {
+    println!("{} {}", entry["ts"], entry["message"]);
+}
+// `page.next` goes to `after(..)` for the older ones; `entry["id"]` to `find(..)`.
+# Ok(())
+# }
+```
 
 ## Schedule
 

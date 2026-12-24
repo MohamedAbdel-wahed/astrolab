@@ -1,5 +1,5 @@
 //! The log pages: the cases of the PHP package's `LogViewerTest`. The core's answers about
-//! entries are stood in for; the chart reads real files.
+//! entries are stood in for, so that they can be anything; `real.rs` reads real files.
 use std::fmt::Write as _;
 
 use astrolab::{config::Config, timestamp::Timestamp as Instant};
@@ -629,27 +629,6 @@ async fn never_lets_text_from_a_log_become_html() {
             &["<script>alert", "href=\"javascript:", "\"><script>"],
         );
     }
-}
-
-#[laravel::test]
-async fn says_that_it_needs_a_newer_engine_and_still_draws_the_chart() {
-    let base = Base::new();
-    let app = app(&base, &[LOCAL]);
-    write_log(&base, &["ERROR"]);
-    // Nothing stands in: this is what the adapter says until the core has the operation.
-    let html = get(&app, "/astrolab/logs").await;
-    has(
-        &html,
-        &[
-            "This needs a newer engine",
-            "Entries by level",
-            "data-chart",
-        ],
-    );
-    has(
-        &get(&app, "/astrolab/logs/app_log/1-1").await,
-        &["This needs a newer engine"],
-    );
 }
 
 #[laravel::test]

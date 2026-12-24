@@ -13,7 +13,7 @@ use laravel::{
 
 use crate::{
     Astrolab, AstrolabConfig, AstrolabSwitches, Error, Report, Reports,
-    commands::{Compact, Doctor, Install, MakeReport, Prune},
+    commands::{Compact, Doctor, Install, MakeReport, Prune, Update},
     dashboard::{self, Gate},
     track::flush_tracked,
 };
@@ -111,6 +111,7 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<MakeReport>();
         app.commands().add::<Compact>();
         app.commands().add::<Prune>();
+        app.commands().add::<Update>();
         dashboard::routes(app, self.gate.clone());
         let enabled = app.config().section::<AstrolabSwitches>().enabled;
         if enabled && app.config().section::<AstrolabConfig>().schedule {

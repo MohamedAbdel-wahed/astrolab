@@ -49,13 +49,19 @@ fn list(site: &Site, reports: &[(&str, &str)]) -> String {
                     h.el("li", &[], |h| {
                         h.el("a", &[("href", &href)], |h| {
                             h.leaf("strong", &[], &format::label(name));
-                            h.leaf("span", &[], class);
+                            h.leaf("span", &[("title", class)], short(class));
                         });
                     });
                 }
             });
         });
     })
+}
+
+/// A type's name without its path: `shop::reports::DailyRevenue` is `DailyRevenue`.
+fn short(path: &str) -> &str {
+    let name = path.split('<').next().unwrap_or(path);
+    name.rsplit("::").next().unwrap_or(name)
 }
 
 pub(crate) async fn show(
