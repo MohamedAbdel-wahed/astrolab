@@ -163,6 +163,9 @@ Astrolab::events('order_paid')
 
 ### Logs
 
+The `nginx` source is commented out in `config/astrolab.php`: turn it on where the application can read
+nginx's access log.
+
 ```php
 Astrolab::logs('nginx')->slowestEndpoints(10)->lastHours(24)->get();
 

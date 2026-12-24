@@ -226,7 +226,6 @@ it('doctor reports a healthy setup and lists the discovered reports and money fi
     config([
         'astrolab.reports.path' => __DIR__.'/../Fixtures/Reports',
         'astrolab.engine.sha256' => hash_file('sha256', $this->binary),
-        'astrolab.sources.nginx.base_dir' => $this->storage,
     ]);
     chmod($this->storage, 0750);
     app()->forgetInstance(\Astrolab\Support\Settings::class);
@@ -292,12 +291,21 @@ it('doctor never advises --force for a stale engine config', function () {
 });
 
 it('doctor FAILS when a configured source base_dir does not exist', function () {
-    config(['astrolab.sources.nginx.base_dir' => $this->storage.'/no-such-directory']);
+    config(['astrolab.sources.app_log.base_dir' => $this->storage.'/no-such-directory']);
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain('source nginx: base_dir does not exist or is not readable')
+        ->expectsOutputToContain('source app_log: base_dir does not exist or is not readable')
         ->assertFailed();
+});
+
+it('ships a config whose log sources are all inside the application, so a new one passes doctor', function () {
+    $sources = (require dirname(__DIR__, 2).'/config/astrolab.php')['sources'];
+
+    foreach (array_filter($sources, static fn (array $source): bool => $source['kind'] === 'logs') as $source) {
+        expect($source['base_dir'])->not->toStartWith('/');
+    }
+    expect(array_keys($sources))->toBe(['events', 'app_log']);
 });
 
 it('doctor names both classes of a report collision', function () {

@@ -203,7 +203,8 @@ Environment variables read by the PHP config: `ASTROLAB_BINARY`, `ASTROLAB_ENGIN
 
 Where the PHP defaults differ from the TOML above:
 
-- The shipped config declares `events`, `nginx` and `app_log`. It has no `app_log_json` or
+- The shipped config declares `events` and `app_log`; `nginx` is there but commented out, because its
+  directory is not the application's (0.1.0 had it on). It has no `app_log_json` or
   `reporting` source; add them yourself. The engine does not run database sources yet.
 - `engine.mode` set to anything other than `auto`, `daemon` or `cli` is treated, and written, as
   `auto`.

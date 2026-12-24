@@ -67,7 +67,7 @@ case ${1-} in
     tar -C "$ROOT" --exclude=.git --exclude=target --exclude=vendor --exclude=node_modules --exclude=.worktrees -cf - . | tar -C "$WORK/l13" -xf -
     cd "$WORK/l13/adapters/laravel-php"
     composer config --unset platform.php
-    composer require --dev --no-interaction --no-progress -W "orchestra/testbench:^11.0" "pestphp/pest:^4.0"
+    composer update --no-interaction --no-progress -W --with "laravel/framework:^13.0" --with "orchestra/testbench:^11.0"
     ./vendor/bin/pest
     ;;
   go)

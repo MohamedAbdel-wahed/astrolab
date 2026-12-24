@@ -91,20 +91,22 @@ return [
             ],
         ],
 
-        'nginx' => [
-            'kind' => 'logs',
-            'parser' => 'nginx_combined_request_time',
-            'log_format' => '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time',
-            'base_dir' => '/var/log/nginx',
-            'glob' => 'access.log*',
-            'timezone' => 'UTC',
-            'unmatched_endpoint' => '(other)', // or "path" to keep the raw path
-            'endpoint_rules' => [
-                // path templates, NOT regexes
-                ['match' => '/users/:id'],
-                ['match' => '/orders/:id/items/:item_id'],
-            ],
-        ],
+        // nginx's access log: remove the // where this application can read it. It is off because the
+        // directory is not the application's, and astrolab:doctor fails on a source it cannot read.
+        // 'nginx' => [
+        //     'kind' => 'logs',
+        //     'parser' => 'nginx_combined_request_time',
+        //     'log_format' => '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time',
+        //     'base_dir' => '/var/log/nginx',
+        //     'glob' => 'access.log*',
+        //     'timezone' => 'UTC',
+        //     'unmatched_endpoint' => '(other)', // or "path" to keep the raw path
+        //     'endpoint_rules' => [
+        //         // path templates, NOT regexes
+        //         ['match' => '/users/:id'],
+        //         ['match' => '/orders/:id/items/:item_id'],
+        //     ],
+        // ],
 
         'app_log' => [                        // Laravel's own log format
             'kind' => 'logs',
