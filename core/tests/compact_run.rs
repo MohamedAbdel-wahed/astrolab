@@ -1006,3 +1006,70 @@ fn replaced_and_orphaned_index_files_are_removed_and_counted() {
     assert_eq!(compact(&config).orphans_removed, 2);
     assert_eq!(indexes(), listed);
 }
+
+#[test]
+fn a_later_run_counts_and_batches_only_the_bytes_it_reads() {
+    let tmp = Tmp::new();
+    let config = config(&tmp);
+    for writer in ["a", "b"] {
+        tmp.append(DAY, writer, &lines(writer, 0..100));
+    }
+    compact(&config);
+    let mut new = 0;
+    for writer in ["a", "b"] {
+        let appended = lines(writer, 100..102);
+        new += appended.len() as u64;
+        tmp.append(DAY, writer, &appended);
+    }
+    let mut commits = 0;
+    // Room for both files' new lines, and not for what was consumed before.
+    let report = run_with_bounds(
+        &config,
+        &CancellationToken::default(),
+        MAX_PART_ROWS,
+        new + 1,
+        &mut |step| {
+            commits += u64::from(step == Step::Committed);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!((report.bytes_read, commits), (new, 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_part_being_written_is_not_inherited_and_follows_no_symlink() {
+    let tmp = Tmp::new();
+    let config = config(&tmp);
+    tmp.append(DAY, "a", &lines("a", 1..3));
+    let wanted = (rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NOFOLLOW).bits();
+    let ours = fs::canonicalize(tmp.root()).unwrap();
+    let mut seen = Vec::new();
+    run_with_hook(
+        &config,
+        &CancellationToken::default(),
+        MAX_PART_ROWS,
+        &mut |step| {
+            if step == Step::WriteTemp {
+                for entry in fs::read_dir("/proc/self/fd")? {
+                    let entry = entry?;
+                    let Ok(target) = fs::read_link(entry.path()) else {
+                        continue;
+                    };
+                    let name = target.to_string_lossy();
+                    if target.starts_with(&ours) && name.ends_with(".parquet.tmp") {
+                        let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+                        let info = fs::read_to_string(info)?;
+                        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap();
+                        seen.push(u32::from_str_radix(flags.trim(), 8).unwrap());
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0] & wanted, wanted, "{:o}", seen[0]);
+}
