@@ -877,3 +877,74 @@ mod imp {
         }
     }
 }
+
+/// What is held open cannot be seen from outside the crate: `peek` is for a dry-run prune.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use rustix::fs::OFlags;
+    use std::fs;
+
+    /// The open flags of every descriptor on something below `root`, with whether it is a
+    /// directory.
+    fn held(root: &Path) -> Vec<(bool, u32)> {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let target = fs::read_link(entry.path()).ok()?;
+                target.starts_with(root.join(DIR)).then_some(())?;
+                let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+                let info = fs::read_to_string(info).ok()?;
+                let flags = info.lines().find_map(|l| l.strip_prefix("flags:"))?;
+                let flags = u32::from_str_radix(flags.trim(), 8).ok()?;
+                Some((target == root.join(DIR), flags))
+            })
+            .collect()
+    }
+
+    fn check(root: &Path, descriptors: usize) {
+        let held = held(root);
+        assert_eq!(held.len(), descriptors, "{held:?}");
+        for (directory, flags) in held {
+            let wanted = OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let wanted = match directory {
+                true => wanted | OFlags::DIRECTORY,
+                false => wanted,
+            };
+            assert_eq!(flags & wanted.bits(), wanted.bits(), "{flags:o}");
+        }
+    }
+
+    #[test]
+    fn nothing_held_is_inherited_or_follows_a_symlink() {
+        let root = std::env::temp_dir().join(format!("astrolab-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        let nonblock = |root: &Path| {
+            let lock = held(root).into_iter().find(|(directory, _)| !directory);
+            lock.unwrap().1 & OFlags::NONBLOCK.bits()
+        };
+
+        let lock = Compaction::begin(&root).unwrap();
+        check(&root, 2);
+        assert_ne!(nonblock(&root), 0);
+        lock.held
+            .replace(b"{}", &mut |step| {
+                if step == Step::WriteTemp {
+                    // The directory, the lock and the temp file.
+                    check(&root, 3);
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(lock);
+
+        let peeked = Compaction::peek(&root).unwrap().unwrap();
+        check(&root, 2);
+        assert_ne!(nonblock(&root), 0);
+        drop(peeked);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
