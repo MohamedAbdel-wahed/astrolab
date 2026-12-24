@@ -194,3 +194,28 @@ impl Budget {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget(max_memory_mb: u64) -> Budget {
+        let limits = Limits {
+            max_memory_mb,
+            ..Limits::default()
+        };
+        Budget::new(limits, CancellationToken::default())
+    }
+
+    #[test]
+    fn memory_is_allowed_up_to_the_limit_and_says_whether_the_threads_ahead_decided() {
+        const LIMIT: u64 = 2 * 1024 * 1024;
+        for (more, mattered) in [(1, true), (100, true), (101, false)] {
+            let mut budget = budget(2);
+            budget.ahead = 100;
+            assert_eq!(budget.reserve(LIMIT), Ok(()));
+            assert!(budget.reserve(more).is_err());
+            assert_eq!(budget.ahead_mattered, mattered, "{more}");
+        }
+    }
+}

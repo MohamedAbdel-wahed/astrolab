@@ -1367,3 +1367,53 @@ pub(super) fn run(
     fold.budget.ahead = 0;
     Ok(fold.stats)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_buffer_a_quarter_over_its_line_is_cut_down() {
+        for (capacity, cut) in [(1250, false), (1251, true), (2000, true)] {
+            let mut run = Vec::with_capacity(capacity);
+            run.resize(1000, b'a');
+            let expected = if cut { 1000 } else { capacity };
+            assert_eq!(fitted(run).capacity(), expected, "{capacity}");
+        }
+    }
+
+    /// Takes `bytes` on a thread of its own, so that a wait that never ends fails the test.
+    fn taker(credit: &Arc<ReadCredit>, bytes: u64) -> mpsc::Receiver<bool> {
+        let credit = Arc::clone(credit);
+        let (done, answer) = mpsc::channel();
+        std::thread::spawn(move || done.send(credit.take(bytes)));
+        answer
+    }
+
+    fn answered(answer: &mpsc::Receiver<bool>) -> Option<bool> {
+        answer.recv_timeout(Duration::from_secs(10)).ok()
+    }
+
+    fn waits(answer: &mpsc::Receiver<bool>) -> bool {
+        answer.recv_timeout(Duration::from_millis(200)).is_err()
+    }
+
+    #[test]
+    fn the_reader_waits_over_the_bound_until_room_is_given_or_the_query_ends() {
+        let credit = Arc::new(ReadCredit::default());
+        // Larger than the whole bound: alone, it passes.
+        assert_eq!(answered(&taker(&credit, 2 * READ_BYTES)), Some(true));
+        let next = taker(&credit, 1);
+        assert!(waits(&next));
+        credit.give(2 * READ_BYTES);
+        assert_eq!(answered(&next), Some(true));
+        // Up to the bound itself there is room.
+        assert_eq!(answered(&taker(&credit, READ_BYTES - 1)), Some(true));
+        let over = taker(&credit, 1);
+        assert!(waits(&over));
+        credit.end();
+        assert_eq!(answered(&over), Some(false));
+        assert_eq!(answered(&taker(&credit, 1)), Some(false));
+    }
+}
