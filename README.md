@@ -126,9 +126,11 @@ Xeon Platinum 8488C) with a **125 MB/s disk**, inside `docker --cpus=2 --memory=
 - The events figures are for a compacted store. Compacting the 10 M events (1.5 GB of raw files)
   takes 34 to 40 s, once. The same report over the raw files takes 13 s and is refused by the default
   `timeout_ms`.
-- Other reports over the same 10 M compacted events and 200,000 users: a threshold takes 1.9 s, a
-  three-step funnel 7.3 s (540 MB) and a weekly retention 7.8 s (140 MB). **Raise `timeout_ms` above
-  its default of 5 s for a funnel or a retention of this size**; the default memory limit is enough.
+- Other reports over the same 10 M compacted events and 200,000 users, on one machine: a threshold
+  takes 1.9 s, a three-step funnel 3.0 to 3.3 s (530 MB) and a weekly retention 3.5 to 3.8 s (145 MB).
+- **A funnel or a retention with a `filter` takes about 7 s at this size, and a funnel with a
+  `group_by` about 11 s**: raise `timeout_ms` above its default of 5 s for those. The default memory
+  limit is enough.
 - These are the engine binary's times. An application using the Rust crate is compiled with its own
   release profile, so its speed differs unless it sets the same one (see
   [`adapters/laravel-rust/README.md`](adapters/laravel-rust/README.md)).
