@@ -107,12 +107,14 @@ not recognise every secret. It is done for `entries`; the rows of a `query` are 
 
 ## The pages
 
+The menu at the left has the pages, and under Logs each source by its name when there is more than one.
+
 Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes the log pages, and their link, only.
 
 - `GET /` (the overview) starts with what goes wrong in the logs that have levels: each problem once, the worst level
   first, with its count, its count in the last 24 hours and the nearest line of the application's own code.
-- `GET /logs/{source?}`: the log, the time and the level or status at the left; the search, a button for each of the last
-  7 days, a folded chart and the list; on a wide screen the entry that was clicked opens at the right. Query string:
+- `GET /logs/{source?}`: the time, the search and the level or status above; then a button for each of the last 7 days,
+  a folded chart and the list; on a wide screen the entry that was clicked opens at the right. Query string:
   `range` (24h, 7d, 30d, 90d), `from`+`to` (a day, or a column of the chart), `level[]`, `status` (`2xx`…`5xx`), `path`,
   `slow` (seconds), `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
 - `GET /logs/{source}/{id}`: one entry, full, with the message, the request, the trace. Below it, what every log said from

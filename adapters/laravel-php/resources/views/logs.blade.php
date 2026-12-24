@@ -19,47 +19,30 @@
                 @endif
             @endforeach
 
-            <div class="facets">
-                @if (count($sources) > 1)
-                    <nav class="facet" aria-label="Log sources">
-                        <h2>Log</h2>
-                        @foreach ($sources as $name => $title)
-                            <a href="{{ route('astrolab.logs', ['source' => $name, 'range' => $filter->range->key], false) }}" @if ($name === $source) aria-current="page" @endif>{{ $title }}</a>
-                        @endforeach
-                    </nav>
-                @endif
-                <nav class="facet" aria-label="Time range">
-                    <h2>Time</h2>
-                    @foreach (\Astrolab\Dashboard\Range::OPTIONS as $key => $title)
-                        <a href="{{ $here(['range' => $key] + $kept) }}" @if ($filter->range->key === $key) aria-current="true" @endif>{{ $title }}</a>
-                    @endforeach
-                </nav>
-                <fieldset class="facet">
-                    <legend>{{ $nginx ? 'Status' : 'Level' }}</legend>
-                    @if ($nginx && $choices !== [])
-                        <label class="choice"><input type="radio" name="status" value="" @checked($filter->status === null)><span>Any</span></label>
-                    @endif
-                    @foreach ($choices as $choice)
-                        <label class="choice k-{{ $choice['slot'] }}"><input type="{{ $nginx ? 'radio' : 'checkbox' }}" name="{{ $nginx ? 'status' : 'level[]' }}" value="{{ $choice['name'] }}" @checked($choice['on'])><span><i aria-hidden="true"></i>{{ $nginx ? $choice['name'] : ucfirst($choice['name']) }}@if ($choice['count'] !== null) <b data-count="{{ $choice['name'] }}">{{ $choice['count'] }}</b>@endif</span></label>
-                    @endforeach
-                </fieldset>
-                @if ($nginx)
-                    <div class="facet">
-                        <label class="field">Path contains <input type="text" name="path" value="{{ $filter->path }}" maxlength="512"></label>
-                        <label class="field">Slower than, seconds <input type="number" name="slow" value="{{ $filter->slow }}" min="0" step="0.001"></label>
-                    </div>
-                @endif
-            </div>
-
             <div class="middle">
-                <x-astrolab::head :title="$label" :sub="$files">
+                <x-astrolab::head :title="$label" :sub="$files" :range="$filter->range" :keep="$kept">
                     @if ($live)
                         <button type="button" class="live" data-live-toggle hidden>Pause updates</button>
                     @endif
                 </x-astrolab::head>
-                <div class="find">
+                <div class="filters">
                     <label class="search"><span class="hidden">Search</span><x-astrolab::icon name="search" /><input type="search" name="q" value="{{ $filter->search }}" maxlength="200" placeholder="{{ $nginx ? 'Search requests' : 'Search messages and details' }}"></label>
+                    @if ($nginx)
+                        <label class="field">Path contains <input type="text" name="path" value="{{ $filter->path }}" maxlength="512"></label>
+                        <label class="field short">Slower than, seconds <input type="number" name="slow" value="{{ $filter->slow }}" min="0" step="0.001"></label>
+                    @endif
                     <button type="submit">Search</button>
+                </div>
+                <div class="filters">
+                    <fieldset class="choices">
+                        <legend class="hidden">{{ $nginx ? 'Status' : 'Level' }}</legend>
+                        @if ($nginx && $choices !== [])
+                            <label class="choice"><input type="radio" name="status" value="" @checked($filter->status === null)><span>Any status</span></label>
+                        @endif
+                        @foreach ($choices as $choice)
+                            <label class="choice k-{{ $choice['slot'] }}"><input type="{{ $nginx ? 'radio' : 'checkbox' }}" name="{{ $nginx ? 'status' : 'level[]' }}" value="{{ $choice['name'] }}" @checked($choice['on'])><span><i aria-hidden="true"></i>{{ $nginx ? $choice['name'] : ucfirst($choice['name']) }}@if ($choice['count'] !== null) <b data-count="{{ $choice['name'] }}">{{ $choice['count'] }}</b>@endif</span></label>
+                        @endforeach
+                    </fieldset>
                 </div>
                 @if ($filter->narrows())
                     <p class="active">

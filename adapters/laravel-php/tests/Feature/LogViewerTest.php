@@ -519,6 +519,32 @@ it('puts what every log said around an entry in order, the entry itself marked',
     expect(substr_count($page, 'aria-current="true"'))->toBe(1);
 });
 
+it('has the pages in the menu, with each log under Logs, and the filters above the list', function () {
+    withNginx();
+    logEngine();
+    $menu = static fn (string $url): string => (string) strstr((string) strstr((string) test()->get($url)->assertOk()->getContent(), '<nav id="pages"'), '</nav>', true);
+
+    // On every page, without a log marked where none is open.
+    expect($menu('/astrolab/health'))->toContain('Overview', 'Reports', '/astrolab/logs/app_log"', '/astrolab/logs/nginx"')
+        ->and(substr_count($menu('/astrolab/health'), 'aria-current="page"'))->toBe(1);
+    // The one that is open is marked, not Logs as well, and the next one keeps the time.
+    foreach (['/astrolab/logs/nginx?range=30d', '/astrolab/logs/nginx/7-12'] as $url) {
+        expect($menu($url))->toMatch('~logs/nginx[^>]*aria-current="page"~')
+            ->and(substr_count($menu($url), 'aria-current="page"'))->toBe(1);
+    }
+    expect($menu('/astrolab/logs/nginx?range=30d'))->toContain('/astrolab/logs/app_log?range=30d')
+        ->and($menu('/astrolab/logs/nginx?range=x"y'))->toContain('/astrolab/logs/app_log"')
+        ->and($menu('/astrolab/logs'))->toMatch('~logs/app_log[^>]*aria-current="page"~')
+        // No filters in the menu.
+        ->and($menu('/astrolab/logs'))->not->toContain('level[]')->not->toContain('Last 24 hours');
+    $this->get('/astrolab/logs')->assertSeeInOrder(['Last 24 hours', 'name="q"', 'name="level[]"', 'class="entries"'], false);
+
+    // One log needs no list of logs.
+    config(['astrolab.sources.nginx' => null]);
+    app()->forgetInstance(Settings::class);
+    expect($menu('/astrolab/logs'))->not->toContain('class="under"')->toMatch('~/astrolab/logs"[^>]*aria-current="page"~');
+});
+
 it('offers the days of a week, with the errors of each', function () {
     logEngine([], '2026-12-03T00:00:00Z'); // the window of the answer is 1 to 4 December
     $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['<b>Thu</b> <span>3 Dec</span><small class="bad">3 errors</small>', '<b>Fri</b> <span>4 Dec</span><small class="">0 errors</small>'], false);

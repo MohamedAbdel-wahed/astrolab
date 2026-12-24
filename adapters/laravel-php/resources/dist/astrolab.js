@@ -8,18 +8,45 @@ const theme = {
   use(it) { if (it) document.documentElement.dataset.theme = it; else delete document.documentElement.dataset.theme; },
 };
 theme.use(theme.get());
+document.documentElement.classList.add('js');
 
 document.addEventListener('DOMContentLoaded', () => {
   'use strict';
 
   const themes = document.querySelector('[data-themes]');
   if (themes) {
-    const buttons = [...themes.querySelectorAll('button')];
-    const press = () => buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.themeIs === (document.documentElement.dataset.theme ?? ''))));
+    const button = themes.querySelector('[data-theme-open]');
+    const menu = themes.querySelector('[role=menu]');
+    const items = [...menu.querySelectorAll('button')];
+    const night = matchMedia('(prefers-color-scheme: dark)');
+    // The sun or the moon: what is on the screen, whoever chose it.
+    const show = () => {
+      const it = document.documentElement.dataset.theme ?? '';
+      themes.dataset.shows = it || (night.matches ? 'dark' : 'light');
+      items.forEach((item) => item.setAttribute('aria-checked', String(item.dataset.themeIs === it)));
+    };
+    const fold = (away) => { menu.hidden = away; button.setAttribute('aria-expanded', String(!away)); };
+    button.onclick = () => { fold(!menu.hidden); if (!menu.hidden) (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0]).focus(); };
+    items.forEach((item) => { item.onclick = () => { theme.set(item.dataset.themeIs); show(); fold(true); button.focus(); }; });
+    themes.onkeydown = (event) => {
+      if (menu.hidden) return;
+      if (event.key === 'Escape') { fold(true); button.focus(); }
+      const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      items[(items.indexOf(document.activeElement) + move + items.length) % items.length].focus();
+    };
+    themes.addEventListener('focusout', (event) => { if (event.relatedTarget && !themes.contains(event.relatedTarget)) fold(true); });
+    document.addEventListener('pointerdown', (event) => { if (!themes.contains(event.target)) fold(true); });
+    night.addEventListener('change', show);
     themes.hidden = false;
-    buttons.forEach((button) => { button.onclick = () => { theme.set(button.dataset.themeIs); press(); }; });
-    press();
+    show();
   }
+
+  // On a phone the pages are behind a button.
+  const side = document.querySelector('[data-side]');
+  const burger = side?.querySelector('[data-menu]');
+  if (burger) burger.onclick = () => burger.setAttribute('aria-expanded', String(side.classList.toggle('open')));
 
   const SVG = 'http://www.w3.org/2000/svg';
   const BOTTOM = 26;
