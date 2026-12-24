@@ -23,7 +23,7 @@
                     <pre class="message" tabindex="0">{{ $data['message'] }}</pre>
 
                     @if ($nginx)
-                        @if ($data['meaning'])
+                        @if ($data['meaning'] ?? null)
                             <p class="meaning">{{ $data['meaning'] }}</p>
                         @endif
                         @if ($related !== null)
@@ -78,6 +78,19 @@
                                 @endforeach
                             </div>
                         @endif
+                    @endif
+                    @if ($around !== null && $around->status === 'ok')
+                        <h2>{{ $data['tone'] === 'bad' ? 'What led up to it' : 'Around this moment' }}</h2>
+                        <ol class="timeline">
+                            @foreach ($around->data['rows'] as $row)
+                                <li class="k-{{ $row['slot'] }}" @if ($row['here']) aria-current="true" @endif>
+                                    <time title="{{ $row['full'] }}">{{ $row['clock'] }}</time>
+                                    @if ($row['here'] || $row['url'] === null)<b>{{ $row['text'] }}</b>@else<a href="{{ $row['url'] }}">{{ $row['text'] }}</a>@endif
+                                    <small>{{ $row['label'] }}, {{ strtolower($row['level']) }}</small>
+                                </li>
+                            @endforeach
+                        </ol>
+                        <p class="note">Every log together, by time. Other visitors' entries are among them.</p>
                     @endif
                 @endif
             </x-astrolab::panel>

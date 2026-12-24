@@ -54,6 +54,7 @@ final class LogPresenter
     public function entry(array $entry, bool $nginx, string $timezone): array
     {
         $head = [
+            'at' => is_string($entry['ts'] ?? null) ? $entry['ts'] : null,
             'time' => $this->time($entry['ts'] ?? null, $timezone, 'D j M Y, H:i:s'),
             'level' => $this->level($entry),
             'tone' => $this->tone($entry),
@@ -96,6 +97,55 @@ final class LogPresenter
                 : (string) json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
             'trace' => $this->trace(is_array($entry['trace'] ?? null) ? $entry['trace'] : []),
         ];
+    }
+
+    /**
+     * A thing that goes wrong, as a card on the first page.
+     *
+     * @param  array<string, mixed>  $group
+     * @return array<string, mixed>
+     */
+    public function problem(array $group, string $source, Range $range, string $timezone, ?int $today): array
+    {
+        $id = is_scalar($group['id'] ?? null) ? (string) $group['id'] : '';
+
+        return [
+            'id' => $id,
+            'url' => $id === '' ? null : route('astrolab.logs.entry', ['source' => $source, 'id' => $id, 'range' => $range->key], false),
+            'slot' => $this->slot($group),
+            'level' => $this->level($group),
+            'text' => $this->inApplication(strtok($this->text($group), "\n") ?: ''),
+            'number' => (int) ($group['count'] ?? 0),
+            'count' => Format::number((int) ($group['count'] ?? 0)),
+            'today' => $today === null ? null : Format::number($today),
+            'last' => is_string($group['last'] ?? null) ? CarbonImmutable::parse($group['last'])->locale('en')->diffForHumans() : '',
+            'at' => $this->time($group['last'] ?? null, $timezone, 'D j M Y, H:i:s'),
+            'first' => $this->time($group['first'] ?? null, $timezone, 'j M, H:i'),
+        ];
+    }
+
+    /**
+     * The place in the code to look at first: where it was thrown, or, when that is inside the
+     * framework, the nearest line of the application that led there.
+     *
+     * @param  array<string, mixed>  $entry
+     */
+    public function where(array $entry): string
+    {
+        $exception = is_array($entry['exception'] ?? null) ? $entry['exception'] : [];
+        if (! is_string($exception['file'] ?? null) || $exception['file'] === '') {
+            return '';
+        }
+        $file = $this->inApplication($exception['file']);
+        if (preg_match('#(?:^|[/\\\\])vendor[/\\\\]#', $file) === 1) {
+            foreach ($this->trace(is_array($entry['trace'] ?? null) ? $entry['trace'] : []) as $run) {
+                if (! $run['vendor'] && preg_match('/^#\d+ (.+)\((\d+)\)/', $run['lines'][0], $line) === 1) {
+                    return $line[1].':'.$line[2];
+                }
+            }
+        }
+
+        return $file.(is_int($exception['line'] ?? null) ? ':'.$exception['line'] : '');
     }
 
     /** @return list<array<string, mixed>>  Entries shown on the page of another one. */
@@ -172,6 +222,9 @@ final class LogPresenter
         }
 
         return [
+            'id' => $id,
+            'at' => is_string($entry['ts'] ?? null) ? $entry['ts'] : '',
+            'clock' => $this->time($entry['ts'] ?? null, $timezone, 'H:i:s'),
             'url' => $id === '' ? null : route('astrolab.logs.entry', ['source' => $source, 'id' => $id] + ($filter?->here() ?? []), false),
             'time' => $this->time($entry['ts'] ?? null, $timezone),
             'full' => $this->time($entry['ts'] ?? null, $timezone, 'D j M Y, H:i:s'),

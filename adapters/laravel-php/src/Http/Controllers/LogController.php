@@ -29,6 +29,8 @@ final class LogController
             'filter' => $filter,
             'timezone' => $logs->timezone,
             'chart' => $chart,
+            'days' => $chart === null ? [] : $logs->days($chart, $filter),
+            'sources' => array_combine($sources, array_map($logs->label(...), $sources)),
             'choices' => $source === null ? [] : $logs->choices($source, $filter, $chart),
             'list' => $source === null ? null : $logs->list($source, $filter),
             'slowest' => $source === null ? null : $logs->slowest($source, $filter),
@@ -48,6 +50,8 @@ final class LogController
             'nginx' => $nginx,
             'entry' => $entry,
             'related' => $nginx ? $logs->related($entry->data['moment'] ?? null) : null,
+            // A failed request has its own list of reasons instead.
+            'around' => isset($entry->data['moment']) ? null : $logs->around($entry->data['at'] ?? null, $source, $id),
             'back' => route('astrolab.logs', ['source' => $source] + $request->query(), false),
             'timezone' => $logs->timezone,
         ], $entry->status === 'empty' ? 404 : 200);

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Astrolab\Dashboard;
 
+use Astrolab\Entries;
+use Astrolab\EntryQuery;
 use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Query;
 use Astrolab\Support\Settings;
@@ -28,7 +30,13 @@ final class Logs
     /** Lines of Laravel's log shown beside a failed request, from each source. */
     private const RELATED = 5;
 
-    private const PROBLEMS = ['error', 'critical', 'alert', 'emergency'];
+    private const PROBLEMS = ['warning', 'error', 'critical', 'alert', 'emergency'];
+
+    private const MOST_GROUPS = 100;
+
+    private const CARDS = 6;
+
+    private const AROUND = 7;
 
     public readonly string $timezone;
 
@@ -222,16 +230,16 @@ final class Logs
      */
     public function related(?array $moment): ?Panel
     {
-        $sources = array_filter($this->sources(), fn (string $source): bool => ! $this->nginx($source) && $this->timed($source));
+        $sources = $this->own();
         if ($moment === null || $sources === []) {
             return null;
         }
 
         return Panel::of(function () use ($moment, $sources): array {
             $rows = [];
-            foreach (array_slice($sources, 0, 3) as $source) {
+            foreach ($sources as $source) {
                 $answer = $this->client->astrolab->entries($source)->since($moment['from'])->until($moment['to'])
-                    ->levels('warning', 'error', 'critical', 'alert', 'emergency')->limit(self::RELATED)->get();
+                    ->levels(...self::PROBLEMS)->limit(self::RELATED)->get();
                 array_push($rows, ...$this->entries->related($answer, $source, $this->timezone));
             }
 
@@ -239,31 +247,132 @@ final class Logs
         });
     }
 
-    /** The newest errors of the application's own logs, for the first page. Null: it has none to read. */
+    /**
+     * What goes wrong, each thing once, the worst and most frequent first. Null: there is no log of
+     * the application to read.
+     */
     public function problems(Range $range): ?Panel
     {
-        $sources = array_filter($this->sources(), fn (string $source): bool => ! $this->nginx($source) && $this->timed($source));
-        if ($sources === [] || ! $this->settings->logsEnabled()) {
+        $sources = $this->settings->logsEnabled() ? $this->own() : [];
+        if ($sources === []) {
             return null;
         }
 
         return Panel::of(function () use ($range, $sources): array {
             $now = CarbonImmutable::now('UTC');
             $from = $range->key === '24h' ? $now->subHours(24) : $now->subDays((int) $range->key);
-            $found = [];
-            foreach (array_slice($sources, 0, 3) as $source) {
-                $answer = $this->client->astrolab->entries($source)->since($from)->levels(...self::PROBLEMS)->limit(self::RELATED)->get();
-                if ($answer->entries->isNotEmpty()) {
-                    $found[] = [
-                        'label' => $this->label($source),
-                        'all' => route('astrolab.logs', ['source' => $source, 'range' => $range->key, 'level' => self::PROBLEMS], false),
-                        'entries' => $this->entries->related($answer, $source, $this->timezone),
-                    ];
+            $ask = fn (string $source, CarbonImmutable $since): Entries => $this->client->astrolab->entries($source)
+                ->since($since)->levels(...self::PROBLEMS)->limit(self::MOST_GROUPS)->groups();
+
+            $cards = [];
+            $short = null;
+            foreach ($sources as $source) {
+                $answer = $ask($source, $from);
+                if (! $answer->complete) {
+                    $short = $answer->reached;
+                }
+                // A group is known by its latest entry, so one seen today has the same id in both.
+                $today = $range->key === '24h' ? [] : $ask($source, $now->subHours(24))->groups->pluck('count', 'id')->all();
+                foreach ($answer->groups as $group) {
+                    $cards[] = $this->entries->problem($group, $source, $range, $this->timezone, $today[$group['id'] ?? ''] ?? null) + ['label' => $this->label($source), 'source' => $source];
                 }
             }
+            $rank = ['severe' => 0, 'error' => 1];
+            usort($cards, static fn (array $a, array $b): int => [$rank[$a['slot']] ?? 2, $b['number']] <=> [$rank[$b['slot']] ?? 2, $a['number']]);
+            $errors = count(array_filter($cards, static fn (array $card): bool => isset($rank[$card['slot']])));
 
-            return $found === [] ? [] : ['sources' => $found];
+            // Where in the code: only the entry itself says that.
+            $shown = array_map(function (array $card): array {
+                $entry = $card['id'] === '' ? null : $this->client->astrolab->entries($card['source'])->find($card['id']);
+
+                return $card + ['where' => $entry === null ? '' : $this->entries->where($entry)];
+            }, array_slice($cards, 0, self::CARDS));
+
+            return [
+                'errors' => $errors,
+                'warnings' => count($cards) - $errors,
+                'cards' => $shown,
+                'rest' => count($cards) - count($shown),
+                'reached' => $short === null ? null : Format::time($short, $this->timezone, 'j M, H:i'),
+                'all' => route('astrolab.logs', ['source' => $sources[0], 'range' => $range->key, 'level' => self::PROBLEMS, 'view' => 'groups'], false),
+            ];
         });
+    }
+
+    /**
+     * What every log says from ten minutes before an entry to half a minute after it, in order.
+     *
+     * @param  ?string  $at  The time of the entry.
+     */
+    public function around(?string $at, string $source, string $id): ?Panel
+    {
+        if ($at === null) {
+            return null;
+        }
+
+        return Panel::of(function () use ($at, $source, $id): array {
+            $moment = CarbonImmutable::parse($at)->utc()->startOfSecond();
+            $z = static fn (CarbonImmutable $time): string => $time->format('Y-m-d\TH:i:s\Z');
+            $before = $after = [];
+            foreach (array_slice(array_filter($this->sources(), $this->timed(...)), 0, 4) as $name) {
+                $ask = fn (): EntryQuery => $this->client->astrolab->entries($name);
+                $past = $ask()->since($z($moment->subMinutes(10)))->until($z($moment->addSecond()))->limit(self::AROUND)->get();
+                $next = $ask()->since($z($moment->addSecond()))->until($z($moment->addSeconds(30)))->limit(50)->get();
+                foreach ([[&$before, $past], [&$after, $next]] as [&$list, $answer]) {
+                    foreach ($this->entries->related($answer, $name, $this->timezone) as $n => $row) {
+                        // The engine answers newest first; of one second, the later comes first.
+                        $list[] = $row + ['label' => $this->label($name), 'here' => $name === $source && $row['id'] === $id, 'order' => [$row['at'], -$n]];
+                    }
+                }
+                unset($list);
+            }
+            $sort = static fn (array $a, array $b): int => $a['order'] <=> $b['order'];
+            usort($before, $sort);
+            usort($after, $sort);
+            $here = array_values(array_filter($before, static fn (array $row): bool => $row['here']));
+            $before = array_values(array_filter($before, static fn (array $row): bool => ! $row['here']));
+            $rows = [...array_slice($before, -self::AROUND), ...$here, ...array_slice($after, 0, 3)];
+
+            return count($rows) <= count($here) ? [] : ['rows' => $rows];
+        });
+    }
+
+    /**
+     * The days of the chart as buttons, with what went wrong on each. Empty when they are too many.
+     *
+     * @return list<array{day: string, date: string, problems: int, total: string, url: string, on: bool}>
+     */
+    public function days(Panel $chart, LogFilter $filter): array
+    {
+        $one = $chart->data['charts'][0] ?? null;
+        if ($one === null || $filter->range->key !== '7d' || ! isset($one['data']['links'], $one['data']['series'][0]['slot'])) {
+            return [];
+        }
+
+        $days = [];
+        foreach ($one['starts'] as $i => $start) {
+            $total = $problems = 0;
+            foreach ($one['data']['series'] as $series) {
+                $total += (int) $series['values'][$i];
+                $problems += in_array($series['slot'], ['severe', 'error'], true) ? (int) $series['values'][$i] : 0;
+            }
+            $days[] = [
+                'day' => Format::time($start, $this->timezone, 'D'),
+                'date' => Format::time($start, $this->timezone, 'j M'),
+                'problems' => $problems,
+                'total' => Format::number($total),
+                'url' => $one['data']['links'][$i],
+                'on' => $filter->from === $start,
+            ];
+        }
+
+        return $days;
+    }
+
+    /** @return list<string>  The application's own logs that can be asked about a time. */
+    private function own(): array
+    {
+        return array_slice(array_values(array_filter($this->sources(), fn (string $source): bool => ! $this->nginx($source) && $this->timed($source))), 0, 3);
     }
 
     /**

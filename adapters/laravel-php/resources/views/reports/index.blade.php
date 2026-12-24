@@ -12,7 +12,7 @@
         <x-astrolab::panel :panel="$reports" class="bare">
             <ul class="list">
                 @foreach ($reports->data['reports'] ?? [] as $name => $class)
-                    <li><a href="{{ route('astrolab.reports.show', $name, false) }}"><x-astrolab::icon name="reports" class="h-reports" /><strong>{{ \Astrolab\Dashboard\Format::label($name) }}</strong><span>{{ $class }}</span></a></li>
+                    <li><a href="{{ route('astrolab.reports.show', $name, false) }}"><x-astrolab::icon name="reports" /><strong>{{ \Astrolab\Dashboard\Format::label($name) }}</strong><span>{{ $class }}</span></a></li>
                 @endforeach
             </ul>
             @foreach ($reports->data['skipped'] ?? [] as $skipped)

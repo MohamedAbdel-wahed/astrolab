@@ -339,16 +339,19 @@ it('shows one entry in full, the framework’s lines folded', function () {
         ->assertSeeInOrder(['Payment failed', 'second line', 'CardDeclined', '/srv/app/Pay.php:41', '"order": 7', '"url": "https://shop.example/pay"', 'Pay.php(41)', '3 framework lines', 'vendor/a.php'])
         ->assertSee('/astrolab/logs/app_log?level%5B0%5D=error', false);
 
-    expect(asked($transport))->toBe([['source' => 'app_log', 'mode' => 'entry', 'id' => '81-4096']]);
+    expect(asked($transport)[0])->toBe(['source' => 'app_log', 'mode' => 'entry', 'id' => '81-4096'])
+        // Ten minutes before it, to the end of its own second; then half a minute after.
+        ->and(asked($transport)[1])->toEqual(['source' => 'app_log', 'from' => '2026-12-24T08:50:05Z', 'to' => '2026-12-24T09:00:06Z', 'limit' => 7])
+        ->and(asked($transport)[2])->toEqual(['source' => 'app_log', 'from' => '2026-12-24T09:00:06Z', 'to' => '2026-12-24T09:00:35Z', 'limit' => 50]);
 });
 
 it('says an exception once and names files from the application', function () {
-    logEngine(['entries' => [logEntry([
+    logEngine(static fn (array $payload): array => ($payload['mode'] ?? '') !== 'entry' ? logAnswer(['entries' => []]) : logAnswer(['entries' => [logEntry([
         'message' => 'Order 9 could not be charged',
         'context' => [],
         'exception' => ['class' => 'RuntimeException', 'message' => 'Order 9 could not be charged', 'code' => 42, 'file' => base_path('app/Billing.php'), 'line' => 15],
         'trace' => ['#0 '.base_path('app/Order.php').'(11): charge()', '#1 '.base_path('vendor/a.php').'(2): a()', '#2 '.base_path('vendor/b.php').'(3): b()'],
-    ])]]);
+    ])]]));
 
     $page = $this->get('/astrolab/logs/app_log/81-4096')->assertOk()
         ->assertSeeInOrder(['RuntimeException', '(code 42)', 'app/Billing.php:15', '#0 app/Order.php(11)', '2 framework lines', '#1 vendor/a.php(2)'])
@@ -385,8 +388,10 @@ it('asks for no reason where a request did not fail', function () {
     withNginx();
     $transport = logEngine(['parser' => 'nginx', 'entries' => [nginxEntry(['status' => 200])]]);
 
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertDontSee('around this moment');
-    expect(asked($transport))->toHaveCount(1);
+    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertDontSee('What Laravel logged');
+    foreach (array_slice(asked($transport), 1) as $question) {
+        expect($question)->not->toHaveKey('levels');
+    }
 });
 
 it('says when the application logged nothing, and when its log cannot be read', function () {
@@ -425,28 +430,70 @@ it('names its own logs plainly, says which files they are, and lists them in the
     withNginx();
     logEngine();
 
-    $this->get('/astrolab/health')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx requests']);
-    $this->get('/astrolab/logs')->assertOk()->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log</code>', false);
+    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx requests'])->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log</code>', false);
 });
 
-it('puts the newest errors on the first page, and none of it where the log pages are off', function () {
+it('puts each problem once on the first page, the worst first, and none where the log pages are off', function () {
+    $group = static fn (string $id, string $level, string $message, int $count): array => ['id' => $id, 'level' => $level, 'channel' => 'production', 'message' => $message, 'count' => $count, 'first' => '2026-12-20T01:00:00Z', 'last' => '2026-12-24T10:00:00Z'];
     // No events, so that the page has only the log to show.
-    $quiet = static function (): ScriptedTransport {
-        $transport = new ScriptedTransport(static fn (array $payload): array => isset($payload['spec_version']) ? ScriptedTransport::result(['events' => 'i64'], []) : logAnswer());
+    $engine = static function (array $groups, bool $complete = true) use ($group): ScriptedTransport {
+        $transport = new ScriptedTransport(static fn (array $payload): array => match (true) {
+            isset($payload['spec_version']) => ScriptedTransport::result(['events' => 'i64'], []),
+            ($payload['mode'] ?? '') === 'entry' => logAnswer(['entries' => [logEntry(['id' => $payload['id'],
+                'exception' => ['class' => 'QueryException', 'message' => 'x', 'file' => base_path('vendor/laravel/Connection.php'), 'line' => 862],
+                'trace' => ['#0 '.base_path('vendor/laravel/Builder.php').'(3): run()', '#1 '.base_path('app/Models/Order.php').'(88): get()']])]]),
+            // Of the last day: one of them, fewer times.
+            $payload['from'] === '2026-12-23T12:00:00Z' => logAnswer(['groups' => [$group('5-2', 'ERROR', 'Not charged', 4)]]),
+            default => logAnswer(['groups' => $groups, 'complete' => $complete]),
+        });
         app()->instance(Transport::class, $transport);
         app()->forgetInstance('astrolab');
 
         return $transport;
     };
-    $transport = $quiet();
-    $this->get('/astrolab')->assertOk()->assertSeeInOrder(['Latest problems', 'Payment failed'])->assertSee('/astrolab/logs/app_log?range=7d&amp;level%5B0%5D=error', false);
-    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'levels' => ['error', 'critical', 'alert', 'emergency'], 'limit' => 5]);
+
+    $transport = $engine([$group('5-1', 'WARNING', 'Slow', 900), $group('5-2', 'ERROR', 'Not charged', 1200), $group('5-3', 'CRITICAL', 'Worker stopped', 2)]);
+    $this->get('/astrolab')->assertOk()
+        ->assertSeeInOrder(['2 problems need your attention', 'Worker stopped', '1,200', 'Not charged', 'app/Models/Order.php:88', 'last seen 2 hours ago', '4 in the last 24 hours', 'Slow'])
+        ->assertSee('/astrolab/logs/app_log/5-2?range=7d', false)->assertDontSee('Connection.php')->assertDontSee('Read back to');
+    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'levels' => ['warning', 'error', 'critical', 'alert', 'emergency'], 'limit' => 100, 'mode' => 'groups']);
+
+    $engine([$group('5-1', 'WARNING', 'Slow', 1)], false);
+    $this->get('/astrolab')->assertOk()->assertSee('No errors, 1 warning to look at')->assertSee('Read back to 17 Dec, 12:00 only');
+    $engine([]);
+    $this->get('/astrolab')->assertOk()->assertSee('No problems in the last 7 days');
 
     config(['astrolab.dashboard.logs' => false]);
     app()->forgetInstance(Settings::class);
-    $transport = $quiet();
-    $this->get('/astrolab')->assertOk()->assertDontSee('Latest problems');
+    $transport = $engine([$group('5-1', 'ERROR', 'Slow', 1)]);
+    $this->get('/astrolab')->assertOk()->assertDontSee('attention');
     expect(asked($transport))->toBe([]);
+});
+
+it('puts what every log said around an entry in order, the entry itself marked', function () {
+    withNginx();
+    logEngine(static function (array $payload): array {
+        $later = ($payload['from'] ?? '') >= '2026-12-24T09:00:06Z';
+
+        return match (true) {
+            ($payload['mode'] ?? '') === 'entry' => logAnswer(['entries' => [logEntry()]]),
+            $payload['source'] === 'nginx' => logAnswer(['parser' => 'nginx', 'entries' => $later ? [nginxEntry(['id' => '7-13', 'ts' => '2026-12-24T09:00:07Z'])] : [nginxEntry(['status' => 200, 'path' => '/cart', 'ts' => '2026-12-24T08:59:00Z'])]]),
+            // Newest first, as the engine answers; two of them in one second.
+            default => logAnswer(['entries' => $later ? [] : [logEntry(), logEntry(['id' => '81-2', 'message' => 'Card checked', 'ts' => '2026-12-24T09:00:05Z']), logEntry(['id' => '81-1', 'message' => 'Order made', 'ts' => '2026-12-24T09:00:01Z'])]]),
+        };
+    });
+
+    $page = (string) $this->get('/astrolab/logs/app_log/81-4096')->assertOk()
+        ->assertSeeInOrder(['What led up to it', 'GET /cart', 'Order made', 'Card checked', '<b>Payment failed</b>', 'GET /orders/9'], false)
+        ->assertSee('/astrolab/logs/nginx/7-13', false)->getContent();
+    expect(substr_count($page, 'aria-current="true"'))->toBe(1);
+});
+
+it('offers the days of a week, with the errors of each', function () {
+    logEngine([], '2026-12-03T00:00:00Z'); // the window of the answer is 1 to 4 December
+    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['<b>Thu</b> <span>3 Dec</span><small class="bad">3 errors</small>', '<b>Fri</b> <span>4 Dec</span><small class="">0 errors</small>'], false);
+    $this->get('/astrolab/logs?from=2026-12-03T00:00:00Z&to=2026-12-04T00:00:00Z')->assertOk()->assertSee('title="3 entries"  aria-current="true"', false);
+    $this->get('/astrolab/logs?range=30d')->assertOk()->assertDontSee('class="days"', false)->assertSee('data-chart', false);
 });
 
 it('answers 404 for an entry that is gone, an id the engine refuses, and an unknown source', function () {

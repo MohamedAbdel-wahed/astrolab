@@ -204,11 +204,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const drawAll = () => document.querySelectorAll('[data-chart]').forEach(draw);
   drawAll();
   let resizing;
+  // A chart in a closed fold has no width to draw in.
+  document.addEventListener('toggle', (event) => { if (event.target.matches?.('[data-fold]')) drawAll(); }, true);
   addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(drawAll); });
 
   // A choice above the list acts at once; the button is for the text fields.
   const filters = document.querySelector('[data-filters]');
-  filters?.addEventListener('change', (event) => { if (event.target.closest('.pill')) filters.requestSubmit(); });
+  filters?.addEventListener('change', (event) => { if (event.target.closest('.choice')) filters.requestSubmit(); });
 
   // An entry opens beside the list where there is room; its own page is the source of it.
   const split = document.querySelector('[data-split]');
@@ -254,16 +256,16 @@ document.addEventListener('DOMContentLoaded', () => {
     split.classList.add('reading');
     if (first) { drawAll(); row.scrollIntoView({ block: 'nearest' }); }
   };
-  const roomy = matchMedia('(min-width: 1100px)');
+  const roomy = matchMedia('(min-width: 1200px)');
   split?.addEventListener('click', (event) => {
-    const row = event.target.closest('.stream a.entry');
+    const row = event.target.closest('.stream a.entry, .reader .timeline a, .reader a.entry');
     if (!row || !roomy.matches || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (row.getAttribute('href') === opened) shut();
     else open(row);
   });
   split?.addEventListener('keydown', (event) => {
-    if (opened === null) return;
+    if (opened === null || event.target.matches('input')) return;
     if (event.key === 'Escape') { shut(); return; }
     const row = document.activeElement?.closest('.stream a.entry');
     const next = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[event.key];

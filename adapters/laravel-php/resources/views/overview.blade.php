@@ -7,6 +7,46 @@
     </x-astrolab::head>
 
     <div data-live-part>
+        @if ($problems !== null)
+            @php($found = $problems->data)
+            <section class="problems" aria-labelledby="problems">
+                @if ($problems->status === 'error')
+                    <x-astrolab::panel :panel="$problems" title="Problems" />
+                @else
+                    <h2 id="problems" class="headline">
+                        @if (($found['errors'] ?? 0) > 0)
+                            {{ $found['errors'] }} {{ $found['errors'] === 1 ? 'problem needs' : 'problems need' }} your attention
+                        @elseif (($found['warnings'] ?? 0) > 0)
+                            No errors, {{ $found['warnings'] }} {{ $found['warnings'] === 1 ? 'warning' : 'warnings' }} to look at
+                        @else
+                            No problems in the {{ strtolower($range->label()) }}
+                        @endif
+                    </h2>
+                    <p class="lead">From your application's log, {{ strtolower($range->label()) }}. The same problem is counted once.
+                        @if ($found['reached'] ?? null) Read back to {{ $found['reached'] }} only: choose a shorter range for all of it. @endif
+                    </p>
+                    @if (($found['cards'] ?? []) !== [])
+                        <ul class="cards">
+                            @foreach ($found['cards'] as $card)
+                                <li>
+                                    <{{ $card['url'] === null ? 'div' : 'a' }} class="card k-{{ $card['slot'] }}" @if ($card['url'] !== null) href="{{ $card['url'] }}" @endif>
+                                        <span class="times"><b>{{ $card['count'] }}</b>{{ $card['number'] === 1 ? 'time' : 'times' }}</span>
+                                        <span class="about">
+                                            <strong>{{ $card['text'] }}</strong>
+                                            @if ($card['where'] !== '')<code>{{ $card['where'] }}</code>@endif
+                                            <span class="when"><span title="{{ $card['at'] }}">{{ ucfirst(strtolower($card['level'])) }}, last seen {{ $card['last'] }}</span>@if ($card['today'] !== null)<em>{{ $card['today'] }} in the last 24 hours</em>@endif</span>
+                                        </span>
+                                    </{{ $card['url'] === null ? 'div' : 'a' }}>
+                                </li>
+                            @endforeach
+                        </ul>
+                        <p class="more-problems"><a href="{{ $found['all'] }}">{{ $found['rest'] > 0 ? 'See '.$found['rest'].' more' : 'Open them in the log' }}</a></p>
+                    @endif
+                @endif
+            </section>
+        @endif
+
+        <h2 class="part">Activity</h2>
         @if ($totals->status === 'empty' && $newest->status === 'empty' && $event === null)
             <section class="panel start">
                 <h2>No events in the {{ strtolower($range->label()) }}</h2>
@@ -28,22 +68,6 @@ Astrolab::track('order_paid', ['amount' => 45075, 'user_id' => $user->id]);</pre
                     <x-astrolab::result :data="$activity->data" />
                 </x-astrolab::panel>
             </section>
-        @endif
-
-        @if ($problems !== null)
-            @foreach ($problems->data['sources'] ?? [] as $found)
-                <section class="panel log">
-                    <div class="titled"><h2>Latest problems <small>{{ $found['label'] }}</small></h2><a href="{{ $found['all'] }}">See all errors</a></div>
-                    <ul class="entries">
-                        @foreach ($found['entries'] as $row)
-                            <li><x-astrolab::entry :row="$row" /></li>
-                        @endforeach
-                    </ul>
-                </section>
-            @endforeach
-            @if ($problems->status !== 'ok')
-                <x-astrolab::panel :panel="$problems" title="Latest problems" empty="No errors in the application's log in this time range." />
-            @endif
         @endif
 
         @if ($totals->status !== 'empty' || $newest->status !== 'empty' || $event !== null)
