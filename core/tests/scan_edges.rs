@@ -247,6 +247,29 @@ fn the_first_error_of_a_part_is_that_of_the_raw_lines() {
 }
 
 #[test]
+fn a_threshold_counts_only_the_events_it_lists() {
+    let row = |event: &str, i: u64| json!({"ts":"2026-03-01T00:00:00Z","event":event,"city":"Cairo","writer_id":"a","ingest_seq":i});
+    let paid: Vec<Value> = (0..3).map(|i| row("paid", i)).collect();
+    let mut all = paid.clone();
+    all.extend((3..8).map(|i| row("view", i)));
+    let mut query = wire(json!({"kind":"threshold","measure":{"fn":"count","as":"n"},
+        "group_by":[{"field":"city"}],"window_mode":"tumbling","window_seconds":3600,
+        "op":"gt","value":0}));
+    let expected = answer(&Dir::events(&paid).config(), &query, 1, 1 << 18);
+    assert_eq!(expected["rows"].as_array().unwrap().len(), 1, "{expected}");
+    query["query"]["events"] = json!(["paid"]);
+    let raw = Dir::events(&all);
+    let packed = Dir::events(&all);
+    compact(&packed.config());
+    for dir in [raw, packed] {
+        for workers in [1, 2] {
+            let got = answer(&dir.config(), &query, workers, 1 << 18);
+            assert_eq!(got["rows"], expected["rows"], "{workers}: {got}");
+        }
+    }
+}
+
+#[test]
 fn an_error_met_early_is_kept_however_much_follows() {
     let mut rows = vec![json!({"ts":"2026-03-01T00:00:00Z","event":"x","v":"text"})];
     rows.extend((0..9000).map(|i| json!({"ts":"2026-03-01T00:00:00Z","event":"x","v":i})));
