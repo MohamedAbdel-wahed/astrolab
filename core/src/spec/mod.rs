@@ -1680,6 +1680,7 @@ fn valid_filename(s: &str) -> bool {
 
 // chrono deliberately accepts a space in place of T; RFC 3339's grammar does not.
 pub(crate) fn valid_timestamp(s: &str) -> bool {
+    use chrono::Timelike;
     let bytes = s.as_bytes();
     if bytes.len() < 20
         || !s.is_ascii()
@@ -1711,7 +1712,13 @@ pub(crate) fn valid_timestamp(s: &str) -> bool {
             && matches!(zone[0], b'+' | b'-')
             && zone[3] == b':'
             && [1, 2, 4, 5].iter().all(|i| zone[*i].is_ascii_digit()));
-    valid_zone && chrono::DateTime::parse_from_rfc3339(s).is_ok()
+    // RFC 3339 allows second 60 only for a leap second, which is 23:59:60 UTC; chrono takes it in
+    // any minute.
+    valid_zone
+        && chrono::DateTime::parse_from_rfc3339(s).is_ok_and(|parsed| {
+            let utc = parsed.naive_utc();
+            &bytes[17..19] != b"60" || (utc.hour(), utc.minute()) == (23, 59)
+        })
 }
 
 // Compare the decimal magnitude exactly, without rounding a quantile into 0 or 1.
