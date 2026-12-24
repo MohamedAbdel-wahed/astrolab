@@ -22,6 +22,9 @@ The measured speeds are in the [README](../README.md#targets) and
 2. **SC-004 is missed**: a 5 GiB nginx log takes 22 s from memory and 40 s from a 125 MB/s disk,
    against a target of 15 s.
 
+3. **SC-003 is on the line**: daily revenue over 10 M events took 1.96, 1.97 and 2.03 s on three
+   machines, against 2 s.
+
 ## Known limits
 
 - `kill -9` was tested at every step of compaction; a power loss was not.

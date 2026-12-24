@@ -8,7 +8,8 @@ metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Lara
 > [`docs/RESUME.md`](docs/RESUME.md); task list:
 > [`tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md).
 >
-> The brief's performance targets have been measured: two are met and the nginx one is **missed**.
+> The brief's performance targets have been measured: memory is met, daily revenue is on the line of
+> its 2 seconds, and the nginx one is **missed**.
 > See [Targets](#targets).
 
 ## What it does
@@ -89,12 +90,12 @@ pinned in configuration, and it is never auto-updated. Details and the per-attac
 
 Measured on an AWS `m7i-flex.large` (2 vCPU, which is **one physical core with two threads**, Intel
 Xeon Platinum 8488C) with a **125 MB/s disk**, inside `docker --cpus=2 --memory=2g` with no swap, by
-`scripts/perf.sh`: 3 cold runs (file cache dropped first) and 5 warm runs.
+`scripts/perf.sh`: 3 cold runs (file cache dropped first) and 5 warm runs on each of three machines.
 
-| Target | Cold, median / worst | Warm, median / worst | Peak RSS | Verdict |
+| Target | Cold | Warm | Peak RSS | Verdict |
 |---|---|---|---|---|
-| 10 M events, daily revenue, after compaction: < 2 s | 1.95 s / 1.96 s | 1.78 s / 1.79 s | 31 MB | **met** |
-| 5 GiB nginx log, slowest endpoints: < 15 s | 40.23 s / 40.46 s | 21.78 s / 21.99 s | 309 MB | **missed** |
+| 10 M events, daily revenue, after compaction: < 2 s | 1.94 to 2.03 s | 1.76 to 1.87 s | 31 MB | **on the line**: met on two machines, 0.03 s over on a third |
+| 5 GiB nginx log, slowest endpoints: < 15 s | 40.12 to 40.49 s | 21.57 to 22.30 s | 309 MB | **missed** |
 | Peak RSS under 1 GB, both queries | | | 309 MB | **met** |
 
 - **The nginx target is missed, by a wide margin.** The default `timeout_ms` of 5 s refuses the
@@ -103,7 +104,11 @@ Xeon Platinum 8488C) with a **125 MB/s disk**, inside `docker --cpus=2 --memory=
   engine change can bring it under 15 s on this disk. The warm time is the engine's own, and it is
   over the target too.
 - The events figures are for a compacted store. Compacting the 10 M events (1.5 GB of raw files)
-  took 39.08 s cold and 34.17 s at worst warm, once.
+  takes 34 to 40 s, once. The same report over the raw files takes 12 s and is refused by the default
+  `timeout_ms`.
+- Other reports over the same 10 M compacted events and 200,000 users: a threshold takes 1.6 s, a
+  three-step funnel 6.8 s (540 MB) and a weekly retention 6.7 s (140 MB). **Raise `timeout_ms` above
+  its default of 5 s for a funnel or a retention of this size**; the default memory limit is enough.
 - These are the engine binary's times. An application using the Rust crate is compiled with its own
   release profile, so its speed differs unless it sets the same one (see
   [`adapters/laravel-rust/README.md`](adapters/laravel-rust/README.md)).
@@ -117,7 +122,7 @@ The same daily revenue over the same 10 M events, on the same kind of machine wi
 |---|---|---|---|
 | MySQL 8.4, covering index built for this query | **1.11** | **0.28** | 1,267 MB |
 | MySQL 8.4, primary key only | 14.23 | 1.78 | 759 MB |
-| Astrolab, compacted | 1.95 | 1.78 | 99 MB, plus 1.5 GB of raw files until they are pruned |
+| Astrolab, compacted | 1.96 | 1.80 | 99 MB, plus 1.5 GB of raw files until they are pruned |
 
 **MySQL is faster when an index is built for the one report you need.** Astrolab is faster cold without
 such an index, and needs none chosen in advance. Method, a third index and the cost of `track()`:

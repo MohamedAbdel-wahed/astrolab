@@ -63,12 +63,12 @@ cover it (`EXPLAIN`: covering index range scan). Without an index it scans the t
 
 The engine was **not** timed by this script. The figures to compare with are its own benchmark
 (check 10, `scripts/perf.sh`: the same events and the same 2 CPU / 2 GB, another run on the same
-kind of machine): daily revenue on compacted data, median **1.78 s warm, 1.95 s cold**; compaction of
+kind of machine): daily revenue on compacted data, median **1.80 s warm, 1.96 s cold**; compaction of
 the 10 M events 34-39 s; compacted parts 99 MB.
 
 - **Warm, MySQL is as fast without any extra index** (1.78 s), **2.4 times faster** with
   `(event, ts, amount)` and **over 6 times faster** with a covering index (0.28 s).
-- **Cold, MySQL with the covering index is faster too** (1.11 s against 1.95 s).
+- **Cold, MySQL with the covering index is faster too** (1.11 s against 1.96 s).
 - Astrolab is faster **cold without an index made for the query** (about 2 s against 14 s), and needs
   no index chosen in advance. Its parts are far smaller than the table (99 MB against 759-1,267 MB),
   although the raw files (1.5 GB) stay on disk until pruned.

@@ -170,10 +170,10 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
   govulncheck, fmt, and the no-shell-string grep.
 
 **Note on SC-003 to SC-005**: these are the brief's targets. Measured on one physical core with two
-threads and a 125 MB/s disk: SC-003 **met** (worst 1.96 s cold, compacted store), SC-005 **met**
-(309 MB), SC-004 **missed** (worst 40.46 s cold, 21.99 s warm, with `timeout_ms` raised because the
-default 5 s refuses the query). The full figures are in the README. Per Constitution Principle VII the
-miss is published as one.
+threads and a 125 MB/s disk: SC-003 **on the line** (worst 1.96, 1.97 and 2.03 s cold on three
+machines, compacted store), SC-005 **met** (309 MB), SC-004 **missed** (worst 40.49 s cold, 22.30 s
+warm, with `timeout_ms` raised because the default 5 s refuses the query). The full figures are in the
+README. Per Constitution Principle VII the miss is published as one.
 
 ## Assumptions
 

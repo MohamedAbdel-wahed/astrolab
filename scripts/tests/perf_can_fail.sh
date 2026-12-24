@@ -7,7 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 log=$(mktemp) || exit 2
 trap 'rm -f "$log"' EXIT
 
-PERF_TARGET_EVENTS_S=0.000001 PERF_TARGET_RSS_MB=1 PERF_TARGET_NGINX_S=600 \
+PERF_TARGET_EVENTS_S=0.000001 PERF_CEILING_EVENTS_S=0.000001 PERF_TARGET_RSS_MB=1 PERF_TARGET_NGINX_S=600 \
   bash scripts/perf.sh --quick >"$log" 2>&1
 code=$?
 if [ "$code" != 1 ]; then
