@@ -117,9 +117,10 @@ php artisan test
 
 They use the package's fake and a stand-in transport, so they need no engine.
 
-## Add Astrolab to an existing Laravel 12 app
+## Add Astrolab to an existing Laravel 12 or 13 app
 
-The package is not published, so Composer takes it from your clone of this repository.
+Here Composer takes the package from your clone of this repository. To use the published one, run the
+[installer](../README.md#install) instead.
 
 ```bash
 # in your app; adjust the path to your clone

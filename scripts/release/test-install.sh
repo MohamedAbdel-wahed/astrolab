@@ -8,6 +8,7 @@ TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 FAILS=0
 V=0.1.0
+P=$(sed -n 's/^PHP_VERSION=//p' "$ROOT/install.sh")
 BIN=$TMP/bin
 REL=$TMP/release
 mkdir -p "$BIN" "$REL"
@@ -65,7 +66,7 @@ if [ -n "$REAL_PHP" ]; then
   project && php_project
   install
   check "PHP: succeeds" status 0
-  check "PHP: requires this version" ran "composer require mohamedabdel-wahed/laravel-astrolab:$V"
+  check "PHP: requires this version" ran "composer require mohamedabdel-wahed/laravel-astrolab:$P"
   check "PHP: install and doctor" ran "php artisan astrolab:doctor"
   check "PHP: the engine is executable" test -x "$TMP/p/storage/astrolab/bin/astrolab"
   check "PHP: its checksum is in .env" grep -qx "ASTROLAB_BINARY_SHA256=$SUM" "$TMP/p/.env"

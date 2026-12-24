@@ -16,6 +16,8 @@
 # Everything is inside functions and main is called on the last line, so a cut download runs nothing.
 
 VERSION=0.1.0
+# The PHP package can have a newer patch release than the engine.
+PHP_VERSION=0.1.1
 RELEASE_URL=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download/v$VERSION
 PHP_PACKAGE=mohamedabdel-wahed/laravel-astrolab
 GO_MODULE=github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
@@ -360,7 +362,7 @@ summary() {
     say ""
     if [ -n "$PHP" ]; then
         say "  Found Laravel (PHP). This will:"
-        say "    add $PHP_PACKAGE $VERSION   (composer.json, composer.lock)"
+        say "    add $PHP_PACKAGE $PHP_VERSION   (composer.json, composer.lock)"
         say "    create config/astrolab.php if there is none, and storage/astrolab/"
     fi
     if [ -n "$GO" ]; then
@@ -451,10 +453,10 @@ edit() {
 install_php() {
     # shellcheck disable=SC2016 # PHP, not shell
     have=$(php -r '$c = json_decode((string) file_get_contents("composer.json"), true); echo $c["require"][$argv[1]] ?? "";' "$PHP_PACKAGE" </dev/null)
-    if [ "$have" = "$VERSION" ]; then
-        tick "$PHP_PACKAGE $VERSION is already required"
+    if [ "$have" = "$PHP_VERSION" ]; then
+        tick "$PHP_PACKAGE $PHP_VERSION is already required"
     else
-        step "composer require $PHP_PACKAGE $VERSION" composer require "$PHP_PACKAGE:$VERSION" --no-interaction || exit 1
+        step "composer require $PHP_PACKAGE $PHP_VERSION" composer require "$PHP_PACKAGE:$PHP_VERSION" --no-interaction || exit 1
     fi
     # Publishes config/astrolab.php only if there is none, and keeps an existing astrolab.toml.
     step "php artisan astrolab:install" php artisan astrolab:install --no-interaction || exit 1

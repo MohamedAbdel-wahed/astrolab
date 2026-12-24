@@ -62,6 +62,13 @@ case ${1-} in
     cd adapters/laravel-php
     composer install --no-interaction --no-progress
     ./vendor/bin/pest
+    # The lock file has Laravel 12. The same suite on Laravel 13, in a copy, so nothing here changes.
+    mkdir "$WORK/l13"
+    tar -C "$ROOT" --exclude=.git --exclude=target --exclude=vendor --exclude=node_modules --exclude=.worktrees -cf - . | tar -C "$WORK/l13" -xf -
+    cd "$WORK/l13/adapters/laravel-php"
+    composer config --unset platform.php
+    composer require --dev --no-interaction --no-progress -W "orchestra/testbench:^11.0" "pestphp/pest:^4.0"
+    ./vendor/bin/pest
     ;;
   go)
     cd adapters/go

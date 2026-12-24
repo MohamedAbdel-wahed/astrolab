@@ -31,7 +31,7 @@ ids=$(grep -oE 'record "1[a-z]' <<<"$gate1" | grep -oE '1[a-z]' | sort -u | tr '
 [ "$ids" = "1a 1b 1c 1d 1e 1f 1g 1h 1i " ] || drift "check 1 now has the parts: $ids"
 grep -qE '^[[:space:]]*for i in 0 1 2 3 4 5 6 7 8 9 10 11; do$' "$VERIFY" || drift "the list of checks changed"
 
-# CI installs the lock file, which covers Laravel 12 only.
-other=$(grep -E '"illuminate/' "$COMPOSER" | grep -vE '"\^12\.0",?$' || true)
-[ -z "$other" ] || drift "composer.json allows another Laravel; add it to the PHP job in ci.yml"
+# The PHP job runs the lock file, which covers Laravel 12, and then Laravel 13.
+other=$(grep -E '"illuminate/' "$COMPOSER" | grep -vE '"\^12\.0 \|\| \^13\.0",?$' || true)
+[ -z "$other" ] || drift "composer.json allows another Laravel; add it to the php group of gates.sh"
 exit $status

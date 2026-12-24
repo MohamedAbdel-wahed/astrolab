@@ -28,7 +28,7 @@ send the same strict spec document to the same core, and all three run the same 
 
 ## Install
 
-**Not published yet:** nothing below works until the first release. In your application's directory:
+In your application's directory:
 
 ```bash
 curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
@@ -104,10 +104,10 @@ Xeon Platinum 8488C) with a **125 MB/s disk**, inside `docker --cpus=2 --memory=
   engine change can bring it under 15 s on this disk. The warm time is the engine's own, and it is
   over the target too.
 - The events figures are for a compacted store. Compacting the 10 M events (1.5 GB of raw files)
-  takes 34 to 40 s, once. The same report over the raw files takes 12 s and is refused by the default
+  takes 34 to 40 s, once. The same report over the raw files takes 13 s and is refused by the default
   `timeout_ms`.
-- Other reports over the same 10 M compacted events and 200,000 users: a threshold takes 1.6 s, a
-  three-step funnel 6.8 s (540 MB) and a weekly retention 6.7 s (140 MB). **Raise `timeout_ms` above
+- Other reports over the same 10 M compacted events and 200,000 users: a threshold takes 1.9 s, a
+  three-step funnel 7.3 s (540 MB) and a weekly retention 7.8 s (140 MB). **Raise `timeout_ms` above
   its default of 5 s for a funnel or a retention of this size**; the default memory limit is enough.
 - These are the engine binary's times. An application using the Rust crate is compiled with its own
   release profile, so its speed differs unless it sets the same one (see

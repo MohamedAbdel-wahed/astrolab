@@ -122,6 +122,10 @@ it asks, so that later tags appear by themselves. The package is
 the PHP package (`.gitattributes`). The root `composer.json` and `adapters/laravel-php/composer.json`
 must agree; `scripts/release/test-composer-root.sh` checks it.
 
+A fix to the PHP package alone needs no new engine: tag the commit `vX.Y.Z+1`, set `PHP_VERSION` in
+`install.sh`, and replace `install.sh` and `SHA256SUMS` in the engine's release (`package.sh` writes
+the list). 0.1.1 was made this way: 0.1.0 refused Laravel 13.
+
 ### 7. Rust: crates.io
 
 Once, make a token at <https://crates.io/settings/tokens> with the scopes `publish-new` and

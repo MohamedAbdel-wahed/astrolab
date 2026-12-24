@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 /**
- * The package claims support only for the framework version it is actually tested against.
+ * The package claims support only for the framework versions it is actually tested against: the lock
+ * file covers Laravel 12, and `scripts/release/gates.sh php` also runs the suite on Laravel 13.
  *
  * `^11.0` was removed because it is unsatisfiable, not merely untested. With Composer 2.10's
  * default advisory policy, EVERY laravel/framework 11.x release (v11.0.0 through v11.57.2) is
@@ -25,7 +26,7 @@ it('claims support for exactly the framework versions the test suite runs on', f
     );
 
     expect($illuminate)->not->toBeEmpty()
-        ->and(array_unique(array_values($illuminate)))->toBe(['^12.0'])
-        ->and($composer['require-dev']['orchestra/testbench'])->toBe('^10.0')
+        ->and(array_unique(array_values($illuminate)))->toBe(['^12.0 || ^13.0'])
+        ->and($composer['require-dev']['orchestra/testbench'])->toBe('^10.0 || ^11.0')
         ->and($composer['require']['php'])->toBe('^8.2');
 });

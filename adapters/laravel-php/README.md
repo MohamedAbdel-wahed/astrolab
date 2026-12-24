@@ -8,13 +8,12 @@ The package is not finished. Read [What does not work yet](#what-does-not-work-y
 ## Requirements
 
 - PHP 8.2 or newer, 64-bit, with `json` and `mbstring` and `tokenizer`.
-- Laravel 12.
+- Laravel 12 or 13.
 - The `astrolab` engine binary. It has only been run on Linux.
 
 ## Install
 
-**Not published yet:** neither the Packagist package nor the engine download exists until the first
-release. From that day, in your application's directory:
+In your application's directory:
 
 ```bash
 curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
@@ -24,7 +23,7 @@ It shows what it will do and asks once. By hand, the same is `composer require
 mohamedabdel-wahed/laravel-astrolab`, the engine binary ([below](#configuration-and-the-engine-binary))
 and `php artisan astrolab:install`.
 
-Until then, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/laravel-astrolab):
+To work on the package itself, install from a checkout of [the repository](https://github.com/MohamedAbdel-wahed/laravel-astrolab):
 
 ```bash
 composer config repositories.astrolab path /path/to/laravel-astrolab/adapters/laravel-php
@@ -35,7 +34,7 @@ composer require mohamedabdel-wahed/laravel-astrolab:@dev
 `storage/astrolab/astrolab.toml` and checks the engine binary. The first run fails on the last
 step if the binary is missing.
 
-The engine is a separate binary that Composer does not install. From the first release, download it
+The engine is a separate binary that Composer does not install. Download it
 from the [releases page](https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases) together with `SHA256SUMS`, check it,
 and put it in place (`x86_64` or `aarch64`):
 
