@@ -457,6 +457,23 @@ proptest! {
 const LINE: &str = r#"192.0.2.12 - alice [03/Dec/2026:10:02:00 +0200] "GET /users/42?x=1 HTTP/1.1" 200 514 "-" "Mozilla/5.0 (X11)" 0.600"#;
 
 #[test]
+fn a_format_needs_a_time_and_a_request_and_no_variable_twice() {
+    for format in [
+        "$remote_addr $request",
+        "[$time_local] $status",
+        "[$time_local] $request $status $status",
+        "$time_local|$time_local|$request",
+    ] {
+        assert!(
+            NginxParser::with_format(format, Vec::new(), EndpointFallback::Path).is_err(),
+            "{format}"
+        );
+    }
+    // A variable the parser does not read may repeat.
+    parser("[$time_local] $request $a $a", false);
+}
+
+#[test]
 fn every_listed_time_is_accepted_or_refused_like_chrono() {
     let parser = parser("[$time_local] $request", false);
     let mut accepted = 0;
