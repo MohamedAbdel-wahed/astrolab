@@ -687,3 +687,16 @@ it('has the log pages on with a config published before the switch existed', fun
     expect((new Settings(['dashboard' => $dashboard]))->logsEnabled())->toBeTrue()
         ->and(config('astrolab.dashboard.logs'))->toBeTrue();
 });
+
+it('keeps the search, the days and the views in place, apart from the entries that move', function () {
+    $html = (string) $this->get('/astrolab/logs/app_log')->assertOk()->getContent();
+    $stay = strpos($html, 'data-stay');
+    $entries = strpos($html, 'class="stream" data-live-part');
+
+    expect($stay)->toBeInt()->and($entries)->toBeInt()
+        // Both parts take over new numbers; the script pairs them by their order.
+        ->and(substr_count($html, 'data-live-part'))->toBe(2);
+    foreach (['name="q"', 'name="level[]"', 'class="tabs"'] as $part) {
+        expect(strpos($html, $part))->toBeGreaterThan($stay)->toBeLessThan($entries);
+    }
+});

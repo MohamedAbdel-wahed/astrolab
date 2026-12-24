@@ -128,6 +128,8 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
   Unknown id: a page that says that it is no longer in the log, with status 404.
 - nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
   read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.
+- Everything above the entries stays in place while they scroll. In a low window its upper part gives way, so that some
+  entries can always be seen. On a phone it scrolls away with the page.
 - The list is first; "Repeated" (groups) is one click away. Both have 50 to a page and numbered pages: the first, those
   around the current one and the last of those counted (5000 entries ahead), and "1 to 50 of 3,012", or "of more than
   5,050" when there are more. When `complete` is false: "Nothing found (or: Looked) back to <reached>. Keep looking",

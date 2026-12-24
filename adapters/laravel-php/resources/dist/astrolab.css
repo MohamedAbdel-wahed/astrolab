@@ -157,6 +157,9 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .search input, .filters button { width: 100%; height: 42px; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
 .middle { min-width: 0; padding: 24px 28px 64px; }
 .middle .head { margin-bottom: 16px; }
+/* The script moves its top up where the window is too low to show entries below it. */
+.stay { position: sticky; top: var(--stay-top, 0px); z-index: 2; margin: -24px -28px 0; padding: 24px 28px 1px; background: var(--page); box-shadow: 0 1px 0 var(--line); }
+.stream .entry { scroll-margin-top: var(--stay-height, 0px); }
 .search { position: relative; flex: 1 1 240px; min-width: 0; }
 .search .icon { position: absolute; top: 12px; left: 13px; color: var(--soft); }
 .search input { padding-left: 40px; }
@@ -356,6 +359,8 @@ tbody th { font-weight: 500; }
   .choice { flex: none; }
   .choice span { min-height: 40px; }
   .middle { padding: 20px 16px 48px; }
+  .stay { position: static; margin: 0; padding: 0; box-shadow: none; }
+  .stream .entry { scroll-margin-top: 0; }
   .pages { justify-content: center; }
   .pages ul { flex-wrap: nowrap; gap: 1px; }
   .pages a, .pages .gap { min-width: 32px; height: 40px; padding: 0 4px; }

@@ -303,39 +303,52 @@ document.addEventListener('DOMContentLoaded', () => {
     open(other);
   });
 
+  // The top of the log stays while the entries move. In a low window, or with the chart open, its
+  // upper part gives way, so that some entries can always be seen.
+  const stay = document.querySelector('[data-stay]');
+  if (stay) {
+    const place = () => {
+      const top = Math.min(0, innerHeight - stay.offsetHeight - 260);
+      document.documentElement.style.setProperty('--stay-top', `${top}px`);
+      document.documentElement.style.setProperty('--stay-height', `${stay.offsetHeight + top}px`);
+    };
+    new ResizeObserver(place).observe(stay);
+    addEventListener('resize', place);
+  }
+
   // A live page asks for itself again and takes over the new numbers.
   const main = document.querySelector('[data-live]');
-  const part = main?.querySelector('[data-live-part]');
+  const parts = [...(main?.querySelectorAll('[data-live-part]') ?? [])];
   const toggle = main?.querySelector('[data-live-toggle]');
   if (!main || !toggle) return;
 
   let paused = false;
   let busy = false;
-  toggle.hidden = !part;
+  toggle.hidden = !parts.length;
   toggle.addEventListener('click', () => {
     paused = !paused;
     toggle.textContent = paused ? 'Resume updates' : 'Pause updates';
     if (!paused) refresh();
   });
   const refresh = async () => {
-    const here = part ?? main;
+    const here = parts.length ? parts : [main];
     // Not while nobody looks, and not under somebody's pointer, keyboard or open table.
-    if (paused || busy || document.hidden || here.querySelector('.tip, details[open]') || here.contains(document.activeElement) || !getSelection().isCollapsed) return;
+    if (paused || busy || document.hidden || here.some((one) => one.querySelector('.tip, details[open]') || one.contains(document.activeElement)) || !getSelection().isCollapsed) return;
     busy = true;
     try {
       const answer = await fetch(location.href, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
       if (!answer.ok || answer.redirected) throw new Error('no answer');
       const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
-      const next = page.querySelector('[data-live-part]');
-      if (part && next) {
-        part.replaceChildren(...next.children);
+      const next = page.querySelectorAll('[data-live-part]');
+      if (parts.length && next.length === parts.length) {
+        parts.forEach((part, i) => part.replaceChildren(...next[i].children));
         page.querySelectorAll('[data-count]').forEach((count) => {
           const mine = document.querySelector(`[data-count="${CSS.escape(count.dataset.count)}"]`);
           if (mine) mine.textContent = count.textContent;
         });
         mark();
         drawAll();
-      } else if (!!part !== !!next) {
+      } else if (parts.length !== next.length) {
         location.reload();
       }
     } catch {

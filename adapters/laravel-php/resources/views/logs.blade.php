@@ -20,6 +20,8 @@
             @endforeach
 
             <div class="middle">
+            {{-- Stays in place while the entries move under it. --}}
+            <div class="stay" data-stay>
                 <x-astrolab::head :title="$label" :sub="$files" :range="$filter->range" :keep="$kept">
                     @if ($live)
                         <button type="button" class="live" data-live-toggle hidden>Pause updates</button>
@@ -46,7 +48,7 @@
                     </p>
                 @endif
 
-            <div class="stream" data-live-part>
+                <div data-live-part>
                 @if ($days !== [])
                     <nav class="days" aria-label="Days">
                         @foreach ($days as $day)
@@ -69,7 +71,10 @@
                     <a href="{{ $here(array_diff_key($filter->params(), ['view' => 1])) }}" @if (! $filter->grouped) aria-current="page" @endif>Newest first</a>
                     <a href="{{ $here(['view' => 'groups'] + $filter->params()) }}" @if ($filter->grouped) aria-current="page" @endif>Repeated</a>
                 </nav>
+                </div>
+            </div>
 
+            <div class="stream" data-live-part>
                 <x-astrolab::panel :panel="$list" class="log">
                     @if ($list->status === 'ok')
                         @php($rows = $list->data[$filter->grouped ? 'groups' : 'entries'])
