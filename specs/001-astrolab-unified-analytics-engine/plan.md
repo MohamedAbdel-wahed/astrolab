@@ -69,7 +69,7 @@ spec/conformance/              # fixture format + fixtures
 ### Source Code (repository root)
 
 See `docs/architecture.md` for the full annotated tree. Four build units: `core/`, `engine/`,
-`adapters/{laravel-php,laravel-rust,go}/`, plus `examples/dashboard/`.
+`adapters/{laravel-php,laravel-rust,go}/`, plus `examples/laravel-demo/`.
 
 ## Phased delivery and the delegation lane map
 

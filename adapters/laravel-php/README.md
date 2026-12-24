@@ -294,7 +294,8 @@ Astrolab::report('daily-revenue')->lastDays(30)->exportLater('revenue.ndjson');
 
 `engine.mode` picks how PHP reaches the engine:
 
-- `daemon`: the Unix socket only. Start it with `php artisan astrolab:daemon` under a supervisor.
+- `daemon`: the Unix socket only. Start it with `php artisan astrolab:daemon` under a supervisor. Send its
+  stderr to a file or a log that is read: once a pipe that nobody reads is full, the daemon blocks.
 - `cli`: one child process per call. The payload goes over stdin, never the command line.
 - `auto` (default): the socket, else the CLI.
 

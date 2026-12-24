@@ -56,7 +56,7 @@ astrolab/
 │       │                                 # client it is built on
 │       └── astrolabtest/                 # fake for application tests
 │
-├── examples/dashboard/                   # Inertia + React example (Phase 6)
+├── examples/laravel-demo/                # a Laravel app with a dashboard page (docs/TRY-IT.md)
 ├── docs/
 └── .github/workflows/
 ```

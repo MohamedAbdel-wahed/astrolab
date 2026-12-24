@@ -1,22 +1,14 @@
 # Tasks: Astrolab unified analytics engine
 
-**Status: in progress, resumed 2026-12-22** after the pause of 2026-12-05. Current state: [`docs/RESUME.md`](../../docs/RESUME.md).
-
-**Worked on 2026-12-06 without AWS** (PHP, Go and text only; no `cargo` has run on this machine
-and none will): T009, T010 and **T008 part 1** are done and verified locally — 387 Pest tests and
-81 Go subtests, both in seconds. T001's edits are **written but unverified**; see the task.
-Nothing else below has moved. Checks that moved from SKIP to PASS: **1e** (`go test -race`).
-
-## Start here
-
-`main` is green. The engine is on branch **`phase-2d`**, whose two edits are written but have
-**never been compiled** — the first task is to run them, not to write them.
+**Status, 2026-12-24: every task below is done; the first release is what is left.** The texts are kept
+as they were written, so "not verified" or "blocked" in them describes their day. Current state:
+[`docs/RESUME.md`](../../docs/RESUME.md).
 
 Format: `[ID] [branch] Description` — `[P]` marks tasks that can run in parallel with each other.
 
 ---
 
-## T001 — Close Phase 2d `[phase-2d]` ← **first task on restart**
+## T001 — Close Phase 2d `[phase-2d]`
 
 **Edits written 2026-12-06 in `f374db5` on `phase-2d`, NOT VERIFIED — no cargo here.**
 
@@ -162,12 +154,6 @@ Per-adapter READMEs, spec reference, security notes, the **measured** benchmark 
 was measured, including misses — Principle VII), and the dashboard if not already done in T006.
 
 ---
-
-## Blocked on the owner
-
-| Item | Needed |
-| --- | --- |
-| Benchmark host (`c7i.4xlarge`) | EC2 quota **`L-1216C47A`** ("Running On-Demand Standard instances") raised to **≥16**, or 18 to run the dev runner alongside. `servicequotas:GetServiceQuota` is denied to this IAM user, so it cannot be read from here and a real launch is the first test of it. |
 
 ## Standing rules that must survive the pause
 
