@@ -103,7 +103,7 @@ constitution. Each sub-phase is committed once all gates pass.
 cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
-cargo test -p astrolab --test conformance
+cargo test -p laravel-astrolab-core --test conformance
 # adapter lanes additionally:
 composer audit && ./vendor/bin/pest          # PHP
 go vet ./... && go test ./... && govulncheck ./...   # Go

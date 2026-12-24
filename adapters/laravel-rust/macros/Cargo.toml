@@ -10,7 +10,6 @@ readme = "README.md"
 keywords = ["analytics", "laravel"]
 categories = ["development-tools::procedural-macro-helpers"]
 include = ["/src/**/*", "/README.md", "/LICENSE"]
-publish = false
 
 [lib]
 name = "astrolab_laravel_macros"

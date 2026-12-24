@@ -1,5 +1,5 @@
 [package]
-name = "astrolab"
+name = "laravel-astrolab-core"
 version = "0.1.0"
 license = "MIT"
 description = "Analytics engine for product events and server logs: the core of Astrolab."
@@ -8,9 +8,12 @@ readme = "README.md"
 keywords = ["analytics", "events", "logs", "parquet", "laravel"]
 categories = ["database-implementations", "web-programming"]
 include = ["/src/**/*", "/README.md", "/LICENSE"]
-publish = false
 edition = "2024"
 rust-version = "1.100.1"
+
+# Code says `use astrolab`.
+[lib]
+name = "astrolab"
 
 [dependencies]
 polars = { version = "=0.55.2", default-features = false, features = ["lazy", "dtype-datetime"] }

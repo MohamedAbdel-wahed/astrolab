@@ -495,7 +495,7 @@ fn the_narrow_parse_allocates_nothing_for_strings_and_endpoints() {
     }
 }
 
-/// `cargo test --release -p astrolab --test nginx_narrow -- --ignored --nocapture`
+/// `cargo test --release -p laravel-astrolab-core --test nginx_narrow -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a check"]
 fn ns_per_line() {

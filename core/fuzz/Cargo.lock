@@ -99,28 +99,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
-name = "astrolab"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "hmac",
- "memchr",
- "polars",
- "polars-io",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "toml",
-]
-
-[[package]]
 name = "astrolab-fuzz"
 version = "0.0.0"
 dependencies = [
- "astrolab",
  "jsonschema",
+ "laravel-astrolab-core",
  "libfuzzer-sys",
  "serde_json",
 ]
@@ -1325,6 +1308,23 @@ dependencies = [
  "serde_json",
  "unicode-general-category",
  "uuid-simd",
+]
+
+[[package]]
+name = "laravel-astrolab-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "hmac",
+ "memchr",
+ "polars",
+ "polars-io",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
 ]
 
 [[package]]

@@ -14,7 +14,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-astrolab = { path = ".." }
+astrolab = { package = "laravel-astrolab-core", path = ".." }
 # Same pins as the main crate, so the differential check sees the parser the gates see.
 serde_json = { version = "=1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 jsonschema = { version = "=0.41.0", default-features = false, features = ["arbitrary-precision"] }

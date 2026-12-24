@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Renamed so the dependency's crate name can never be confused with the `astrolab` binary target.
-astrolab_core = { package = "astrolab", path = "../core" }
+astrolab_core = { package = "laravel-astrolab-core", path = "../core" }
 serde = { version = "=1.0.228", features = ["derive"] }
 # Same pins as the core plus `raw_value`, which lets the envelope keep the payload's exact bytes
 # so the spec's JSON wire profile (duplicate keys, BOM, ...) is still checked on them.

@@ -43,7 +43,7 @@ new_tree() {
   mkdir -p "$TREE"/{scripts,core/tests,core/src/plan,engine/tests} \
            "$TREE"/spec/conformance/fixtures/{one,json-profile}
   cp "$REPO/scripts/verify.sh" "$TREE/scripts/"
-  printf '[package]\nname = "astrolab"\n' >"$TREE/core/Cargo.toml"
+  printf '[package]\nname = "laravel-astrolab-core"\n' >"$TREE/core/Cargo.toml"
   printf '[package]\nname = "astrolab-engine"\n\n[[bin]]\nname = "astrolab"\n' >"$TREE/engine/Cargo.toml"
   touch "$TREE"/core/src/paths.rs "$TREE"/core/tests/{conformance,refusals,wire_profile}.rs \
         "$TREE"/engine/tests/{secret_leak,attacks}.rs \
@@ -74,7 +74,7 @@ expect "engine target is found" "$(target secret_leak)" '^3$'
 expect "engine target runs in its package" "$(cat "$STUB_LOG")" '^test -p astrolab-engine --test secret_leak$'
 : >"$STUB_LOG"
 expect "core target is found" "$(target refusals)" '^3$'
-expect "core target runs in its package" "$(cat "$STUB_LOG")" '^test -p astrolab --test refusals$'
+expect "core target runs in its package" "$(cat "$STUB_LOG")" '^test -p laravel-astrolab-core --test refusals$'
 expect "absent target is MISSING" "$(target nope)" '^MISSING$'
 rm "$TREE/engine/tests/secret_leak.rs"
 r=$(in_suite check7)

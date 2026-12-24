@@ -961,7 +961,7 @@ mod tests {
         }
     }
 
-    /// `cargo test --release -p astrolab --lib parquet_speed -- --ignored --nocapture`
+    /// `cargo test --release -p laravel-astrolab-core --lib parquet_speed -- --ignored --nocapture`
     #[test]
     #[ignore = "a measurement, not a check"]
     fn parquet_speed() {

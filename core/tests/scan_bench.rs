@@ -1,5 +1,5 @@
 //! Time per row of the two shapes the speed targets name. Not run by default:
-//! `cargo test --release -p astrolab --test scan_bench -- --ignored --nocapture`.
+//! `cargo test --release -p laravel-astrolab-core --test scan_bench -- --ignored --nocapture`.
 //! `ASTROLAB_BENCH_ROWS` sets the size (default 1,000,000).
 use astrolab::{
     clock::FixedClock,

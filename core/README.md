@@ -1,4 +1,4 @@
-# astrolab
+# laravel-astrolab-core
 
 The core of [Astrolab](https://github.com/MohamedAbdel-wahed/laravel-astrolab): analytics over product events and server logs, run inside your own
 application or by the `astrolab` engine binary. Events are stored as files on your disk; there is no

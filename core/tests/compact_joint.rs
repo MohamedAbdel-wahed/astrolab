@@ -822,7 +822,7 @@ fn a_part_reserves_at_least_what_reading_it_allocates() {
 }
 
 /// The table of reserved, allocated and resident memory for a full-size part. Takes minutes:
-/// `cargo test -p astrolab --test compact_joint -- --ignored --nocapture memory_table`.
+/// `cargo test -p laravel-astrolab-core --test compact_joint -- --ignored --nocapture memory_table`.
 #[test]
 #[ignore = "a measurement that takes minutes; run by name"]
 fn memory_table_of_a_full_size_part() {

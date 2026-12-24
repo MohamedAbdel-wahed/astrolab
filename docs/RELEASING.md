@@ -35,19 +35,12 @@ The examples use `0.1.0`.
 
 ### 1. Prepare the commit
 
-**Not done yet: the core crate's rename.** It is still the package `astrolab`, and it must become
-`laravel-astrolab-core` (library name `astrolab`, so no source changes) before anything is published
-to crates.io. That is one commit of its own, to be made when nothing else is building the project.
-
 For a new version, set it in `engine/Cargo.toml`. The same number is in `core/Cargo.toml`,
 `adapters/laravel-rust/Cargo.toml` (its own version and the two `version = "=…"` of its
 dependencies), `adapters/laravel-rust/macros/Cargo.toml`, `core/src/config.rs`,
 `adapters/laravel-php/config/astrolab.php`, `adapters/laravel-php/src/Support/EngineConfig.php`,
 `examples/laravel-demo/config/astrolab.php`, `adapters/go/settings.go` and `install.sh`. Then regenerate
 `Cargo.lock`, `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`.
-
-To allow publishing to crates.io, delete the line `publish = false` from `core/Cargo.toml`,
-`adapters/laravel-rust/Cargo.toml` and `adapters/laravel-rust/macros/Cargo.toml`.
 
 Merge to `main` and push. On the build server run `scripts/verify.sh` and the `lint` and
 `supply-chain` groups of `scripts/release/gates.sh`. Everything must pass.

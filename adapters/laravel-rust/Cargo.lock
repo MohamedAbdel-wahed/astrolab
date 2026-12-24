@@ -185,23 +185,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
-name = "astrolab"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "hmac",
- "memchr",
- "polars",
- "polars-io",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "toml",
-]
-
-[[package]]
 name = "async-channel"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1995,7 +1978,7 @@ dependencies = [
 name = "laravel-astrolab"
 version = "0.1.0"
 dependencies = [
- "astrolab",
+ "laravel-astrolab-core",
  "laravel-astrolab-macros",
  "laravel-rust",
  "linkme",
@@ -2004,6 +1987,23 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "laravel-astrolab-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "hmac",
+ "memchr",
+ "polars",
+ "polars-io",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
 ]
 
 [[package]]

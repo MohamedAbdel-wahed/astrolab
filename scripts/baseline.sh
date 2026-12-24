@@ -14,7 +14,7 @@ for tool in cargo docker python3 sudo; do
   command -v "$tool" >/dev/null 2>&1 || { echo "baseline: $tool is not available" >&2; exit 2; }
 done
 cargo build --release -q -p astrolab-engine || exit 2
-cargo build --release -q -p astrolab --example generate || exit 2
+cargo build --release -q -p laravel-astrolab-core --example generate || exit 2
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 exec python3 -I scripts/baseline/run.py \
   --engine "$TARGET/release/astrolab" --generate "$TARGET/release/examples/generate" \
