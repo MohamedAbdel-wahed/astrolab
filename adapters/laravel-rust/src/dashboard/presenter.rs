@@ -47,6 +47,7 @@ pub(crate) enum Body {
     Time {
         data: ChartData,
         /// Where each column of the chart begins.
+        #[allow(dead_code)]
         starts: Vec<timeline::Point>,
     },
 }
@@ -119,8 +120,8 @@ pub(crate) struct Table {
     /// Label, and whether it is a column of numbers.
     pub columns: Vec<(String, bool)>,
     pub rows: Vec<Vec<String>>,
-    pub total: usize,
     /// The bucket each row is in, for a result over time.
+    #[allow(dead_code)]
     pub starts: Vec<Option<Timestamp>>,
     /// Where the first cell of each row leads, where a page says so.
     pub links: Vec<Option<String>>,
@@ -154,7 +155,6 @@ impl Function {
 struct Shown {
     name: Ident,
     label: String,
-    timestamp: bool,
     role: Role,
     /// Currency and scale.
     money: Option<(String, u8)>,
@@ -287,7 +287,6 @@ fn columns(spec: &Spec, config: &Config, returned: &[Column]) -> Vec<Shown> {
                 name: column.name.clone(),
                 label: relabel(&spec.query, name)
                     .map_or_else(|| format::label(name), str::to_owned),
-                timestamp: matches!(column.column_type, ColumnType::Timestamp {}),
                 role,
                 money,
                 function: found.map(|(_, f, _)| f),
@@ -653,7 +652,6 @@ fn table(rows: &[Row], columns: &[Shown], bucket: Option<TimeBucket>, zone: Tz) 
                     .collect()
             })
             .collect(),
-        total: rows.len(),
         starts: rows
             .iter()
             .take(MAX_TABLE_ROWS)

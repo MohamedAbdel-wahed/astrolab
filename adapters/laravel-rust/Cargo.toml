@@ -9,7 +9,7 @@ repository = "https://github.com/MohamedAbdel-wahed/laravel-astrolab"
 readme = "README.md"
 keywords = ["analytics", "events", "logs", "laravel"]
 categories = ["web-programming"]
-include = ["/src/**/*", "/README.md", "/LICENSE"]
+include = ["/src/**/*", "/resources/dist/*", "/README.md", "/LICENSE"]
 
 [lib]
 # The published name is laravel-astrolab; code still says `use astrolab_laravel`.

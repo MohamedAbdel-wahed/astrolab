@@ -108,6 +108,17 @@ impl Reports {
             })
     }
 
+    /// Each name with its report's type, sorted by name.
+    pub(crate) fn listed(&self) -> Vec<(&'static str, &'static str)> {
+        let mut listed: Vec<_> = self
+            .0
+            .values()
+            .map(|(name, report)| (*name, report.type_name()))
+            .collect();
+        listed.sort_unstable();
+        listed
+    }
+
     /// The registered names, sorted.
     pub(crate) fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<_> = self.0.values().map(|(name, _)| *name).collect();

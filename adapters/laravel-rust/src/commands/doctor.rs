@@ -15,7 +15,7 @@ use laravel::{console::Console, console::clap, container::Inject};
 use super::resolves_under;
 use crate::{Astrolab, Reports};
 
-enum Check {
+pub(crate) enum Check {
     Pass(String),
     Warn(String),
     Fail(String),
@@ -35,22 +35,8 @@ impl Doctor {
         astrolab: Inject<Astrolab>,
         reports: Inject<Reports>,
     ) -> u8 {
-        let config = astrolab.config();
-        let mut checks = Vec::new();
-        storage(config, &laravel::config().app.public_path(""), &mut checks);
-        sources(config, &mut checks);
-        core(
-            config,
-            &mut checks,
-            &[doctor::check_databases, doctor::check_limits],
-        );
-        hash_key(config, &mut checks);
-        money(config, &mut checks);
-        let names = reports.names();
-        checks.push(match names.is_empty() {
-            true => Check::Warn("reports: none registered".to_owned()),
-            false => Check::Pass(format!("reports: {}", names.join(", "))),
-        });
+        let public = laravel::config().app.public_path("");
+        let checks = checks(astrolab.config(), &public, &reports.names());
 
         let mut failures = 0;
         for check in checks {
@@ -71,6 +57,25 @@ impl Doctor {
         console.info("doctor: no failures.");
         0
     }
+}
+
+/// Every check, for this command and for the dashboard's health page. Blocking.
+pub(crate) fn checks(config: &Config, public: &Path, reports: &[&str]) -> Vec<Check> {
+    let mut checks = Vec::new();
+    storage(config, public, &mut checks);
+    sources(config, &mut checks);
+    core(
+        config,
+        &mut checks,
+        &[doctor::check_databases, doctor::check_limits],
+    );
+    hash_key(config, &mut checks);
+    money(config, &mut checks);
+    checks.push(match reports.is_empty() {
+        true => Check::Warn("reports: none registered".to_owned()),
+        false => Check::Pass(format!("reports: {}", reports.join(", "))),
+    });
+    checks
 }
 
 type CoreCheck = fn(&Config, &mut doctor::Report);

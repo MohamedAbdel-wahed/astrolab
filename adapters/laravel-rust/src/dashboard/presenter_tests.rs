@@ -220,7 +220,7 @@ fn groups_without_time_are_bars_largest_first_and_a_missing_group_is_none() {
         bars,
         [("none", "4.00 EGP", 100.0), ("Giza", "1.00 EGP", 25.0)]
     );
-    assert_eq!(view.table.total, 3);
+    assert_eq!(view.table.rows.len(), 3);
 }
 
 #[test]
@@ -287,15 +287,7 @@ fn shows_a_funnel_by_its_steps_one_for_each_group() {
         ),
         ("Order paid", "10", 16.67, "16.7%")
     );
-    assert_eq!(
-        view.table
-            .columns
-            .iter()
-            .find(|c| c.0 == "People")
-            .unwrap()
-            .1,
-        true
-    );
+    assert!(view.table.columns.contains(&("People".to_owned(), true)));
 }
 
 #[test]

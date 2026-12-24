@@ -6,7 +6,7 @@ mod make_report;
 mod prune;
 
 pub(crate) use compact::Compact;
-pub(crate) use doctor::Doctor;
+pub(crate) use doctor::{Check, Doctor, checks};
 pub(crate) use install::Install;
 pub(crate) use make_report::MakeReport;
 pub(crate) use prune::Prune;
