@@ -9,6 +9,7 @@
 mod client;
 mod commands;
 mod config;
+mod dashboard;
 mod error;
 mod provider;
 mod query;
