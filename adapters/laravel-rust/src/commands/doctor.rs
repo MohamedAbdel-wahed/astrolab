@@ -37,26 +37,34 @@ impl Doctor {
     ) -> u8 {
         let public = laravel::config().app.public_path("");
         let checks = checks(astrolab.config(), &public, &reports.names());
-
-        let mut failures = 0;
-        for check in checks {
-            match check {
-                Check::Pass(line) => console.info(line),
-                Check::Warn(line) => console.warn(line),
-                Check::Skip(line) => console.line(line),
-                Check::Fail(line) => {
-                    failures += 1;
-                    console.error(line);
-                }
+        match print(console, checks) {
+            0 => {
+                console.info("doctor: no failures.");
+                0
+            }
+            failures => {
+                console.error(format!("doctor: {failures} failure(s)."));
+                1
             }
         }
-        if failures > 0 {
-            console.error(format!("doctor: {failures} failure(s)."));
-            return 1;
-        }
-        console.info("doctor: no failures.");
-        0
     }
+}
+
+/// Writes each check and counts the failures.
+pub(crate) fn print(console: &mut Console, checks: Vec<Check>) -> usize {
+    let mut failures = 0;
+    for check in checks {
+        match check {
+            Check::Pass(line) => console.info(line),
+            Check::Warn(line) => console.warn(line),
+            Check::Skip(line) => console.line(line),
+            Check::Fail(line) => {
+                failures += 1;
+                console.error(line);
+            }
+        }
+    }
+    failures
 }
 
 /// Every check, for this command and for the dashboard's health page. Blocking.
