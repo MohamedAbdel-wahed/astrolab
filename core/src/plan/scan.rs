@@ -868,14 +868,18 @@ impl ReadCredit {
         self.locked().0 -= bytes;
         self.freed.notify_one();
     }
+    /// Nothing waits here any more.
+    fn end(&self) {
+        self.locked().1 = true;
+        self.freed.notify_one();
+    }
 }
 
 /// Stops the reading thread however the query's thread leaves the scan.
 struct EndReading<'a>(&'a ReadCredit, Watch);
 impl Drop for EndReading<'_> {
     fn drop(&mut self) {
-        self.0.locked().1 = true;
-        self.0.freed.notify_one();
+        self.0.end();
         self.1.end();
     }
 }
@@ -1261,6 +1265,9 @@ fn parallel<'a>(
             });
         });
         if lanes.is_empty() || reader.is_err() {
+            // The reading thread may be waiting for room that nobody would give back. Not
+            // `EndReading`: the watch also serves the tasks read here.
+            credit.end();
             drop((lanes, ready_tasks));
             return serial(shape, tasks(), fold);
         }
