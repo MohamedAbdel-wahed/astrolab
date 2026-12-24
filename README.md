@@ -18,10 +18,10 @@ metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Lara
 > **On other branches:** the first slice of the Laravel Rust adapter (`laravel-rust`), the demo app
 > and `TRY-IT.md` (`demo`), and part of compaction and rollups (`phase-2e`).
 >
-> **Not started:** measured benchmarks and the dashboard (6).
+> **Not started:** the dashboard (6).
 >
-> Performance targets below are the brief's targets and remain **unverified**; per Constitution
-> Principle VII this README will publish measured numbers, including misses.
+> The brief's performance targets have been measured: two are met and the nginx one is
+> **missed**. See [Targets](#targets).
 
 ## What it does
 
@@ -66,11 +66,30 @@ rather than an OOM or a hang; no shell string is ever built and the spec travels
 daemon socket is 0600; release binaries are pinned, hash- and signature-verified, and never
 auto-updated. Details and the per-attack test matrix: [`docs/security-and-limits.md`](docs/security-and-limits.md).
 
-## Targets (unverified — Phase 6 will replace these with measurements)
+## Targets
 
-On 2 vCPU / 2 GB: 10 M events daily-revenue report < 2 s; 5 GB nginx slowest-endpoints < 15 s;
-peak RAM < 1 GB. A pure-PHP/MySQL `GROUP BY` baseline will be measured on the same data and
-published alongside.
+Measured on an AWS `m7i-flex.large` (2 vCPU, which is **one physical core with two threads**, Intel
+Xeon Platinum 8488C) with a **125 MB/s disk**, inside `docker --cpus=2 --memory=2g` with no swap, by
+`scripts/perf.sh`: 3 cold runs (file cache dropped first) and 5 warm runs.
+
+| Target | Cold, median / worst | Warm, median / worst | Peak RSS | Verdict |
+|---|---|---|---|---|
+| 10 M events, daily revenue, after compaction: < 2 s | 1.95 s / 1.96 s | 1.78 s / 1.79 s | 31 MB | **met** |
+| 5 GiB nginx log, slowest endpoints: < 15 s | 40.23 s / 40.46 s | 21.78 s / 21.99 s | 309 MB | **missed** |
+| Peak RSS under 1 GB, both queries | | | 309 MB | **met** |
+
+- **The nginx target is missed, by a wide margin.** The default `timeout_ms` of 5 s refuses the
+  query; the times above are with `timeout_ms` raised to 1800000 and every other limit at its
+  default. A cold run reads 5.4 GB from the disk and its time is bound by the disk's speed, so no
+  engine change can bring it under 15 s on this disk. The warm time is the engine's own, and it is
+  over the target too.
+- The events figures are for a compacted store. Compacting the 10 M events (1.5 GB of raw files)
+  took 39.08 s cold and 34.17 s at worst warm, once.
+- These are the engine binary's times. An application using the Rust crate is compiled with its own
+  release profile, so its speed differs unless it sets the same one (see
+  [`adapters/laravel-rust/README.md`](adapters/laravel-rust/README.md)).
+
+A pure-PHP/MySQL `GROUP BY` baseline will be measured on the same data and published alongside.
 
 ## Licence
 

@@ -35,7 +35,7 @@ RAISED = {"timeout_ms": 1_800_000, "max_memory_mb": 1536, "max_rows_scanned": 50
 # what was last measured plus CEILING_MARGIN, so that check 10 still fails on a regression. The
 # figures are the worst runs of 5 GiB on the 2 vCPU runner (one physical core, disk 125 MB/s):
 # cold is bound by the disk, warm (file in memory) by the engine, so each has its own ceiling.
-SC004_MEASURED_WORST_S = {"cold": 40.55, "warm": 21.72}
+SC004_MEASURED_WORST_S = {"cold": 40.46, "warm": 21.99}
 CEILING_MARGIN = 0.15
 
 
