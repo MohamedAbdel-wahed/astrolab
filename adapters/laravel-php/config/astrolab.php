@@ -165,6 +165,8 @@ return [
     // nobody in until app/Providers/AstrolabServiceProvider.php names them.
     'dashboard' => [
         'enabled' => env('ASTROLAB_DASHBOARD_ENABLED', true),
+        // The log pages show what the log files hold. Secrets are hidden by pattern; some may remain.
+        'logs' => env('ASTROLAB_LOGS_ENABLED', true),
         'path' => env('ASTROLAB_DASHBOARD_PATH', 'astrolab'),
         'domain' => env('ASTROLAB_DASHBOARD_DOMAIN'),
         'middleware' => ['web'],

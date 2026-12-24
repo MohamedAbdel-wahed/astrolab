@@ -162,6 +162,7 @@ final class Presenter
             usort($series, static fn (array $a, array $b): int => array_sum($b['values']) <=> array_sum($a['values']));
 
             $charts[] = [
+                'starts' => array_map(static fn ($at): string => $at->utc()->format('Y-m-d\TH:i:s\Z'), $points),
                 'title' => $column['label'].($column['currency'] !== null ? ' ('.$column['currency'].')' : ''),
                 'shown' => min(count($series), self::MAX_SERIES),
                 'total' => count($series),
@@ -290,6 +291,7 @@ final class Presenter
     private function table(array $rows, array $columns, ?string $bucket, string $timezone): array
     {
         return [
+            'starts' => array_map(static fn (array $row): ?string => isset($row['bucket']) ? (string) $row['bucket'] : null, array_slice($rows, 0, self::MAX_TABLE_ROWS)),
             'columns' => array_values(array_map(static fn (array $column): array => [
                 'label' => $column['label'],
                 'number' => $column['role'] === 'measure',

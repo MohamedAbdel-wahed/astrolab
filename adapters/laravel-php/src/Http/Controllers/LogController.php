@@ -4,25 +4,48 @@ declare(strict_types=1);
 
 namespace Astrolab\Http\Controllers;
 
+use Astrolab\Dashboard\LogFilter;
 use Astrolab\Dashboard\Logs;
-use Astrolab\Dashboard\Range;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 final class LogController
 {
-    public function __invoke(Request $request, Logs $logs, ?string $source = null): View
+    public function index(Request $request, Logs $logs, ?string $source = null): View
     {
         $sources = $logs->sources();
         abort_unless($source === null || in_array($source, $sources, true), 404);
         $source ??= $sources[0] ?? null;
-        $range = Range::from($request->query('range'));
+        $nginx = $source !== null && $logs->nginx($source);
+        $filter = LogFilter::from($request, $nginx);
 
         return view('astrolab::logs', [
             'sources' => $sources,
             'source' => $source,
-            'range' => $range,
-            'panels' => $source === null ? [] : $logs->panels($source, $range),
+            'nginx' => $nginx,
+            'filter' => $filter,
+            'timezone' => $logs->timezone,
+            'chart' => $source === null ? null : $logs->chart($source, $filter),
+            'list' => $source === null ? null : $logs->list($source, $filter),
+            'slowest' => $source === null ? null : $logs->slowest($source, $filter),
+            // Only the newest page changes by itself.
+            'live' => $source !== null && $filter->cursor === null && ! $filter->grouped,
         ]);
+    }
+
+    public function show(Request $request, Logs $logs, string $source, string $id): Response
+    {
+        abort_unless(in_array($source, $logs->sources(), true), 404);
+        $nginx = $logs->nginx($source);
+        $entry = $logs->entry($source, $id);
+
+        return response()->view('astrolab::log', [
+            'source' => $source,
+            'nginx' => $nginx,
+            'entry' => $entry,
+            'back' => route('astrolab.logs', ['source' => $source] + $request->query(), false),
+            'timezone' => $logs->timezone,
+        ], $entry->status === 'empty' ? 404 : 200);
     }
 }

@@ -1,9 +1,8 @@
-// Astrolab dashboard: draws the charts and refreshes the overview. No dependencies.
+// Astrolab dashboard: draws the charts and refreshes live pages. No dependencies.
 (() => {
   'use strict';
 
   const SVG = 'http://www.w3.org/2000/svg';
-  const HEIGHT = 240;
   const BOTTOM = 26;
   const TOP = 10;
 
@@ -36,7 +35,7 @@
   };
 
   const draw = (box) => {
-    const { type, x, when, series } = JSON.parse(box.dataset.chart);
+    const { type, x, when, series, links, height: HEIGHT = 240 } = JSON.parse(box.dataset.chart);
     const width = box.clientWidth;
     if (!width) return;
     const wasAt = box.at;
@@ -56,7 +55,7 @@
     const scale = ticks(Math.min(0, ...numbers), Math.max(0, ...numbers), numbers.every(Number.isInteger));
     const low = scale[0];
     const high = scale.at(-1);
-    const root = svg('svg', { 'aria-hidden': 'true' }, box);
+    const root = svg('svg', { 'aria-hidden': 'true', height: HEIGHT }, box);
     const compact = high >= 10000;
     const label = (value) => value.toLocaleString('en', compact ? { notation: 'compact', maximumFractionDigits: 1 } : { maximumFractionDigits: 6 });
     const left = Math.max(...scale.map((value) => label(value).length)) * 7.5 + 10;
@@ -141,10 +140,15 @@
     box.onpointermove = (event) => { const i = near(event); if (i !== box.at) show(i); };
     box.onpointerdown = (event) => show(near(event));
     box.onpointerleave = hide;
+    // Where a column leads, when it leads somewhere.
+    const go = (i) => { if (links?.[i]) location.assign(links[i]); };
+    box.classList.toggle('linked', !!links);
+    box.onclick = (event) => { if (event.target.closest('svg')) go(near(event)); };
     box.onblur = hide;
     box.onkeydown = (event) => {
       const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
       if (event.key === 'Escape') hide();
+      if (event.key === 'Enter' && box.at !== undefined) go(box.at);
       if (!move) return;
       event.preventDefault();
       show(Math.max(0, Math.min(x.length - 1, (box.at ?? (move > 0 ? -1 : x.length)) + move)));
@@ -157,7 +161,7 @@
   let resizing;
   addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(drawAll); });
 
-  // The overview asks for itself again and takes over the new numbers.
+  // A live page asks for itself again and takes over the new numbers.
   const main = document.querySelector('[data-live]');
   const part = main?.querySelector('[data-live-part]');
   const toggle = main?.querySelector('[data-live-toggle]');
@@ -174,7 +178,7 @@
   const refresh = async () => {
     const here = part ?? main;
     // Not while nobody looks, and not under somebody's pointer, keyboard or open table.
-    if (paused || busy || document.hidden || here.querySelector('.tip, details[open]') || here.contains(document.activeElement)) return;
+    if (paused || busy || document.hidden || here.querySelector('.tip, details[open]') || here.contains(document.activeElement) || !getSelection().isCollapsed) return;
     busy = true;
     try {
       const answer = await fetch(location.href, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });

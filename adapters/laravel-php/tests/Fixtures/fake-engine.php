@@ -17,7 +17,7 @@ $fail = static function (string $code, string $message): never {
     exit($code === 'usage_error' ? 2 : 1);
 };
 // Only subcommands that take a payload read stdin; `daemon` and friends must not block on it.
-$stdin = in_array($args[0] ?? '', ['query', 'ingest'], true) ? stream_get_contents(STDIN) : '';
+$stdin = in_array($args[0] ?? '', ['query', 'ingest', 'entries'], true) ? stream_get_contents(STDIN) : '';
 
 if (($log = getenv('FAKE_ENGINE_LOG')) !== false && $log !== '') {
     file_put_contents($log, json_encode(['argv' => $args, 'stdin' => $stdin])."\n", FILE_APPEND);
@@ -66,6 +66,10 @@ switch ($args[0] ?? '') {
         break;
     case 'daemon':
         usleep(50_000);
+        break;
+    case 'entries':
+        // Without an answer to give it is the engine of 0.1.0, which has no such subcommand.
+        echo getenv('FAKE_ENGINE_RESULT') ?: $fail('usage_error', 'unknown subcommand');
         break;
     case 'compact':
     case 'aggregate':

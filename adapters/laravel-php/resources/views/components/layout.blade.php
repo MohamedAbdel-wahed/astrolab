@@ -1,10 +1,11 @@
 @props(['title', 'live' => false])
 @use(Astrolab\Http\Controllers\AssetController)
+@use(Illuminate\Support\Facades\Route)
 @php
     $links = [
         ['Overview', 'astrolab.overview', 'astrolab.overview'],
         ['Reports', 'astrolab.reports.index', 'astrolab.reports.*'],
-        ['Logs', 'astrolab.logs', 'astrolab.logs'],
+        ...(Route::has('astrolab.logs') ? [['Logs', 'astrolab.logs', 'astrolab.logs*']] : []),
         ['Health', 'astrolab.health', 'astrolab.health'],
     ];
 @endphp

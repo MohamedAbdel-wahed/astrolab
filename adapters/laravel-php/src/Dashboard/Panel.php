@@ -49,6 +49,8 @@ final class Panel
             'timeout' => ['This took too long', 'Choose a shorter range, run php artisan astrolab:compact, or raise limits.timeout_ms.'],
             'limit_exceeded', 'result_too_large' => ['There is too much data for this', 'Choose a shorter range, or raise the limit in config/astrolab.php.'],
             'first_seen_unavailable' => ['Retention needs compacted data', 'Run php artisan astrolab:compact, then open this page again.'],
+            'newer_engine_required' => ['This needs a newer engine', 'Update the engine binary, and restart php artisan astrolab:daemon if it runs. php artisan astrolab:doctor shows the version in use.'],
+            'field_not_allowed' => ['This source does not let that field out', 'Its queryable list in config/astrolab.php leaves it out. Clear that filter.'],
             'too_busy' => ['The engine is busy', 'Wait a moment and reload.'],
             default => ['The engine refused this', 'Check the query in the report. The code below says why.'],
         };
