@@ -38,7 +38,7 @@ use crate::{
     },
     config::SourceConfig,
     error::IoKind,
-    limits::runtime::Budget,
+    limits::runtime::{Budget, Watch, Watched},
     parsers::{LineParser, ParseStats, ndjson::NdjsonParser, nginx::NarrowNginx, text_line},
     paths::{RefusalObserver, SourceDir, refusal_observer, with_refusal_observer},
     spec::{Ident, Query},
@@ -50,7 +50,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::{Read, Seek, SeekFrom},
-    sync::{Arc, mpsc},
+    sync::{Arc, Condvar, Mutex, mpsc},
 };
 
 /// The selected records handed to an analysis at a time.
@@ -68,6 +68,8 @@ const LANE_BYTES: u64 = 4 * 1024 * 1024;
 /// Tasks the reading thread may be ahead of the one the query's thread hands out next. It is
 /// deep enough for the parts it brings into the file cache to stay ahead of their decoding.
 const READ_AHEAD: usize = 8;
+/// The bytes of lines the reading thread may be ahead with; covered by its [`LANE_BYTES`].
+const READ_BYTES: u64 = 2 * 1024 * 1024;
 /// A task of lines no longer than this is covered by its thread's reservation.
 const SHORT_LINES: usize = 2 * CHUNK_BYTES;
 /// The columns every event has besides its properties.
@@ -769,13 +771,16 @@ fn too_long(stats: &mut ParseStats) {
 
 /// A raw file cut into runs of whole lines.
 struct Lines {
-    file: File,
+    /// Looks at the deadline and the token on every read: see [`Watched`].
+    file: Watched<File>,
     max: usize,
     target: usize,
     held: Vec<u8>,
     /// Inside a line that was too long: what follows is thrown away up to its end.
     discarding: bool,
     done: bool,
+    /// The bytes at the start of `held` known to have no newline.
+    searched: usize,
 }
 impl Lines {
     /// The next run, or `None` for a discarded over-long line, then nothing.
@@ -794,17 +799,24 @@ impl Lines {
                 }
             } else {
                 if self.held.len() >= self.target || self.done {
-                    if let Some(at) = memchr::memrchr(b'\n', &self.held) {
-                        let rest = self.held.split_off(at + 1);
-                        return Ok(Some(Some(std::mem::replace(&mut self.held, rest))));
+                    // Only what is new: searching a long line again after every read would
+                    // cost the square of its length.
+                    if let Some(at) = memchr::memrchr(b'\n', &self.held[self.searched..]) {
+                        let rest = self.held.split_off(self.searched + at + 1);
+                        self.searched = 0;
+                        let run = std::mem::replace(&mut self.held, rest);
+                        return Ok(Some(Some(fitted(run))));
                     }
+                    self.searched = self.held.len();
                     if self.done {
+                        self.searched = 0;
                         let last = std::mem::take(&mut self.held);
-                        return Ok((!last.is_empty()).then_some(Some(last)));
+                        return Ok((!last.is_empty()).then(|| Some(fitted(last))));
                     }
                     // One unterminated line: over the cap it is streamed away.
                     if self.held.len() > self.max {
                         self.held = Vec::new();
+                        self.searched = 0;
                         self.discarding = true;
                         continue;
                     }
@@ -817,9 +829,78 @@ impl Lines {
     }
 }
 
+/// A long line's buffer has grown by doubling; what is handed on holds no more than it has.
+fn fitted(mut run: Vec<u8>) -> Vec<u8> {
+    if run.capacity() > run.len() + run.len() / 4 {
+        run.shrink_to_fit();
+    }
+    run
+}
+
+/// The bytes of raw lines the reading thread has handed on and the query's thread has not yet
+/// reserved. The reading thread waits while they would come to more than [`READ_BYTES`].
+#[derive(Default)]
+struct ReadCredit {
+    /// (bytes held, the query has ended)
+    state: Mutex<(u64, bool)>,
+    freed: Condvar,
+}
+impl ReadCredit {
+    fn locked(&self) -> std::sync::MutexGuard<'_, (u64, bool)> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Waits for room for `bytes`; a run of lines larger than the whole bound is let through
+    /// alone. `false` when the query has ended.
+    fn take(&self, bytes: u64) -> bool {
+        let mut state = self.locked();
+        while !state.1 && state.0 > 0 && state.0.saturating_add(bytes) > READ_BYTES {
+            state = self
+                .freed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        state.0 = state.0.saturating_add(bytes);
+        !state.1
+    }
+    fn give(&self, bytes: u64) {
+        self.locked().0 -= bytes;
+        self.freed.notify_one();
+    }
+}
+
+/// Stops the reading thread however the query's thread leaves the scan.
+struct EndReading<'a>(&'a ReadCredit, Watch);
+impl Drop for EndReading<'_> {
+    fn drop(&mut self) {
+        self.0.locked().1 = true;
+        self.0.freed.notify_one();
+        self.1.end();
+    }
+}
+
+fn line_bytes(task: &Task<'_>) -> u64 {
+    match task {
+        Task::Lines(bytes, _) => bytes.capacity() as u64,
+        _ => 0,
+    }
+}
+
+/// What the reading thread can hold past [`READ_BYTES`] where `max_record_bytes` allows a long
+/// run of lines: one such run handed on and one in hand.
+fn long_lines(limits: &crate::limits::Limits) -> u64 {
+    if limits.max_record_bytes > SHORT_LINES as u64 {
+        limits.max_record_bytes.saturating_mul(2)
+    } else {
+        0
+    }
+}
+
 /// The tasks of a plan, in scan order. An error is the last task.
 struct Tasks<'a> {
     plan: &'a Plan,
+    watch: Watch,
     target: usize,
     partition: usize,
     file: usize,
@@ -830,9 +911,10 @@ struct Tasks<'a> {
     over: bool,
 }
 impl<'a> Tasks<'a> {
-    fn new(plan: &'a Plan, target: usize) -> Self {
+    fn new(plan: &'a Plan, target: usize, watch: Watch) -> Self {
         Self {
             plan,
+            watch,
             target,
             partition: 0,
             file: 0,
@@ -860,7 +942,11 @@ impl<'a> Tasks<'a> {
                     Ok(Some(None)) => return Some(Task::TooLong),
                     Ok(None) => self.lines = None,
                     Err(e) => {
-                        let error = self.io(&e);
+                        let error = if self.watch.stopped() {
+                            Error::Timeout
+                        } else {
+                            self.io(&e)
+                        };
                         self.ready.push_back(Task::Fail(error));
                         self.lines = None;
                     }
@@ -941,10 +1027,14 @@ impl<'a> Tasks<'a> {
                 .map_err(|e| self.io(&e))?;
         }
         let lines = Lines {
-            file: opened,
+            file: Watched {
+                inner: opened,
+                watch: self.watch.clone(),
+            },
             max: usize::try_from(plan.limits.max_record_bytes).unwrap_or(usize::MAX),
             target: self.target,
             held: Vec::new(),
+            searched: 0,
             discarding: false,
             done: false,
         };
@@ -1061,7 +1151,11 @@ fn workers(plan: &Plan, budget: &Budget) -> usize {
     });
     // Not under a memory limit the threads themselves would take a good part of.
     let room = budget.limits.max_memory_mb.saturating_mul(1024 * 1024) / 4;
-    if budget.exact || (wanted as u64).saturating_add(1).saturating_mul(LANE_BYTES) > room {
+    let ahead = (wanted as u64)
+        .saturating_add(1)
+        .saturating_mul(LANE_BYTES)
+        .saturating_add(long_lines(&budget.limits));
+    if budget.exact || ahead > room {
         1
     } else {
         wanted
@@ -1118,11 +1212,13 @@ fn serial(shape: &Shape<'_>, mut tasks: Tasks<'_>, fold: &mut Fold<'_, '_>) -> R
 fn parallel<'a>(
     shape: &Shape<'a>,
     tasks: impl Fn() -> Tasks<'a> + Sync,
+    watch: Watch,
     n: usize,
     queue: u64,
     fold: &mut Fold<'_, '_>,
 ) -> Result<(), Error> {
     let observer = refusal_observer();
+    let credit = &ReadCredit::default();
     std::thread::scope(|scope| {
         // Task `i` goes to thread `i % n`, so reading the threads in turn keeps the order.
         let mut lanes = Vec::new();
@@ -1157,8 +1253,8 @@ fn parallel<'a>(
                 while let Some(task) = tasks.next() {
                     let bytes = shape.input_bytes(&task);
                     read_ahead(&task);
-                    // Fails once the query has ended.
-                    if read.send((task, bytes)).is_err() {
+                    // Both fail once the query has ended.
+                    if !credit.take(line_bytes(&task)) || read.send((task, bytes)).is_err() {
                         break;
                     }
                 }
@@ -1168,6 +1264,8 @@ fn parallel<'a>(
             drop((lanes, ready_tasks));
             return serial(shape, tasks(), fold);
         }
+        // Dropped before the scope joins the threads, on every way out.
+        let _end = EndReading(credit, watch);
         let lost = || Error::EngineUnavailable;
         let (mut given, mut taken) = (0, 0);
         // What each task that is out has reserved, oldest first, and one that did not fit yet.
@@ -1187,6 +1285,8 @@ fn parallel<'a>(
                     waiting = Some((task, bytes));
                     break;
                 }
+                // It is reserved now, and no longer the reading thread's.
+                credit.give(line_bytes(&task));
                 lanes[given % lanes.len()]
                     .0
                     .send(task)
@@ -1225,12 +1325,13 @@ pub(super) fn run(
     let n = workers(plan, budget);
     // The last is the reading thread's.
     let queue = if n > 1 {
-        (n as u64 + 1) * LANE_BYTES
+        (n as u64 + 1) * LANE_BYTES + long_lines(&budget.limits)
     } else {
         0
     };
     budget.reserve(queue)?;
     budget.ahead = queue;
+    let watch = budget.watch();
     let mut fold = Fold {
         plan,
         names: Arc::clone(&shape.names),
@@ -1242,9 +1343,12 @@ pub(super) fn run(
         batch_rows: 0,
         batch_bytes: 0,
     };
-    let tasks = || Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES));
+    let tasks = {
+        let watch = watch.clone();
+        move || Tasks::new(plan, plan.chunk_bytes.unwrap_or(CHUNK_BYTES), watch.clone())
+    };
     if n > 1 {
-        parallel(&shape, tasks, n, queue, &mut fold)?;
+        parallel(&shape, tasks, watch, n, queue, &mut fold)?;
     } else {
         serial(&shape, tasks(), &mut fold)?;
     }

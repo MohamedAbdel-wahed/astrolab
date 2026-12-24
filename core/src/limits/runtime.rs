@@ -42,6 +42,43 @@ impl Drop for Permit {
     }
 }
 
+/// Whether there is still a query to work for.
+#[derive(Clone)]
+pub(crate) struct Watch {
+    start: Instant,
+    timeout_ms: u64,
+    token: CancellationToken,
+    ended: Arc<AtomicBool>,
+}
+impl Watch {
+    /// The query timed out, was cancelled, or has ended.
+    pub fn stopped(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+            || self.token.is_cancelled()
+            || self.start.elapsed().as_millis() >= u128::from(self.timeout_ms)
+    }
+    /// Says that the query has ended, to every clone.
+    pub fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A reader that stops being one when its query does: a line far over the limit is thrown away
+/// without a record ever coming of it, so the reads themselves have to look.
+pub(crate) struct Watched<R> {
+    pub inner: R,
+    pub watch: Watch,
+}
+impl<R: std::io::Read> std::io::Read for Watched<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.watch.stopped() {
+            // Not `Interrupted`, which readers retry.
+            return Err(std::io::Error::other("the query has ended"));
+        }
+        self.inner.read(buf)
+    }
+}
+
 pub(crate) struct Budget {
     pub limits: Limits,
     start: Instant,
@@ -85,6 +122,15 @@ impl Budget {
             return Err(Error::Timeout);
         }
         Ok(())
+    }
+    /// A view of this query's deadline and token for a thread, or a read, without the budget.
+    pub fn watch(&self) -> Watch {
+        Watch {
+            start: self.start,
+            timeout_ms: self.limits.timeout_ms,
+            token: self.token.clone(),
+            ended: Arc::default(),
+        }
     }
     pub fn elapsed_ms(&self) -> u64 {
         self.start

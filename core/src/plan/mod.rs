@@ -16,7 +16,7 @@ use crate::{
     },
     config::{Config, LogParser, SourceConfig},
     error::{IoKind, LimitName},
-    limits::{self, Limits},
+    limits::{self, Limits, runtime::Watched},
     parsers::{self, Line, LineParser, LineReader, MoneyPolicy, ParseStats},
     paths::SourceDir,
     result::EffectiveWindow,
@@ -799,10 +799,19 @@ fn read_raw(
         let offset = store.manifest.resume_offset_edges(writer, dt, &mut file)?;
         file.seek(SeekFrom::Start(offset)).map_err(io)?;
     }
-    let mut lines = LineReader::new(file, max_record_bytes);
+    let watch = into.budget().watch();
+    let mut lines = LineReader::new(Watched { inner: file, watch }, max_record_bytes);
     loop {
         into.budget().check()?;
-        match lines.next_line().map_err(io)? {
+        let line = match lines.next_line() {
+            Ok(line) => line,
+            Err(error) => {
+                // A read stopped by the deadline or the token is a timeout.
+                into.budget().check()?;
+                return Err(io(error));
+            }
+        };
+        match line {
             None => return Ok(()),
             Some(Line::TooLong) => {
                 into.stats().skipped_lines += 1;
