@@ -1,0 +1,1142 @@
+//! Reading log entries (`docs/log-entries.md`): the engine reads, filters, masks and pages the
+//! files of a log source, newest first, for a viewer.
+//!
+//! A file is read backwards, one [`Blocks`] per file, and the files are merged by time. A record of
+//! the `laravel` parser runs from a line with a header to the next such line; for the others a line
+//! is a record. An entry and a cursor name a file by its inode and a place in it, so they stay
+//! good across appends and renames.
+mod mask;
+mod read;
+mod shape;
+
+use crate::{
+    Error,
+    config::{Config, LogParser, SourceConfig},
+    error::{LimitName, SpecIssue},
+    limits::{
+        CancellationToken,
+        runtime::{Budget, Permit},
+    },
+    parsers::{
+        LineParser, MoneyPolicy, ParseStats,
+        jsonl::{JsonlFieldMap, JsonlParser},
+        laravel::LaravelParser,
+        nginx::{COMBINED_REQUEST_TIME, NginxParser},
+    },
+    paths::SourceDir,
+    spec::Ident,
+    timestamp::Timestamp,
+};
+use read::{BLOCK, Blocks, Meter, Stop};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use shape::{Allow, Format, Parsed};
+use std::collections::{BTreeMap, HashMap};
+
+/// The bytes one request may read.
+const LIST_SHARE: u64 = 64 * 1024 * 1024;
+const GROUPS_SHARE: u64 = 256 * 1024 * 1024;
+/// Entries may be this much out of order, and a file's time this much behind its last entry.
+const SLACK: i64 = 60_000_000;
+/// Characters of a message outside mode `entry`.
+const MESSAGE_CHARS: usize = 500;
+/// The longest header: a datetime, a channel and a level.
+const HEADER_BYTES: u64 = 256;
+const MAX_CURSOR_BYTES: usize = 16 * 1024;
+/// Members of an entry that only mode `entry` shows.
+const DETAILS: [&str; 8] = [
+    "context",
+    "trace",
+    "exception",
+    "target",
+    "protocol",
+    "referer",
+    "user_agent",
+    "user",
+];
+/// Endings of compressed files, which are not read.
+const COMPRESSED: [&str; 4] = [".gz", ".bz2", ".xz", ".zst"];
+
+/// The answer to one request.
+#[derive(Debug, Serialize)]
+pub struct Answer {
+    /// The source asked about.
+    pub source: String,
+    /// `laravel`, `nginx` or `jsonl`.
+    pub parser: &'static str,
+    /// Modes `list` and `entry`, newest first.
+    pub entries: Vec<Value>,
+    /// Mode `groups`, the most recent first.
+    pub groups: Vec<Value>,
+    /// How to go on, or `None` when there is nothing older.
+    pub next: Option<String>,
+    /// `false` when the request stopped after reading its share of bytes.
+    pub complete: bool,
+    /// The oldest time looked at.
+    pub reached: Option<Timestamp>,
+    /// Lines that belong to no entry.
+    pub unreadable_lines: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    source: String,
+    mode: Option<String>,
+    id: Option<String>,
+    from: Option<Timestamp>,
+    to: Option<Timestamp>,
+    levels: Option<Vec<String>>,
+    status_min: Option<u64>,
+    status_max: Option<u64>,
+    path: Option<String>,
+    min_seconds: Option<f64>,
+    search: Option<String>,
+    limit: Option<u64>,
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    List,
+    Groups,
+    Entry,
+}
+
+fn invalid(issue: SpecIssue) -> Error {
+    Error::SpecInvalid { issue }
+}
+
+/// Parses the payload and checks every value by hand.
+fn request(bytes: &[u8], config: &Config) -> Result<(Request, Mode), Error> {
+    let ceiling = config.limits.max_spec_bytes;
+    if bytes.len() as u64 > ceiling {
+        return Err(Error::LimitExceeded {
+            limit: LimitName::MaxSpecBytes,
+            value: ceiling,
+        });
+    }
+    // An array would also deserialise.
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return Err(invalid(SpecIssue::Shape));
+    }
+    let r: Request = serde_json::from_slice(bytes).map_err(|_| invalid(SpecIssue::Shape))?;
+    let mode = match r.mode.as_deref() {
+        None | Some("list") => Mode::List,
+        Some("groups") => Mode::Groups,
+        Some("entry") => Mode::Entry,
+        Some(_) => return Err(invalid(SpecIssue::Shape)),
+    };
+    let sized =
+        |s: &Option<String>, max: usize| s.as_ref().is_none_or(|s| !s.is_empty() && s.len() <= max);
+    let status = |s: Option<u64>| s.is_none_or(|s| (100..=599).contains(&s));
+    let ok = r.id.is_some() == (mode == Mode::Entry)
+        && sized(&r.id, 64)
+        && sized(&r.path, 512)
+        && sized(&r.search, 200)
+        && r.cursor.is_none() | (mode == Mode::List)
+        && r.levels.as_ref().is_none_or(|l| {
+            (1..=16).contains(&l.len()) && l.iter().all(|n| !n.is_empty() && n.len() <= 64)
+        })
+        && status(r.status_min)
+        && status(r.status_max)
+        && r.min_seconds.is_none_or(|s| s.is_finite() && s >= 0.0)
+        && r.limit.is_none_or(|l| (1..=200).contains(&l));
+    if !ok {
+        return Err(invalid(SpecIssue::Shape));
+    }
+    if let (Some(from), Some(to)) = (r.from, r.to)
+        && from.micros() > to.micros()
+    {
+        return Err(invalid(SpecIssue::TimeRange));
+    }
+    Ok((r, mode))
+}
+
+/// Where reading stands in one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    /// Records that start before this are still to be read; 0 when the file is finished.
+    at: u64,
+    /// No record starts from here to `at`.
+    low: u64,
+    /// The file is new since the first page: what is newer than the last entry given is left out.
+    new: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Cursor {
+    /// The time of the last entry looked at.
+    time: Option<i64>,
+    places: BTreeMap<u64, Place>,
+}
+impl Cursor {
+    /// `1_<time>_<inode>.<at>.<low>[.n]_<finished inode>...`
+    fn write(&self) -> String {
+        let mut out = String::from("1_");
+        if let Some(time) = self.time {
+            out.push_str(&time.to_string());
+        }
+        for (ino, p) in &self.places {
+            out.push_str(&match (p.at, p.new) {
+                (0, _) => format!("_{ino}"),
+                (at, false) => format!("_{ino}.{at}.{}", p.low),
+                (at, true) => format!("_{ino}.{at}.{}.n", p.low),
+            });
+        }
+        out
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let number = |s: &str| {
+            s.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| s.parse::<u64>().ok())?
+        };
+        if text.len() > MAX_CURSOR_BYTES {
+            return None;
+        }
+        let mut parts = text.split('_');
+        if parts.next()? != "1" {
+            return None;
+        }
+        let time = match parts.next()? {
+            "" => None,
+            t => Some(t.parse().ok()?),
+        };
+        let mut places = BTreeMap::new();
+        for part in parts {
+            let fields: Vec<&str> = part.split('.').collect();
+            let (ino, place) = match fields.as_slice() {
+                [ino] => (ino, (0, 0, false)),
+                [ino, at, low] => (ino, (number(at)?, number(low)?, false)),
+                [ino, at, low, "n"] => (ino, (number(at)?, number(low)?, true)),
+                _ => return None,
+            };
+            let (at, low, new) = place;
+            if low > at
+                || places
+                    .insert(number(ino)?, Place { at, low, new })
+                    .is_some()
+            {
+                return None;
+            }
+        }
+        Some(Self { time, places })
+    }
+}
+
+/// A file of the source, as the listing found it.
+struct Listed {
+    name: String,
+    ino: u64,
+    /// Microseconds.
+    changed: i64,
+    len: u64,
+}
+
+fn identity(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::MetadataExt::ino(meta)
+    }
+    // No source directory opens on other platforms.
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        0
+    }
+}
+
+/// Why the listing is out of date.
+enum Trouble {
+    /// A file was renamed or removed after it was listed: look again.
+    Moved,
+    Fail(Error),
+}
+impl From<Error> for Trouble {
+    fn from(error: Error) -> Self {
+        Self::Fail(error)
+    }
+}
+
+fn open(dir: &SourceDir, listed: &Listed, meter: &Meter) -> Result<Blocks, Trouble> {
+    let file = match dir.open_file(&listed.name) {
+        Ok(file) => file.into_file(),
+        Err(Error::IoError {
+            kind: crate::error::IoKind::NotFound,
+            ..
+        }) => return Err(Trouble::Moved),
+        Err(e) => return Err(e.into()),
+    };
+    let meta = file.metadata().map_err(|e| meter.io(&e))?;
+    if identity(&meta) != listed.ino {
+        return Err(Trouble::Moved);
+    }
+    Ok(Blocks::new(file, listed.len.min(meta.len())))
+}
+
+/// The files of the source, the most recently changed first.
+fn list(dir: &SourceDir, config: &Config, meter: &Meter) -> Result<Vec<Listed>, Error> {
+    let names = dir.list()?;
+    let most = config.limits.max_partitions_scanned;
+    if names.len() as u64 > most {
+        return Err(Error::LimitExceeded {
+            limit: LimitName::MaxPartitionsScanned,
+            value: most,
+        });
+    }
+    let mut files = Vec::new();
+    for name in names {
+        if COMPRESSED.iter().any(|end| name.ends_with(end)) {
+            continue;
+        }
+        meter.budget.check()?;
+        let file = match dir.open_file(&name) {
+            Ok(file) => file.into_file(),
+            Err(Error::IoError {
+                kind: crate::error::IoKind::NotFound,
+                ..
+            }) => continue,
+            Err(e) => return Err(e),
+        };
+        let meta = file.metadata().map_err(|e| meter.io(&e))?;
+        let changed = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_micros()).ok())
+            .unwrap_or(i64::MAX);
+        files.push(Listed {
+            name,
+            ino: identity(&meta),
+            changed,
+            len: meta.len(),
+        });
+    }
+    files.sort_by(|a, b| b.changed.cmp(&a.changed).then(b.ino.cmp(&a.ino)));
+    Ok(files)
+}
+
+/// A record found and not yet used.
+struct Head {
+    start: u64,
+    ts: Timestamp,
+    /// The record was longer than `max_record_bytes`.
+    cut: bool,
+    data: Vec<u8>,
+    parsed: Parsed,
+}
+
+/// Up to `max` bytes of the record in `start..end`, without its line end, and whether it is longer.
+fn record(
+    blocks: &mut Blocks,
+    start: u64,
+    end: u64,
+    max: u64,
+    meter: &Meter,
+) -> Result<(Vec<u8>, bool), Error> {
+    // Two more than the limit: a line end is not part of the record.
+    let take = (end - start).min(max.saturating_add(2));
+    let mut data = blocks.bytes(start, take, meter)?;
+    while matches!(data.last(), Some(b'\n' | b'\r')) {
+        data.pop();
+    }
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let cut = data.len() > max || end - start > take;
+    data.truncate(max);
+    Ok((data, cut))
+}
+
+/// The header of a Laravel record at `start`, if that line has one.
+fn header_time(parser: &LaravelParser, line: &[u8]) -> Option<Timestamp> {
+    let line = line.split(|&b| b == b'\n').next()?;
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let text = match std::str::from_utf8(line) {
+        Ok(text) => text,
+        Err(e) => std::str::from_utf8(line.get(..e.valid_up_to())?).ok()?,
+    };
+    Some(parser.header(text)?.ts)
+}
+
+/// Reads the record in `start..end`; `None` for a line that is no entry.
+fn parse(
+    format: &Format,
+    blocks: &mut Blocks,
+    start: u64,
+    end: u64,
+    max: u64,
+    meter: &Meter,
+) -> Result<Option<Head>, Error> {
+    let (data, cut) = record(blocks, start, end, max, meter)?;
+    let mut stats = ParseStats::default();
+    let (ts, parsed) = match format {
+        Format::Laravel(parser) => {
+            let text = String::from_utf8_lossy(&data);
+            let text = text.replace("\r\n", "\n");
+            let Some(head) = parser.header(&text) else {
+                return Ok(None);
+            };
+            let parsed = Parsed::Laravel {
+                channel: head.channel.to_owned(),
+                level: head.level.to_owned(),
+                body: text.get(head.body..).unwrap_or("").to_owned(),
+            };
+            (head.ts, parsed)
+        }
+        // A line cut short is another line: it is not read at all.
+        _ if cut => return Ok(None),
+        Format::Nginx(parser) => match parser.parse_line(&data, &mut stats)? {
+            Some(r) => (r.time_local, Parsed::Nginx(Box::new(r))),
+            None => return Ok(None),
+        },
+        Format::Jsonl(parser) => match parser.parse_line(&data, &mut stats)? {
+            Some(r) => (r.ts, Parsed::Json(Box::new(r))),
+            None => return Ok(None),
+        },
+    };
+    Ok(Some(Head {
+        start,
+        ts,
+        cut,
+        data,
+        parsed,
+    }))
+}
+
+/// A file being read.
+struct Open {
+    ino: u64,
+    blocks: Blocks,
+    place: Place,
+    head: Option<Head>,
+    /// Lines passed that wait for the header above them.
+    loose: u64,
+}
+impl Open {
+    /// Finds the next record going backwards, unless there is one already.
+    fn advance(
+        &mut self,
+        format: &Format,
+        max: u64,
+        meter: &mut Meter,
+        unreadable: &mut u64,
+    ) -> Result<(), Stop> {
+        while self.head.is_none() && self.place.at > 0 {
+            if self.place.low == 0 {
+                *unreadable += std::mem::take(&mut self.loose);
+                self.place.at = 0;
+                break;
+            }
+            let start = self.blocks.line_start_before(&mut self.place.low, meter)?;
+            if let Format::Laravel(parser) = format {
+                let line = self.blocks.bytes(start, HEADER_BYTES, meter)?;
+                if header_time(parser, &line).is_none() {
+                    self.loose += 1;
+                    continue;
+                }
+            }
+            match parse(format, &mut self.blocks, start, self.place.at, max, meter)? {
+                Some(head) => {
+                    meter.budget.reserve(head.data.len() as u64)?;
+                    self.loose = 0;
+                    self.head = Some(head);
+                }
+                None => {
+                    *unreadable += 1;
+                    self.place.at = start;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the record found: what is left ends where it starts.
+    fn take(&mut self, meter: &mut Meter) -> Option<Head> {
+        let head = self.head.take()?;
+        meter.budget.release(head.data.len() as u64);
+        self.place.at = head.start;
+        self.place.low = head.start;
+        Some(head)
+    }
+
+    fn saved(&self) -> Place {
+        let mut place = self.place;
+        if let Some(head) = &self.head {
+            // The next search finds this record again, at once.
+            place.low = head.start + 1;
+        }
+        place
+    }
+
+    /// Moves `place` down to the first record at or after `bound`, by halving.
+    fn seek(&mut self, format: &Format, bound: i64, meter: &mut Meter) -> Result<(), Stop> {
+        let mut low = 0;
+        while self.place.at - low > BLOCK {
+            let mid = low + (self.place.at - low) / 2;
+            let mut search = mid + 1;
+            // The record that holds `mid`.
+            let found = loop {
+                if search == 0 {
+                    break None;
+                }
+                let start = self.blocks.line_start_before(&mut search, meter)?;
+                let line = self
+                    .blocks
+                    .bytes(start, BLOCK.min(mid - low + BLOCK), meter)?;
+                let time = match format {
+                    Format::Laravel(parser) => header_time(parser, &line),
+                    _ => {
+                        let line = line.split(|&b| b == b'\n').next().unwrap_or(&[]);
+                        let line = line.strip_suffix(b"\r").unwrap_or(line);
+                        let mut stats = ParseStats::default();
+                        match format {
+                            Format::Nginx(p) => {
+                                p.parse_line(line, &mut stats)?.map(|r| r.time_local)
+                            }
+                            Format::Jsonl(p) => p.parse_line(line, &mut stats)?.map(|r| r.ts),
+                            Format::Laravel(_) => None,
+                        }
+                    }
+                };
+                if let Some(time) = time {
+                    break Some((start, time));
+                }
+                // Below `low` every record is older than the bound already.
+                if start <= low {
+                    break None;
+                }
+            };
+            match found {
+                Some((start, time)) if time.micros() >= bound => {
+                    self.place.at = start;
+                    self.place.low = start;
+                }
+                _ => low = mid,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a request asks of each entry.
+struct Filter<'a> {
+    allow: Allow<'a>,
+    request: &'a Request,
+    /// The needle in lower case, and whether the raw record can rule it out.
+    search: Option<(String, bool)>,
+}
+impl Filter<'_> {
+    /// The entry's fields if it passes, without the time, which the caller checked.
+    fn pass(&self, head: &Head) -> Option<Map<String, Value>> {
+        let r = self.request;
+        if let Some(levels) = &r.levels {
+            let level = head.parsed.level()?;
+            if !levels.iter().any(|l| l.eq_ignore_ascii_case(level)) {
+                return None;
+            }
+        }
+        if let Some((needle, true)) = &self.search
+            && memchr::memmem::find(&head.data.to_ascii_lowercase(), needle.as_bytes()).is_none()
+        {
+            return None;
+        }
+        let fields = shape::fields(&head.parsed, &self.allow);
+        let status = fields.get("status").and_then(Value::as_u64);
+        if r.status_min.is_some_and(|m| status.is_none_or(|s| s < m))
+            || r.status_max.is_some_and(|m| status.is_none_or(|s| s > m))
+        {
+            return None;
+        }
+        if let Some(part) = &r.path
+            && !fields
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.contains(part.as_str()))
+        {
+            return None;
+        }
+        if let Some(least) = r.min_seconds
+            && fields
+                .get("seconds")
+                .and_then(Value::as_f64)
+                .is_none_or(|s| s < least)
+        {
+            return None;
+        }
+        if let Some((needle, _)) = &self.search
+            && !shape::shows(&fields, needle)
+        {
+            return None;
+        }
+        Some(fields)
+    }
+}
+
+/// Cuts a message to its first characters; says whether it did.
+fn shorten(value: &mut Value) -> bool {
+    if let Value::String(s) = value
+        && let Some((at, _)) = s.char_indices().nth(MESSAGE_CHARS)
+    {
+        s.truncate(at);
+        return true;
+    }
+    false
+}
+
+/// An entry as it is sent.
+fn entry(
+    ino: u64,
+    head: &Head,
+    mut fields: Map<String, Value>,
+    whole: bool,
+    allow: &Allow<'_>,
+    nginx: bool,
+) -> Value {
+    fields.insert("id".into(), format!("{ino}-{}", head.start).into());
+    if allow.has(if nginx { "time_local" } else { "ts" }) {
+        fields.insert("ts".into(), head.ts.to_string().into());
+    }
+    if !whole {
+        let mut more = head.cut;
+        for name in DETAILS {
+            let detail = fields.remove(name);
+            more |=
+                detail.is_some_and(|d| !d.is_null() && d.as_array().is_none_or(|a| !a.is_empty()));
+        }
+        if let Some(message) = fields.get_mut("message") {
+            more |= shorten(message);
+        }
+        if !nginx {
+            fields.insert("truncated".into(), more.into());
+        }
+    } else if !nginx {
+        fields.insert("truncated".into(), head.cut.into());
+    }
+    Value::Object(fields)
+}
+
+struct Group {
+    members: Map<String, Value>,
+    count: u64,
+    first: Timestamp,
+    last: Timestamp,
+}
+
+#[derive(Default)]
+struct Groups {
+    by_kind: HashMap<String, usize>,
+    all: Vec<Group>,
+}
+impl Groups {
+    fn add(
+        &mut self,
+        ino: u64,
+        head: &Head,
+        mut fields: Map<String, Value>,
+        meter: &mut Meter,
+    ) -> Result<(), Error> {
+        let nginx = matches!(head.parsed, Parsed::Nginx(_));
+        let shared: &[&str] = if nginx {
+            &["status", "method", "endpoint"]
+        } else {
+            &["level", "channel"]
+        };
+        let mut key: Vec<Value> = shared.iter().map(|m| json!(fields.get(*m))).collect();
+        if let Some(message) = fields.get("message").and_then(Value::as_str) {
+            key.push(shape::kind_of(message).into());
+        }
+        let key = Value::Array(key).to_string();
+        if let Some(group) = self.by_kind.get(&key).and_then(|&i| self.all.get_mut(i)) {
+            group.count += 1;
+            group.first = if head.ts.micros() < group.first.micros() {
+                head.ts
+            } else {
+                group.first
+            };
+            return Ok(());
+        }
+        meter.budget.groups(self.all.len() + 1)?;
+        fields.retain(|m, _| shared.contains(&m.as_str()) || m == "message");
+        if let Some(message) = fields.get_mut("message") {
+            shorten(message);
+        }
+        fields.insert("id".into(), format!("{ino}-{}", head.start).into());
+        // The key, the message of 500 characters and the containers around them.
+        meter.budget.reserve(2 * key.len() as u64 + 4096)?;
+        self.by_kind.insert(key, self.all.len());
+        self.all.push(Group {
+            members: fields,
+            count: 1,
+            first: head.ts,
+            last: head.ts,
+        });
+        Ok(())
+    }
+
+    fn finish(mut self, limit: usize, timed: bool) -> Vec<Value> {
+        self.all.sort_by_key(|g| std::cmp::Reverse(g.last.micros()));
+        self.all
+            .into_iter()
+            .take(limit)
+            .map(|g| {
+                let mut members = g.members;
+                members.insert("count".into(), g.count.into());
+                if timed {
+                    members.insert("first".into(), g.first.to_string().into());
+                    members.insert("last".into(), g.last.to_string().into());
+                }
+                Value::Object(members)
+            })
+            .collect()
+    }
+}
+
+/// Everything a request needs that does not change while it reads.
+struct Query<'a> {
+    format: Format,
+    filter: Filter<'a>,
+    request: &'a Request,
+    mode: Mode,
+    limit: usize,
+    max_record: u64,
+}
+
+/// Lists, groups or one entry, newest first.
+fn gather(
+    query: &Query<'_>,
+    dir: &SourceDir,
+    files: &[Listed],
+    cursor: &Cursor,
+    meter: &mut Meter,
+    answer: &mut Answer,
+) -> Result<(), Trouble> {
+    let r = query.request;
+    let format = &query.format;
+    let from = r.from.map(|t| t.micros());
+    let floor = from.map(|f| f.saturating_sub(SLACK));
+    let to = r.to.map(|t| t.micros());
+    let mut opened: Vec<Open> = Vec::new();
+    let mut waiting: Vec<&Listed> = Vec::new();
+    let mut seen_inodes = std::collections::BTreeSet::new();
+    for listed in files {
+        if !seen_inodes.insert(listed.ino) {
+            continue;
+        }
+        match cursor.places.get(&listed.ino) {
+            Some(&saved) => {
+                let blocks = open(dir, listed, meter)?;
+                // A file that became shorter is not the one the cursor knows.
+                let place = if saved.at > blocks.len {
+                    Place {
+                        at: 0,
+                        low: 0,
+                        new: false,
+                    }
+                } else {
+                    saved
+                };
+                meter.budget.reserve(BLOCK)?;
+                opened.push(Open {
+                    ino: listed.ino,
+                    blocks,
+                    place,
+                    head: None,
+                    loose: 0,
+                });
+            }
+            None if floor.is_none_or(|f| listed.changed >= f) => waiting.push(listed),
+            None => {}
+        }
+    }
+    let mut waiting = waiting.into_iter().peekable();
+    let mut time = cursor.time;
+    let mut reached: Option<Timestamp> = None;
+    let mut groups = Groups::default();
+    let mut seen = 0u64;
+    let mut full = false;
+    let mut outcome = || -> Result<bool, Trouble> {
+        loop {
+            meter.budget.check()?;
+            for file in &mut opened {
+                match file.advance(
+                    format,
+                    query.max_record,
+                    meter,
+                    &mut answer.unreadable_lines,
+                ) {
+                    Ok(()) => {}
+                    Err(Stop::Share) => return Ok(false),
+                    Err(Stop::Fail(e)) => return Err(e.into()),
+                }
+            }
+            let best = opened
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| f.head.as_ref().map(|h| (h.ts.micros(), f.ino, i)))
+                .max();
+            // A file not opened yet may hold something newer than the best record.
+            let next = waiting
+                .next_if(|l| best.is_none_or(|(ts, _, _)| l.changed.saturating_add(SLACK) >= ts));
+            if let Some(listed) = next {
+                let blocks = open(dir, listed, meter)?;
+                meter.budget.reserve(BLOCK)?;
+                let len = blocks.len;
+                let mut file = Open {
+                    ino: listed.ino,
+                    blocks,
+                    place: Place {
+                        at: len,
+                        low: len,
+                        new: cursor.time.is_some(),
+                    },
+                    head: None,
+                    loose: 0,
+                };
+                let sought = match to {
+                    Some(to) => file.seek(format, to.saturating_add(SLACK), meter),
+                    None => Ok(()),
+                };
+                opened.push(file);
+                match sought {
+                    Ok(()) => continue,
+                    Err(Stop::Share) => return Ok(false),
+                    Err(Stop::Fail(e)) => return Err(e.into()),
+                }
+            }
+            let Some((ts, ino, index)) = best else {
+                return Ok(true);
+            };
+            let Some(file) = opened.get_mut(index) else {
+                return Ok(true);
+            };
+            if file.place.new {
+                if cursor.time.is_some_and(|t| ts > t) {
+                    file.take(meter);
+                    continue;
+                }
+                file.place.new = false;
+            }
+            seen += 1;
+            meter.budget.rows(seen)?;
+            let Some(head) = file.head.as_ref() else {
+                return Ok(true);
+            };
+            if reached.is_none_or(|old| ts < old.micros()) {
+                reached = Some(head.ts);
+            }
+            if floor.is_some_and(|f| ts < f) {
+                file.take(meter);
+                file.place = Place {
+                    at: 0,
+                    low: 0,
+                    new: false,
+                };
+                continue;
+            }
+            let wanted = from.is_none_or(|f| ts >= f) && to.is_none_or(|t| ts < t);
+            if let Some(fields) = wanted.then(|| query.filter.pass(head)).flatten() {
+                if query.mode == Mode::Groups {
+                    groups.add(ino, head, fields, meter)?;
+                } else if answer.entries.len() == query.limit {
+                    // One more than the page: there is something older.
+                    full = true;
+                    return Ok(true);
+                } else {
+                    let nginx = matches!(format, Format::Nginx(_));
+                    let value = entry(ino, head, fields, false, &query.filter.allow, nginx);
+                    meter
+                        .budget
+                        .reserve(2 * head.data.len().min(4096) as u64 + 1024)?;
+                    answer.entries.push(value);
+                }
+            }
+            file.take(meter);
+            time = Some(ts);
+        }
+    };
+    let ended = outcome()?;
+    answer.reached = reached;
+    let filled = query.mode == Mode::List && answer.entries.len() == query.limit;
+    answer.complete = ended || filled;
+    if query.mode == Mode::List && (full || !ended) {
+        let cursor = Cursor {
+            time,
+            places: opened.iter().map(|f| (f.ino, f.saved())).collect(),
+        }
+        .write();
+        if cursor.len() > MAX_CURSOR_BYTES {
+            return Err(Error::LimitExceeded {
+                limit: LimitName::MaxPartitionsScanned,
+                value: opened.len() as u64,
+            }
+            .into());
+        }
+        answer.next = Some(cursor);
+    }
+    if query.mode == Mode::Groups {
+        let nginx = matches!(format, Format::Nginx(_));
+        let timed = query
+            .filter
+            .allow
+            .has(if nginx { "time_local" } else { "ts" });
+        answer.groups = groups.finish(query.limit, timed);
+    }
+    Ok(())
+}
+
+/// The one entry an id names, if it is still there.
+fn one(
+    query: &Query<'_>,
+    dir: &SourceDir,
+    files: &[Listed],
+    meter: &mut Meter,
+    answer: &mut Answer,
+) -> Result<(), Trouble> {
+    let number = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<u64>().ok())?
+    };
+    let id = query.request.id.as_deref().unwrap_or("");
+    let Some((Some(ino), Some(start))) = id.split_once('-').map(|(i, s)| (number(i), number(s)))
+    else {
+        return Ok(());
+    };
+    let Some(listed) = files.iter().find(|f| f.ino == ino) else {
+        return Ok(());
+    };
+    let mut blocks = open(dir, listed, meter)?;
+    if start >= blocks.len || (start > 0 && blocks.bytes(start - 1, 1, meter)? != b"\n") {
+        return Ok(());
+    }
+    // As much as an entry can show, and a header beyond it.
+    let window = blocks.bytes(start, query.max_record.saturating_add(HEADER_BYTES), meter)?;
+    let laravel = match &query.format {
+        Format::Laravel(parser) => Some(parser),
+        _ => None,
+    };
+    let end = memchr::memchr_iter(b'\n', &window)
+        .find(|&at| {
+            laravel.is_none_or(|p| header_time(p, window.get(at + 1..).unwrap_or(&[])).is_some())
+        })
+        .map_or_else(
+            || {
+                if start + window.len() as u64 >= blocks.len {
+                    blocks.len
+                } else {
+                    // Longer than what is shown: any end beyond says so.
+                    blocks
+                        .len
+                        .min(start.saturating_add(query.max_record).saturating_add(3))
+                }
+            },
+            |at| start + at as u64 + 1,
+        );
+    let Some(head) = parse(
+        &query.format,
+        &mut blocks,
+        start,
+        end,
+        query.max_record,
+        meter,
+    )?
+    else {
+        return Ok(());
+    };
+    let allow = &query.filter.allow;
+    let nginx = matches!(query.format, Format::Nginx(_));
+    let fields = shape::fields(&head.parsed, allow);
+    answer.reached = Some(head.ts);
+    answer
+        .entries
+        .push(entry(ino, &head, fields, true, allow, nginx));
+    Ok(())
+}
+
+/// Answers one `entries` request, whose payload is `request_bytes`.
+pub fn run(
+    request_bytes: &[u8],
+    config: &Config,
+    token: &CancellationToken,
+) -> Result<Answer, Error> {
+    run_sharing(request_bytes, config, token, None)
+}
+
+/// Test seam: [`run`] with another share of bytes than the mode's.
+#[doc(hidden)]
+pub fn run_sharing(
+    request_bytes: &[u8],
+    config: &Config,
+    token: &CancellationToken,
+    share: Option<u64>,
+) -> Result<Answer, Error> {
+    let _permit = Permit::acquire(config.limits.max_concurrent_queries)?;
+    let budget = Budget::new(config.limits.clone(), token.clone());
+    let (r, mode) = request(request_bytes, config)?;
+    let name = Ident::new(&r.source)?;
+    let Some(
+        source @ SourceConfig::Logs {
+            parser,
+            log_format,
+            endpoint_rules,
+            unmatched_endpoint,
+            field_map,
+            queryable,
+            ..
+        },
+    ) = config.sources.get(&name)
+    else {
+        return Err(Error::SourceUnknown { source: name });
+    };
+    let format = match parser {
+        LogParser::Laravel => Format::Laravel(LaravelParser::from_source(source)?),
+        LogParser::NginxCombinedRequestTime => Format::Nginx(Box::new(NginxParser::with_format(
+            log_format.as_deref().unwrap_or(COMBINED_REQUEST_TIME),
+            endpoint_rules.clone(),
+            *unmatched_endpoint,
+        )?)),
+        LogParser::Jsonl => {
+            let map = match field_map {
+                Some(m) => JsonlFieldMap::new(&m.ts, &m.level, &m.channel, &m.message, "context")?,
+                None => JsonlFieldMap::default(),
+            };
+            // A viewer shows money as the log wrote it: the money policy is for reports.
+            Format::Jsonl(Box::new(JsonlParser::new(map, MoneyPolicy::none())))
+        }
+    };
+    let nginx = matches!(format, Format::Nginx(_));
+    let web = r.status_min.is_some()
+        || r.status_max.is_some()
+        || r.path.is_some()
+        || r.min_seconds.is_some();
+    if (nginx && r.levels.is_some()) || (!nginx && web) {
+        return Err(invalid(SpecIssue::SourceQueryMismatch));
+    }
+    let allow = Allow(queryable);
+    let time = if nginx { "time_local" } else { "ts" };
+    // A filter on a field that is not let out would tell what is in it.
+    for (asked, field) in [
+        (r.from.is_some() || r.to.is_some(), time),
+        (r.levels.is_some(), "level"),
+        (r.status_min.is_some() || r.status_max.is_some(), "status"),
+        (r.path.is_some(), "path"),
+        (r.min_seconds.is_some(), "request_time"),
+    ] {
+        if asked && !allow.has(field) {
+            return Err(Error::FieldNotAllowed {
+                field: Ident::new(field)?,
+            });
+        }
+    }
+    let search = r.search.as_ref().map(|s| {
+        let needle = s.to_ascii_lowercase();
+        let raw = shape::can_prefilter(&needle, &format, config, &r.source);
+        (needle, raw)
+    });
+    let limit = r.limit.unwrap_or(50);
+    let share = share.unwrap_or(if mode == Mode::Groups {
+        GROUPS_SHARE
+    } else {
+        LIST_SHARE
+    });
+    let cursor = match &r.cursor {
+        Some(text) => Cursor::read(text).ok_or_else(|| invalid(SpecIssue::Shape))?,
+        None => Cursor::default(),
+    };
+    let query = Query {
+        filter: Filter {
+            allow,
+            request: &r,
+            search,
+        },
+        request: &r,
+        mode,
+        limit: usize::try_from(limit).unwrap_or(200),
+        max_record: config.limits.max_record_bytes,
+        format,
+    };
+    let dir = SourceDir::open(config, &r.source)?;
+    let mut meter = Meter::new(budget, share, name.clone());
+    // A rotation between the listing and an open is seen: list again.
+    for _ in 0..4 {
+        let mut answer = Answer {
+            source: r.source.clone(),
+            parser: query.format.name(),
+            entries: Vec::new(),
+            groups: Vec::new(),
+            next: None,
+            complete: true,
+            reached: None,
+            unreadable_lines: 0,
+        };
+        let files = list(&dir, config, &meter)?;
+        let done = match mode {
+            Mode::Entry => one(&query, &dir, &files, &mut meter, &mut answer),
+            _ => gather(&query, &dir, &files, &cursor, &mut meter, &mut answer),
+        };
+        match done {
+            Ok(()) => return Ok(answer),
+            Err(Trouble::Moved) => {}
+            Err(Trouble::Fail(e)) => return Err(e),
+        }
+    }
+    Err(meter.io(&std::io::ErrorKind::Interrupted.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_reads_back_and_a_bad_one_is_refused() {
+        let cursor = Cursor {
+            time: Some(-5),
+            places: BTreeMap::from([
+                (
+                    7,
+                    Place {
+                        at: 0,
+                        low: 0,
+                        new: false,
+                    },
+                ),
+                (
+                    8,
+                    Place {
+                        at: 10,
+                        low: 4,
+                        new: false,
+                    },
+                ),
+                (
+                    9,
+                    Place {
+                        at: 10,
+                        low: 10,
+                        new: true,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(cursor.write(), "1_-5_7_8.10.4_9.10.10.n");
+        assert_eq!(Cursor::read(&cursor.write()), Some(cursor));
+        assert_eq!(Cursor::read("1_"), Some(Cursor::default()));
+        for bad in [
+            "",
+            "2_",
+            "1",
+            "1_x",
+            "1__",
+            "1__a",
+            "1__1.2",
+            "1__1.2.3",
+            "1__+1",
+            "1__1.2.1.x",
+            "1__1_1",
+        ] {
+            assert_eq!(Cursor::read(bad), None, "{bad:?}");
+        }
+        assert_eq!(Cursor::read(&format!("1__{}", "1".repeat(20_000))), None);
+    }
+}
