@@ -1139,14 +1139,19 @@ fn rows_are_ordered_by_each_dimension_by_value_and_nulls_by_the_next() {
         q["query"]["group_by"] = json!([{"field":"v"}]);
         assert_eq!(column(&run(&rows, q).unwrap(), "v"), values);
     }
-    let rows: Vec<_> = (0..3)
-        .map(|i| event(i, "x", json!("u"), json!({"first":null,"second":i})))
-        .collect();
+    // Grouped by day too, the groups are first made in the order of the days. Where the order
+    // asked for ties, the second dimension puts them in order.
+    let rows = [
+        event(0, "x", json!("u"), json!({"first":null,"second":2})),
+        event(86_400, "x", json!("u"), json!({"first":null,"second":1})),
+    ];
     let mut q = aggregate(json!([{"fn":"count","as":"n"}]));
     q["query"]["group_by"] = json!([{"field":"first"},{"field":"second"}]);
+    q["query"]["order_by"] = json!([{"key":"n","dir":"asc"}]);
+    q["time"]["bucket"] = json!("day");
     assert_eq!(
         column(&run(&rows, q).unwrap(), "second"),
-        [json!(0), json!(1), json!(2)]
+        [json!(1), json!(2)]
     );
 }
 
