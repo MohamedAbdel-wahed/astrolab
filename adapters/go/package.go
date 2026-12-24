@@ -72,6 +72,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 	install := &installation{
 		settings: s, public: app.Config().App.PublicPath(), env: app.Env().String,
+		base: app.Config().App.BasePath,
 		home: filepath.Join(app.Config().App.BasePath, "storage", "astrolab"),
 	}
 	app.Commands(
@@ -79,6 +80,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		&makeReportCommand{install: install},
 		&daemonCommand{install: install},
 		&doctorCommand{install: install},
+		&updateCommand{install: install},
 		&maintenanceCommand{"compact", "Compact raw event files into Parquet partitions"},
 		&maintenanceCommand{"aggregate", "Build hourly and daily rollups"},
 		&pruneCommand{

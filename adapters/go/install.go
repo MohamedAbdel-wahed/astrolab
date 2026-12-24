@@ -20,6 +20,8 @@ import (
 type installation struct {
 	settings *Settings
 	public   string
+	// base is the application's root: go.mod and .env are there.
+	base string
 	// home is storage/astrolab under the application's root.
 	home string
 	env  func(name string, fallback ...string) string

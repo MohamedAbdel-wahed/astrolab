@@ -409,6 +409,29 @@ An engine without this operation gives an `*astrolab.EngineError` with
 `CodeNewerEngineRequired`. In tests, `LogEntries` stubs the entries and `AskedEntries` returns the
 questions.
 
+### Updating
+
+```bash
+laravel astrolab:update            # shows what it will do and asks once
+laravel astrolab:update --dry-run  # only look
+laravel astrolab:update --yes      # do not ask: needed without a terminal
+```
+
+It asks `go list` for the newest version, runs `go get` for it, builds the application and lets the
+new build finish: it downloads the engine that version wants, checks it against the release's
+`SHA256SUMS`, replaces the old one, writes `astrolab.toml` again and runs `astrolab:doctor`. If
+`go get` or the build fails, `go.mod` and `go.sum` are put back. Your `toolchain` line stays as it
+was. Commit `go.mod` and `go.sum`, then build and deploy as usual.
+
+`ASTROLAB_BINARY_SHA256` in `.env` changes only if it holds the old binary's checksum; else the
+line is printed. The engine is left alone if `ASTROLAB_ENGINE_VERSION` or `Settings.Version` pins
+it, or if `ASTROLAB_BINARY` is not a file under `storage/astrolab`. A running daemon is not
+stopped: restart it. After an interruption, run it again.
+
+It needs `go.mod` and the `go` command, so run it where the source is, not on a server that only
+has the built binary. `v0.1.0` does not have the command: run `go get
+github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@<newer version>` once first.
+
 ### Error mapping
 
 Core error codes are stable strings. Each adapter maps code → native type, and never
@@ -441,6 +464,7 @@ In Go an `*astrolab.EngineError` carries the engine's `Code` (`astrolab.CodeTooB
 | `astrolab:prune` | yes | yes; scheduled only with `ASTROLAB_SCHEDULE=true` | yes |
 | `astrolab:daemon` | yes | **not applicable** (in-process) | yes |
 | `astrolab:doctor` | yes | yes | yes |
+| `astrolab:update` | yes | **not yet** | yes: see "Updating" under Laravel Go |
 
 `astrolab:install` genuinely differs because the frameworks differ: Laravel Rust has **no
 `vendor:publish` mechanism at all** (verified — see `docs/upstream-versions.md`); package config
