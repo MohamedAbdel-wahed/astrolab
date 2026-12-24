@@ -3,8 +3,9 @@ use astrolab_engine::testkit::*;
 use serde_json::{Value, json};
 use std::{
     fs,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
+    time::{Duration, Instant},
 };
 
 /// Past the default raw retention for good; parts are kept far longer here, so that no date in
@@ -145,14 +146,25 @@ fn prune_takes_the_compaction_lock() {
 }
 
 /// Another process ingests into an old day while prune and compaction run over it, round after
-/// round. Every accepted event is answered exactly once.
+/// round. Every accepted event is answered exactly once, and events keep arriving after prune has
+/// deleted the day's raw file.
+///
+/// Prune deletes a raw file only when all of it is compacted, so only if nothing is ingested
+/// between a compaction and the prune after it. Back-to-back rounds may never leave that gap, so
+/// after the first of them it is left on purpose.
 #[test]
 fn a_late_event_ingested_while_pruning_is_never_lost() {
+    /// Rounds run back to back.
     const ROUNDS: u64 = 60;
+    /// The pause between later rounds, several times what a compaction and a prune take.
+    const GAP: Duration = Duration::from_millis(200);
+    /// How long prune may take to delete something before the test gives up.
+    const CAP: Duration = Duration::from_secs(120);
     let sb = sandbox();
     let day = DAY;
     let at = format!("{day}T10:00:00Z");
     let stop = AtomicBool::new(false);
+    let deleted = AtomicU64::new(0);
     /// Stops the other side however this one ends, or a failed assertion would hang the test.
     struct Stop<'a>(&'a AtomicBool);
     impl Drop for Stop<'_> {
@@ -162,28 +174,39 @@ fn a_late_event_ingested_while_pruning_is_never_lost() {
     }
     thread::scope(|scope| {
         let maintenance = scope.spawn(|| {
-            let mut deleted = 0;
             while !stop.load(Ordering::SeqCst) {
                 ok(sb.cli(&["compact"], b""));
-                deleted += ok(sb.cli(&["prune"], b""))["raw_deleted"].as_u64().unwrap();
+                let report = ok(sb.cli(&["prune"], b""));
+                deleted.fetch_add(report["raw_deleted"].as_u64().unwrap(), Ordering::SeqCst);
             }
-            deleted
         });
         let stopping = Stop(&stop);
         let query = json!({"spec_version": "1.0", "source": {"kind": "events"},
             "time": {"from": format!("{day}T00:00:00Z"), "to": format!("{day}T23:00:00Z")},
             "query": {"kind": "aggregate", "select": [{"fn": "count", "as": "n"}]}})
         .to_string();
-        for round in 1..=ROUNDS {
+        let started = Instant::now();
+        let mut round = 0;
+        loop {
+            // Read before the round, so that its event is one that came after a deletion.
+            let after_a_deletion = deleted.load(Ordering::SeqCst) > 0;
+            round += 1;
             let out = sb.ingest(&[event(&at, "hit", &format!("u{round}"), "c", 1)]);
             assert_eq!(out.code, 0, "{}", out.stderr);
             let seen = ok(sb.cli(&["query"], query.as_bytes()));
             assert_eq!(seen["rows"][0]["n"], round, "round {round}");
+            if round >= ROUNDS {
+                if after_a_deletion {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < CAP,
+                    "prune never deleted anything in {round} rounds and {CAP:?}"
+                );
+                thread::sleep(GAP);
+            }
         }
         drop(stopping);
-        assert!(
-            maintenance.join().unwrap() > 0,
-            "prune never deleted anything"
-        );
+        maintenance.join().unwrap();
     });
 }
