@@ -6,6 +6,7 @@ use crate::{
         jsonl::JsonlParser,
         laravel::{LaravelParser, split_message_context},
         nginx::{NginxParser, NginxRecord},
+        nginx_error::{CHANNEL, NginxErrorParser, NginxErrorRecord},
     },
     spec::Ident,
 };
@@ -15,6 +16,7 @@ pub(super) enum Format {
     Laravel(LaravelParser),
     Nginx(Box<NginxParser>),
     Jsonl(Box<JsonlParser>),
+    NginxError(Box<NginxErrorParser>),
 }
 impl Format {
     pub fn name(&self) -> &'static str {
@@ -22,6 +24,7 @@ impl Format {
             Self::Laravel(_) => "laravel",
             Self::Nginx(_) => "nginx",
             Self::Jsonl(_) => "jsonl",
+            Self::NginxError(_) => "nginx_error",
         }
     }
 }
@@ -44,12 +47,14 @@ pub(super) enum Parsed {
     },
     Nginx(Box<NginxRecord>),
     Json(Box<crate::parsers::LogRecord>),
+    NginxError(Box<NginxErrorRecord>),
 }
 impl Parsed {
     pub fn level(&self) -> Option<&str> {
         match self {
             Self::Laravel { level, .. } => Some(level),
             Self::Json(r) => r.level.as_deref(),
+            Self::NginxError(r) => Some(r.level),
             Self::Nginx(_) => None,
         }
     }
@@ -96,6 +101,28 @@ pub(super) fn fields(
             put("user", "remote_user", &|| {
                 optional(r.remote_user.as_deref())
             });
+        }
+        Parsed::NginxError(r) => {
+            put("level", "level", &|| r.level.into());
+            put("channel", "channel", &|| CHANNEL.into());
+            put("message", "message", &|| masked(&r.message));
+            // A member the line does not have is left out, not null.
+            for (name, value) in [
+                ("ip", &r.ip),
+                ("server", &r.server),
+                ("method", &r.method),
+                ("path", &r.path),
+                ("endpoint", &r.endpoint),
+                ("target", &r.target),
+                ("protocol", &r.protocol),
+                ("upstream", &r.upstream),
+                ("host", &r.host),
+                ("referer", &r.referer),
+            ] {
+                if let Some(value) = value {
+                    put(name, name, &|| masked(value));
+                }
+            }
         }
         Parsed::Laravel {
             channel,
@@ -390,13 +417,18 @@ pub(super) fn can_prefilter(needle: &str, format: &Format, config: &Config, sour
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-' | b'.'));
     // Some text is the engine's own: what it hid, and endpoint names.
     let own = |text: &str| text.to_ascii_lowercase().contains(needle);
-    let endpoint = matches!(format, Format::Nginx(_))
+    // And the error log's channel and level names, which are not the file's.
+    let renamed = matches!(format, Format::NginxError(_))
+        && [CHANNEL, "warning", "critical", "emergency"]
+            .iter()
+            .any(|word| own(word));
+    let endpoint = matches!(format, Format::Nginx(_) | Format::NginxError(_))
         && (own("(other)")
             || Ident::new(source)
                 .ok()
                 .and_then(|s| config.sources.get(&s))
                 .is_some_and(|s| s.endpoint_rules().iter().any(|r| own(r.template()))));
-    simple && !own(mask::HIDDEN) && !endpoint
+    simple && !own(mask::HIDDEN) && !endpoint && !renamed
 }
 
 /// The first line of a message without what differs between two of a kind: quoted text, UUIDs,

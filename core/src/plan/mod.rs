@@ -274,6 +274,7 @@ fn plan(
                         parsers::nginx::CANONICAL_FIELDS.contains(&f.as_str())
                             && !matches!(f.as_str(), "status" | "body_bytes_sent" | "request_time")
                     }
+                    LogParser::NginxError => parsers::nginx_error::FIELDS.contains(&f.as_str()),
                     _ => matches!(
                         f.as_str(),
                         "ts" | "level" | "channel" | "message" | "context"
@@ -859,6 +860,7 @@ enum Parser {
     // the others. Built once per input file, so the allocation is immaterial.
     Nginx(Box<parsers::nginx::NginxParser>),
     Laravel(parsers::laravel::LaravelParser),
+    NginxError(Box<parsers::nginx_error::NginxErrorParser>),
     Jsonl(parsers::jsonl::JsonlParser),
 }
 impl Parser {
@@ -884,6 +886,12 @@ impl Parser {
                 parser: LogParser::Laravel,
                 ..
             } => Self::Laravel(parsers::laravel::LaravelParser::from_source(sc)?),
+            SourceConfig::Logs {
+                parser: LogParser::NginxError,
+                ..
+            } => Self::NginxError(Box::new(
+                parsers::nginx_error::NginxErrorParser::from_source(sc)?,
+            )),
             SourceConfig::Logs { field_map, .. } => {
                 let map = match field_map {
                     Some(m) => parsers::jsonl::JsonlFieldMap::new(
@@ -905,6 +913,7 @@ impl Parser {
             Self::Events(p) => Ok(p.parse_line(line, stats)?.map(record::event_map)),
             Self::Nginx(p) => Ok(p.parse_line(line, stats)?.map(record::nginx_map)),
             Self::Laravel(p) => Ok(p.parse_line(line, stats)?.map(record::log_map)),
+            Self::NginxError(p) => Ok(p.parse_line(line, stats)?.map(record::nginx_error_map)),
             Self::Jsonl(p) => Ok(p.parse_line(line, stats)?.map(record::log_map)),
         }
     }

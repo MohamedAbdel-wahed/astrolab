@@ -1,5 +1,5 @@
 use crate::{
-    parsers::{LogRecord, ndjson::EventRecord, nginx::NginxRecord},
+    parsers::{LogRecord, ndjson::EventRecord, nginx::NginxRecord, nginx_error},
     timestamp::Timestamp,
 };
 use serde_json::{Map, Value};
@@ -131,6 +131,28 @@ pub(crate) fn log_map(r: LogRecord) -> Map<String, Value> {
         m.insert(key.into(), v.map(Value::String).unwrap_or(Value::Null));
     }
     m.insert("context".into(), r.context.unwrap_or(Value::Null));
+    m
+}
+pub(crate) fn nginx_error_map(r: nginx_error::NginxErrorRecord) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("ts".into(), Value::String(r.ts.to_string()));
+    m.insert("level".into(), r.level.into());
+    m.insert("channel".into(), nginx_error::CHANNEL.into());
+    m.insert("message".into(), Value::String(r.message));
+    for (key, v) in [
+        ("ip", r.ip),
+        ("server", r.server),
+        ("method", r.method),
+        ("path", r.path),
+        ("endpoint", r.endpoint),
+        ("target", r.target),
+        ("protocol", r.protocol),
+        ("upstream", r.upstream),
+        ("host", r.host),
+        ("referer", r.referer),
+    ] {
+        m.insert(key.into(), v.map(Value::String).unwrap_or(Value::Null));
+    }
     m
 }
 pub(crate) fn nginx_map(r: NginxRecord) -> Map<String, Value> {
