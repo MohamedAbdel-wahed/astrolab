@@ -8,6 +8,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 CARGO_TARGET_DIR=$ROOT/target/prof CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+  CARGO_PROFILE_RELEASE_STRIP=false \
   RUSTFLAGS="-C force-frame-pointers=yes" \
   cargo build --release -q -p astrolab-engine
 ENGINE=$ROOT/target/prof/release/astrolab

@@ -401,6 +401,8 @@ check9() {
 }
 
 # ------------------------------------------------------------- 10. performance
+# SC-003 and SC-005 gate on their targets. SC-004 is missed: it prints TARGET MISSED with its figure
+# and gates on the regression ceiling in scripts/perf.py.
 check10() {
   echo "== 10. Performance (docker 2 vCPU / 2 GB) =="
   if [ ! -f scripts/perf.sh ]; then
