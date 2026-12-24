@@ -117,6 +117,7 @@ kind = "events"
         let mut request = request.clone();
         request["limit"] = limit.into();
         let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for _ in 0..10_000 {
             let answer = run_sharing(
                 request.to_string().as_bytes(),
@@ -130,7 +131,11 @@ kind = "events"
             if answer.complete && answer.next.is_some() {
                 assert_eq!(page.len(), limit, "a page short of its limit is the last");
             }
-            all.extend(page);
+            // Stop at once: a cursor that goes back would page for ever.
+            for entry in page {
+                assert!(seen.insert(entry["id"].to_string()), "twice: {entry}");
+                all.push(entry);
+            }
             let Some(next) = answer.next else {
                 assert!(answer.complete);
                 return all;
@@ -427,6 +432,10 @@ fn a_record_over_the_limit_is_cut_and_its_neighbours_are_not() {
     assert_eq!(texts(&entries, "message")[..1], ["new"]);
     assert_eq!(texts(&entries, "message")[2], "old");
     assert_eq!(entries[1]["truncated"], true);
+    // Only the first 300 bytes of the record, its header among them.
+    let header = "[2026-03-01 00:00:02] production.ERROR: ".len();
+    let shown = logs.entries(json!({"source":"app","mode":"entry","id":entries[1]["id"]}));
+    assert!(shown[0]["message"].as_str().unwrap().len() <= 300 - header);
     let whole = logs.entries(json!({"source":"app","mode":"entry","id":entries[1]["id"]}));
     assert_eq!(whole[0]["truncated"], true);
     assert!(whole[0].to_string().len() < 1000);
@@ -557,6 +566,8 @@ fn appending_and_rotating_between_pages() {
     logs.write("access.log", hits(30, 33));
     let mut cursor = first["next"].clone();
     while !cursor.is_null() {
+        // A cursor that goes back would page for ever.
+        assert!(seen.len() <= 10, "{seen:?}");
         let page = logs.answer(json!({"source":"web","limit":3,"cursor":cursor}));
         seen.extend(texts(page["entries"].as_array().unwrap(), "path"));
         cursor = page["next"].clone();
