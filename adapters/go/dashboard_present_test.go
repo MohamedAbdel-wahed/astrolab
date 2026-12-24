@@ -292,3 +292,16 @@ func TestNumbersAsPeopleReadThem(t *testing.T) {
 		}
 	}
 }
+
+func TestASkippedMidnightIsTheSameDay(t *testing.T) {
+	// Havana goes from 00:00 to 01:00 on 8 March 2026. West of Greenwich, Go's own answer for
+	// the missing midnight is 23:00 the day before.
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := onCalendar(time.Date(2026, 3, 7, 0, 0, 0, 0, havana), 0, 1)
+	if got.Format("2 Jan 15:04") != "8 Mar 01:00" {
+		t.Errorf("%v", got)
+	}
+}
