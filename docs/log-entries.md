@@ -44,9 +44,13 @@ Mode `entry` adds, for Laravel and JSON: the whole `message`, `context` (any JSO
 empty) and `exception` (`{"class","message","file","line"}`, each may be null, or null altogether); for nginx: `target`,
 `protocol`, `referer`, `user_agent`, `user`. An id that is no longer there gives an empty `entries`.
 
+When `context.exception` was read into `exception` and `trace`, the context does not repeat it (a context with nothing
+else is `{}`). It stays when it could not be read, when the record was cut, and when it has members that `exception` and
+`trace` have no place for. `exception.code` (an integer, or text as Laravel writes it) is there when the code is not 0.
+
 A group: `id` (its latest entry), `level`, `channel`, `message` (the latest), `count`, `first`, `last`. Two entries are in
 one group when level and channel agree and the first line of the message agrees after numbers, hexadecimal ids, UUIDs and
-quoted text are taken out. For nginx, the same `status`, `method` and `endpoint`, which are its members instead.
+quoted text are taken out. A number with `.` or `,` inside it (`3.1`, `1,250`, a version, an address) is one number. For nginx, the same `status`, `method` and `endpoint`, which are its members instead.
 
 Fields that a non-empty `queryable` of the source leaves out are absent, and `search` does not look at them.
 

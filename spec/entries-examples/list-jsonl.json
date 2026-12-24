@@ -3,7 +3,7 @@
   "entries": [
     {
       "channel": "shop",
-      "id": "1629187-126",
+      "id": "1310771-126",
       "level": "ERROR",
       "message": "database timeout",
       "truncated": true,
@@ -11,7 +11,7 @@
     },
     {
       "channel": "shop",
-      "id": "1629187-0",
+      "id": "1310771-0",
       "level": "INFO",
       "message": "request served",
       "truncated": true,

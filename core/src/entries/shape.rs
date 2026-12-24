@@ -63,7 +63,7 @@ fn optional(s: Option<&str>) -> Value {
 }
 
 /// Every member an entry can have but `id`, `ts` and `truncated`.
-pub(super) fn fields(parsed: &Parsed, allow: &Allow<'_>) -> Map<String, Value> {
+pub(super) fn fields(parsed: &Parsed, cut: bool, allow: &Allow<'_>) -> Map<String, Value> {
     let mut out = Map::new();
     let mut put = |member: &str, field: &str, value: &dyn Fn() -> Value| {
         if allow.has(field) {
@@ -103,7 +103,7 @@ pub(super) fn fields(parsed: &Parsed, allow: &Allow<'_>) -> Map<String, Value> {
             let mut context = context.unwrap_or(Value::Null);
             mask::value(&mut context);
             if allow.has("context") {
-                details(&mut out, context, &tail);
+                details(&mut out, context, &tail, cut);
             }
         }
         Parsed::Json(r) => {
@@ -139,16 +139,29 @@ pub(super) fn fields(parsed: &Parsed, allow: &Allow<'_>) -> Map<String, Value> {
             };
             mask::value(&mut context);
             if shown {
-                details(&mut out, context, "");
+                details(&mut out, context, "", cut);
             }
         }
     }
     out
 }
 
-/// `context`, `trace` and `exception`. The context is masked already.
-fn details(out: &mut Map<String, Value>, context: Value, tail: &str) {
-    let (exception, mut trace) = exception(context.get("exception"));
+/// `context`, `trace` and `exception`. The context is masked already. An exception that is shown
+/// in full by the other two leaves the context, unless the record was cut.
+fn details(out: &mut Map<String, Value>, mut context: Value, tail: &str, cut: bool) {
+    let parsed = context.get("exception").and_then(exception);
+    let (exception, mut trace) = match parsed {
+        Some(p) => {
+            if p.whole
+                && !cut
+                && let Value::Object(members) = &mut context
+            {
+                members.remove("exception");
+            }
+            (p.exception, p.trace)
+        }
+        None => (Value::Null, Vec::new()),
+    };
     if trace.is_empty() {
         trace = lines(&mask::text(tail));
     }
@@ -176,39 +189,56 @@ fn place(at: &str) -> (Value, Value) {
     }
 }
 
+struct Exception {
+    exception: Value,
+    trace: Vec<Value>,
+    /// Nothing of what was parsed is missing from the two.
+    whole: bool,
+}
+
+/// `class`, `message`, `file`, `line` and, when it is not 0, `code`.
+fn parts(class: Value, message: Value, file: Value, line: Value, code: Option<Value>) -> Value {
+    let mut out = json!({"class": class, "message": message, "file": file, "line": line});
+    if let (Value::Object(members), Some(code)) = (&mut out, code)
+        && code != json!(0)
+        && code != json!("0")
+    {
+        members.insert("code".into(), code);
+    }
+    out
+}
+
 /// Monolog's `[object] (Class(code: 0): message at /file.php:12)\n[stacktrace]\n#0 ...`, or an
-/// object with the same parts.
-fn exception(value: Option<&Value>) -> (Value, Vec<Value>) {
+/// object with the same parts. `None` for anything else.
+fn exception(value: &Value) -> Option<Exception> {
     match value {
-        Some(Value::String(text)) => {
-            let Some(rest) = text.strip_prefix("[object] (") else {
-                return (Value::Null, Vec::new());
-            };
+        Value::String(text) => {
+            let rest = text.strip_prefix("[object] (")?;
             // The message may have lines of its own; the trace starts at its mark.
-            let (head, trace) = rest.split_once("\n[stacktrace]").unwrap_or((rest, ""));
-            let head = head.trim_end();
-            let head = head.strip_suffix(')').unwrap_or(head);
-            let (class, after) = match head.split_once("(code: ") {
-                Some((class, after)) => (class, after.split_once("): ").map_or("", |(_, m)| m)),
-                None => (head, ""),
-            };
-            let (message, at) = after.rsplit_once(" at ").unwrap_or((after, ""));
-            let (file, line) = if at.is_empty() {
-                (Value::Null, Value::Null)
-            } else {
-                place(at)
-            };
-            let class = if class.is_empty() {
-                Value::Null
-            } else {
-                class.into()
-            };
-            (
-                json!({"class": class, "message": message, "file": file, "line": line}),
-                lines(trace),
-            )
+            let end = ["\n[stacktrace]", "\n[previous exception]"]
+                .iter()
+                .filter_map(|mark| rest.find(mark))
+                .min()
+                .unwrap_or(rest.len());
+            let (head, trace) = rest.split_at_checked(end)?;
+            let head = head.trim_end().strip_suffix(')')?;
+            let (class, after) = head.split_once("(code: ")?;
+            let (code, after) = after.split_once("): ")?;
+            let (message, at) = after.rsplit_once(" at ")?;
+            let (file, line) = place(at);
+            if class.is_empty() || line.is_null() {
+                return None;
+            }
+            let code = code
+                .parse::<i64>()
+                .map_or_else(|_| code.into(), Value::from);
+            Some(Exception {
+                exception: parts(class.into(), message.into(), file, line, Some(code)),
+                trace: lines(trace),
+                whole: true,
+            })
         }
-        Some(Value::Object(e)) => {
+        Value::Object(e) => {
             let text = |name: &str| e.get(name).filter(|v| v.is_string()).cloned();
             let (mut file, mut line) = (text("file"), e.get("line").cloned());
             if line.is_none()
@@ -228,12 +258,29 @@ fn exception(value: Option<&Value>) -> (Value, Vec<Value>) {
                 Some(Value::String(t)) => lines(t),
                 _ => Vec::new(),
             };
-            (
-                json!({"class": text("class"), "message": text("message"), "file": file, "line": line}),
+            // A member that has no place of its own would be lost with the object.
+            let known = ["class", "message", "code", "file", "line", "trace"];
+            let whole = e.iter().all(|(name, v)| {
+                known.contains(&name.as_str())
+                    && match name.as_str() {
+                        "class" | "message" | "file" => v.is_string(),
+                        "trace" => v.is_string() || v.is_array(),
+                        _ => true,
+                    }
+            });
+            Some(Exception {
+                exception: parts(
+                    text("class").unwrap_or_default(),
+                    text("message").unwrap_or_default(),
+                    file.unwrap_or_default(),
+                    line.unwrap_or_default(),
+                    e.get("code").cloned(),
+                ),
                 trace,
-            )
+                whole,
+            })
         }
-        _ => (Value::Null, Vec::new()),
+        _ => None,
     }
 }
 
@@ -356,8 +403,13 @@ pub(super) fn kind_of(message: &str) -> String {
         }
         if c.is_ascii_alphanumeric() {
             let mut end = at + 1;
-            while let Some((i, _)) = chars.next_if(|&(_, n)| n.is_ascii_alphanumeric() || n == '-')
-            {
+            let digit = |i: usize| line.as_bytes().get(i).is_some_and(u8::is_ascii_digit);
+            // A `.` or `,` between two digits is part of the number.
+            while let Some((i, _)) = chars.next_if(|&(i, n)| {
+                n.is_ascii_alphanumeric()
+                    || n == '-'
+                    || (matches!(n, '.' | ',') && digit(i - 1) && digit(i + 1))
+            }) {
                 end = i + 1;
             }
             let word = line.get(at..end).unwrap_or("");
@@ -368,12 +420,13 @@ pub(super) fn kind_of(message: &str) -> String {
             } else {
                 let mut number = false;
                 for w in word.chars() {
-                    if !w.is_ascii_digit() {
+                    let part = w.is_ascii_digit() || matches!(w, '.' | ',');
+                    if !part {
                         out.push(w);
                     } else if !number {
                         out.push('?');
                     }
-                    number = w.is_ascii_digit();
+                    number = part;
                 }
             }
             after_word = true;

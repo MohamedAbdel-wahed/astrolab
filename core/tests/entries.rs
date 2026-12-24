@@ -228,11 +228,12 @@ fn a_laravel_exception_is_read_whole() {
     assert_eq!(whole.len(), 1);
     let e = &whole[0];
     assert_eq!(e["message"], "Charge failed");
-    assert_eq!(e["context"]["order"], 7);
+    // Shown by `exception` and `trace`, so not a second time.
+    assert_eq!(e["context"], json!({"order":7}));
     assert_eq!(
         e["exception"],
         json!({"class": "App\\PaymentException", "message": "card refused\n(try another)",
-            "file": "/app/Billing.php", "line": 42})
+            "file": "/app/Billing.php", "line": 42, "code": 402})
     );
     let trace = e["trace"].as_array().unwrap();
     assert_eq!(trace.len(), 4, "{trace:?}");
@@ -243,6 +244,99 @@ fn a_laravel_exception_is_read_whole() {
             .unwrap()
             .starts_with("[previous exception] [object] (RuntimeException")
     );
+}
+
+#[test]
+fn an_exception_leaves_the_context_only_when_nothing_is_lost() {
+    let logs = Logs::new();
+    let record = |second, exception: &str| {
+        line(second, "ERROR", &format!("x {{\"exception\":{exception}}}"))
+    };
+    logs.write(
+        "laravel.log",
+        [
+            record(
+                1,
+                "\"[object] (PDOException(code: 42S02): no table at /a.php:3)\"",
+            ),
+            record(2, "\"[object] (RuntimeException(code: 0): m at /a.php:3)\""),
+            record(3, "\"[object] (something else)\""),
+            record(
+                4,
+                "{\"class\":\"E\",\"message\":\"m\",\"code\":0,\"file\":\"/a.php:3\"}",
+            ),
+            record(5, "{\"class\":\"E\",\"previous\":{\"class\":\"F\"}}"),
+        ]
+        .concat(),
+    );
+    let entries: Vec<Value> = logs
+        .entries(json!({"source":"app"}))
+        .iter()
+        .rev()
+        .map(|e| logs.entries(json!({"source":"app","mode":"entry","id":e["id"]}))[0].clone())
+        .collect();
+    assert_eq!(entries[0]["context"], json!({}));
+    assert_eq!(entries[0]["exception"]["code"], "42S02");
+    assert_eq!(entries[1]["context"], json!({}));
+    assert!(entries[1]["exception"].get("code").is_none());
+    assert_eq!(
+        entries[2]["context"],
+        json!({"exception":"[object] (something else)"})
+    );
+    assert_eq!(entries[2]["exception"], Value::Null);
+    assert_eq!(entries[3]["context"], json!({}));
+    assert_eq!(
+        entries[3]["exception"],
+        json!({"class":"E","message":"m","file":"/a.php","line":3})
+    );
+    assert!(entries[4]["context"]["exception"]["previous"].is_object());
+
+    // A record that was cut keeps what it has.
+    let mut logs = logs;
+    logs.config.limits.max_record_bytes = 120;
+    logs.write(
+        "laravel.log",
+        format!(
+            "{}{}",
+            record(1, "\"[object] (E(code: 0): m at /a.php:3)\""),
+            "#0 more\n".repeat(30)
+        ),
+    );
+    let id = logs.entries(json!({"source":"app"}))[0]["id"].clone();
+    let cut = logs.entries(json!({"source":"app","mode":"entry","id":id}))[0].clone();
+    assert_eq!(cut["truncated"], true);
+    assert!(cut.to_string().contains("[object] (E(code: 0)"), "{cut}");
+}
+
+#[test]
+fn a_number_with_a_point_is_one_number() {
+    let logs = Logs::new();
+    let messages = [
+        "slow: 3.1 seconds",
+        "slow: 5 seconds",
+        "paid 1,250.00 then left",
+        "paid 3 then left",
+        "v1.2.3 of 10.0.0.1 up.",
+        "v2 of 9 up.",
+        "v2 of 9, 8 up.",
+    ];
+    logs.write(
+        "laravel.log",
+        messages
+            .iter()
+            .zip(1..)
+            .map(|(m, at)| line(at, "INFO", m))
+            .collect::<String>(),
+    );
+    let groups = logs.answer(json!({"source":"app","mode":"groups"}));
+    let counts: Vec<u64> = groups["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["count"].as_u64().unwrap())
+        .collect();
+    // The last has two numbers, apart.
+    assert_eq!(counts, [1, 2, 2, 2], "{groups}");
 }
 
 #[test]
