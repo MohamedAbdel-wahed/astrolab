@@ -1133,3 +1133,12 @@ mod disk {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A footer grows with the number of row groups: a smaller ceiling refuses a large index.
+    #[test]
+    fn an_index_footer_may_be_64_mib() {
+        assert_eq!(super::MAX_FOOTER, 64 << 20);
+    }
+}

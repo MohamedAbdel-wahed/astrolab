@@ -756,6 +756,9 @@ mod tests {
             "part-2026-12-04-00000000000000000000-00000000000000000077-abababababababab.parquet",
             &format!("x{name}"),
             &format!("{name}.bak"),
+            // One offset that is not twenty digits, the other as ingest writes it.
+            &name.replace("-00000000000000000000-", "-0000000000000000000x-"),
+            &name.replace("-00000000000000000077-", "-0000000000000000007x-"),
         ] {
             assert!(!is_ours(other, "2026-12-04"), "{other}");
         }

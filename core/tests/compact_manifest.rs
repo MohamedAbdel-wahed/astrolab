@@ -4,7 +4,7 @@
 use astrolab::{
     compact::manifest::{
         Compaction, FirstSeen, MAX_MANIFEST_BYTES, Manifest, ManifestError, Part, RawCheckpoint,
-        RawScan, Step,
+        RawId, RawScan, Step,
     },
     error::{IoKind, PathRefusal},
 };
@@ -785,4 +785,88 @@ fn the_first_seen_entry_is_committed_and_validated_like_a_part_name() {
     )
     .unwrap();
     assert_eq!(Manifest::load(&tmp.root()).unwrap(), sample(1));
+}
+
+#[test]
+fn a_manifest_of_megabytes_is_committed_and_read_back() {
+    let tmp = Tmp::new("large");
+    let mut manifest = Manifest::default();
+    for i in 0..20_000 {
+        manifest
+            .parts
+            .push(part(&format!("part-w1-{i}-{}.parquet", i + 1), 1));
+    }
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    lock.commit(&manifest).unwrap();
+    assert!(fs::metadata(file(&tmp.root())).unwrap().len() > 2 << 20);
+    assert_eq!(Manifest::load(&tmp.root()).unwrap(), manifest);
+}
+
+#[test]
+fn what_prune_has_not_written_is_absent_from_the_file() {
+    let tmp = Tmp::new("unpruned");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    lock.commit(&sample(1)).unwrap();
+    let text = fs::read_to_string(file(&tmp.root())).unwrap();
+    for key in ["deletions", "deleted", "pruned_before"] {
+        assert!(!text.contains(key), "{key}: {text}");
+    }
+}
+
+#[test]
+fn a_record_of_a_deletion_is_about_one_writer_and_one_day() {
+    let id = |writer: &str, dt: &str| RawId {
+        writer_id: writer.into(),
+        dt: dt.into(),
+    };
+    let other = "2026-12-05";
+    let mut manifest = Manifest::default();
+    manifest.deleted = vec![id("w1", DT), id("w1", other), id("w2", DT), id("w2", other)];
+    assert!(manifest.was_deleted("w1", DT));
+    manifest.deleted.remove(0);
+    for (writer, dt, expected) in [("w1", DT, false), ("w1", other, true), ("w2", DT, true)] {
+        assert_eq!(manifest.was_deleted(writer, dt), expected, "{writer} {dt}");
+    }
+    // The file exists again: its record goes, and no other.
+    manifest.deleted.insert(0, id("w1", DT));
+    manifest.set_raw(checkpoint(b"abc\n", 4));
+    assert_eq!(
+        manifest.deleted,
+        [id("w1", other), id("w2", DT), id("w2", other)]
+    );
+}
+
+#[test]
+fn a_consume_past_the_window_takes_what_is_there() {
+    let data = b"ab\ncd\n";
+    let mut scan = RawScan::open("w1", DT, None, Cursor::new(data.as_slice())).unwrap();
+    assert_eq!(scan.fill(data.len()).unwrap(), data);
+    scan.consume(3);
+    scan.consume(100);
+    assert_eq!(scan.position(), 6);
+}
+
+#[test]
+fn each_error_says_what_it_is_and_an_io_kind_survives_conversion() {
+    let all = [
+        ManifestError::Locked,
+        ManifestError::Corrupt,
+        ManifestError::VersionUnsupported,
+        ManifestError::TooLarge,
+        ManifestError::Invalid,
+        ManifestError::NotLineBoundary,
+        ManifestError::Refused(PathRefusal::Symlink),
+        ManifestError::Io(IoKind::NotFound),
+    ];
+    let said: std::collections::BTreeSet<String> = all.iter().map(ToString::to_string).collect();
+    assert_eq!(said.len(), all.len());
+    assert!(!said.contains(""));
+    let core = astrolab::Error::IoError {
+        source: astrolab::spec::Ident::new("events").unwrap(),
+        kind: IoKind::NotFound,
+    };
+    assert_eq!(
+        ManifestError::from(core),
+        ManifestError::Io(IoKind::NotFound)
+    );
 }

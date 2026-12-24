@@ -14,7 +14,8 @@ use astrolab::{
 use proptest::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
+    io::{self, Seek, SeekFrom, Write},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
@@ -680,4 +681,142 @@ fn modes_hold_under_a_strict_umask() {
     let text = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(status.status.success(), "{text}");
     assert!(text.contains("1 passed"), "{text}");
+}
+
+#[test]
+fn a_few_keys_are_one_row_group_and_only_a_group_that_may_hold_them_is_read() {
+    let tmp = Tmp::new("one-group");
+    let index = build(
+        tmp.root(),
+        None,
+        1 << 20,
+        &[user("a", 1), user("b", 2), user("c", 3)],
+    )
+    .unwrap()
+    .unwrap();
+    let read = |event: &str| {
+        let values = set(&["b"]);
+        let found = lookup(tmp.root(), &index, event, UID, &values, &mut || Ok(())).unwrap();
+        (found.row_groups, found.row_groups_read, found.found.len())
+    };
+    assert_eq!(read("signup"), (1, 1, 1));
+    // Before and after every key the group holds.
+    assert_eq!(read("aaa"), (1, 0, 0));
+    assert_eq!(read("zzz"), (1, 0, 0));
+}
+
+#[test]
+fn a_row_group_is_sized_by_the_bytes_of_its_event_names_and_values() {
+    let tmp = Tmp::new("bytes");
+    // 500 keys of 1,030 bytes are under the 1 MiB at which a group closes.
+    let records: Vec<_> = (0..500).map(|i| user(&format!("{i:01024}"), i)).collect();
+    let index = build(tmp.root(), None, 1 << 30, &records).unwrap().unwrap();
+    let values = set(&["x"]);
+    let found = lookup(tmp.root(), &index, "signup", UID, &values, &mut || Ok(())).unwrap();
+    assert_eq!(found.row_groups, 1);
+}
+
+#[test]
+fn keys_within_the_memory_limit_are_not_spilled_and_debug_shows_counts_only() {
+    let tmp = Tmp::new("unspilled");
+    // Each costs its 10 bytes of strings and 112.
+    let mut builder = IndexBuilder::new(tmp.root(), None, 20_000);
+    for i in 0..100 {
+        builder.add(&user(&format!("u{i:03}"), i)).unwrap();
+    }
+    assert_eq!(tmp.files(), Vec::<String>::new());
+    let shown = format!("{builder:?}");
+    assert!(shown.contains("keys: 100"), "{shown}");
+    assert!(shown.contains("runs: 0"), "{shown}");
+    assert!(!shown.contains("u000"), "{shown}");
+}
+
+#[test]
+fn a_build_that_fails_leaves_no_file_of_its_own() {
+    let tmp = Tmp::new("failed-build");
+    let index = build(tmp.root(), None, 1 << 20, &[user("a", 1)])
+        .unwrap()
+        .unwrap();
+    let mut builder = IndexBuilder::new(tmp.root(), Some(&index), 1 << 20);
+    builder.add(&user("b", 2)).unwrap();
+    // Damaged once the previous index is open, so that the error is met while writing.
+    let result = builder.finish_with_hook(&mut |step| {
+        if step == Step::CreateTemp {
+            let mut bytes = fs::read(tmp.index(&index))?;
+            bytes[10] ^= 1;
+            fs::write(tmp.index(&index), bytes)?;
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(tmp.files(), std::slice::from_ref(&index.name));
+}
+
+#[test]
+fn a_footer_marker_with_no_room_for_its_value_is_damage_and_not_a_panic() {
+    let tmp = Tmp::new("short-footer");
+    let index = build(tmp.root(), None, 1 << 20, &[user("a", 1)])
+        .unwrap()
+        .unwrap();
+    // Enough before the markers that only the room after each one is short.
+    let mut footer = vec![b' '; 200];
+    footer.extend_from_slice(b"astrolab-fs1-sum:astrolab-fs1-dir:");
+    let mut bytes = b"PAR1".to_vec();
+    bytes.extend_from_slice(&footer);
+    bytes.extend_from_slice(&u32::try_from(footer.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(b"PAR1");
+    fs::write(tmp.index(&index), bytes).unwrap();
+    assert!(get(tmp.root(), &index, "signup", UID, &["a"]).is_err());
+}
+
+#[test]
+fn a_footer_longer_than_64_mib_is_refused_without_being_read() {
+    let tmp = Tmp::new("huge-footer");
+    let index = build(tmp.root(), None, 1 << 20, &[user("a", 1)])
+        .unwrap()
+        .unwrap();
+    let size: u32 = (64 << 20) + 1;
+    let mut file = fs::File::create(tmp.index(&index)).unwrap();
+    // A sparse file: only its last eight bytes are written.
+    file.seek(SeekFrom::Start(u64::from(size))).unwrap();
+    file.write_all(&size.to_le_bytes()).unwrap();
+    file.write_all(b"PAR1").unwrap();
+    drop(file);
+    let mut result = None;
+    let memory = allocation_counter::measure(|| {
+        result = Some(get(tmp.root(), &index, "signup", UID, &["a"]));
+    });
+    assert!(result.unwrap().is_err());
+    assert!(memory.bytes_max < 1 << 20, "{}", memory.bytes_max);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_build_holds_open_in_indexes_is_not_inherited_and_follows_no_symlink() {
+    let tmp = Tmp::new("flags");
+    let dir = tmp.root().join("indexes");
+    let wanted = (rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NOFOLLOW).bits();
+    let mut seen = Vec::new();
+    let mut builder = IndexBuilder::new(tmp.root(), None, 1 << 20);
+    builder.add(&user("a", 1)).unwrap();
+    builder
+        .finish_with_hook(&mut |step| {
+            if step == Step::SyncTemp {
+                for entry in fs::read_dir("/proc/self/fd")? {
+                    let entry = entry?;
+                    if fs::read_link(entry.path()).is_ok_and(|target| target == dir) {
+                        let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+                        let info = fs::read_to_string(info)?;
+                        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap();
+                        seen.push(u32::from_str_radix(flags.trim(), 8).unwrap());
+                    }
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(!seen.is_empty());
+    for flags in seen {
+        assert_eq!(flags & wanted, wanted, "{flags:o}");
+    }
 }
