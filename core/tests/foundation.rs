@@ -273,3 +273,19 @@ fn external_parse_errors_discard_input_excerpts() {
     assert_eq!(err.code(), "spec_invalid");
     assert!(!err.to_string().contains("SUPER_SECRET_PASSWORD"));
 }
+
+#[test]
+fn a_value_that_is_not_finite_is_an_error_and_never_a_null() {
+    for v in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert!(serde_json::to_value(Value::F64(v)).is_err(), "{v}");
+        assert!(serde_json::to_string(&Value::F64(v)).is_err(), "{v}");
+    }
+}
+
+#[test]
+fn a_scalar_holds_512_characters_and_not_one_more() {
+    // Two bytes each: the bound is on characters.
+    let text = |n| serde_json::from_value::<astrolab::spec::Scalar>(json!("é".repeat(n)));
+    assert!(text(512).is_ok());
+    assert!(text(513).is_err());
+}
