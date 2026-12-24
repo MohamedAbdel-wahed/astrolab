@@ -34,6 +34,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "nginx_error"
+path = "fuzz_targets/nginx_error.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "laravel"
 path = "fuzz_targets/laravel.rs"
 test = false
