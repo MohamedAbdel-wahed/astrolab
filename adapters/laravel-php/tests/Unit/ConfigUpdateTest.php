@@ -39,6 +39,12 @@ function edited(string $code, string $from, string $to): string
     return str_replace($from, $to, $code);
 }
 
+/** The config of 0.2.0 with what later versions added: nothing is missing from it. */
+function upToDate(): string
+{
+    return (string) planFor(published('v0.2.0'))->code;
+}
+
 /** Every line of `$old` is still in `$new`, in the same order. */
 function keepsLines(string $old, string $new): bool
 {
@@ -60,7 +66,7 @@ function keepsLines(string $old, string $new): bool
 it('brings the published config of 0.1 to the new keys and a working dashboard', function (string $tag) {
     $plan = planFor(published($tag));
     $new = loaded((string) $plan->code);
-    $package = loaded(published('v0.2.0'));
+    $package = loaded((string) file_get_contents(packageConfig()));
 
     expect($plan->left)->toBe([])
         ->and($plan->added)->toContain('enabled')
@@ -71,8 +77,22 @@ it('brings the published config of 0.1 to the new keys and a working dashboard',
         ->and(planFor((string) $plan->code)->code)->toBeNull();
 })->with(['v0.1.0', 'v0.1.1']);
 
-it('has nothing to do for the config of 0.2.0', function () {
-    $plan = planFor(published('v0.2.0'));
+it('adds only the switch of the log pages to the config of 0.2.0', function () {
+    $mine = published('v0.2.0');
+    $plan = planFor($mine);
+    $new = loaded((string) $plan->code);
+
+    expect($plan->added)->toBe(['dashboard.logs'])
+        ->and($plan->left)->toBe([])
+        ->and($new['dashboard']['logs'])->toBeTrue()
+        ->and(keepsLines($mine, (string) $plan->code))->toBeTrue();
+
+    unset($new['dashboard']['logs']);
+    expect($new)->toBe(loaded($mine));
+});
+
+it('has nothing to do for a config that is up to date', function () {
+    $plan = planFor(upToDate());
 
     expect($plan->code)->toBeNull()->and($plan->added)->toBe([])->and($plan->left)->toBe([]);
 });
@@ -155,14 +175,14 @@ it('keeps Windows line endings', function () {
 });
 
 it('does not put back a source the application took out', function () {
-    $mine = (string) preg_replace("/        'app_log' => \[.*?\n        \],\n/s", '', published('v0.2.0'));
-    expect($mine)->not->toBe(published('v0.2.0'));
+    $mine = (string) preg_replace("/        'app_log' => \[.*?\n        \],\n/s", '', upToDate());
+    expect($mine)->not->toBe(upToDate())->not->toContain("'app_log' =>");
 
     expect(planFor($mine)->code)->toBeNull();
 });
 
 it('moves only a shipped engine version default', function () {
-    $mine = published('v0.2.0');
+    $mine = upToDate();
 
     expect(ConfigUpdate::pin(packageConfig()))->toBe('0.1.0')
         ->and(planFor($mine, '0.4.0')->code)->toBe(edited($mine, "'ASTROLAB_ENGINE_VERSION', '0.1.0'", "'ASTROLAB_ENGINE_VERSION', '0.4.0'"))
