@@ -101,16 +101,34 @@ final class Doctor
         return $checks;
     }
 
+    /** Not there, but whoever records the first event can make it: the folder above it is there. */
+    private function rootIsYetToCome(): bool
+    {
+        $root = $this->settings->path((string) $this->settings->get('storage.root', 'storage/astrolab'));
+
+        return ! file_exists($root) && is_dir(dirname($root));
+    }
+
     /** @return list<Check> */
     private function storage(): array
     {
         $root = $this->settings->path((string) $this->settings->get('storage.root', 'storage/astrolab'));
+        if ($this->rootIsYetToCome()) {
+            return [new Check(Check::PASS, 'storage root', 'made with the first event')];
+        }
         if (! is_dir($root)) {
             return [new Check(Check::FAIL, 'storage root', 'does not exist; run astrolab:install')];
         }
 
+        if ($this->rootIsAnothers()) {
+            return [new Check(Check::PASS, 'storage root', 'belongs to the user the website runs as, who alone reads it')];
+        }
+
         $checks = [];
-        $expected = (int) octdec((string) $this->settings->get('storage.dir_mode', '0750'));
+        if (! is_writable($root)) {
+            $checks[] = new Check(Check::WARN, 'storage write', 'this user may not write in storage.root, so events are not recorded');
+        }
+        $expected = (int) octdec($this->settings->rootMode());
         $actual = fileperms($root) & 0777;
         $checks[] = $actual === $expected
             ? new Check(Check::PASS, 'storage mode', sprintf('%04o', $actual))
@@ -396,7 +414,52 @@ final class Doctor
         }
 
         $text = trim($stdout);
+        [$text, $failures] = $this->withoutWhatIsMeant($text);
+        $exit = $failures === 0 ? 0 : $exit;
 
         return [new Check($exit === 0 ? Check::PASS : Check::FAIL, 'engine doctor', $text === '' ? 'exit '.$exit : $text)];
+    }
+
+    /**
+     * The engine knows one mode for every folder and calls a missing one a failure. Here storage.root
+     * may be open for reading (Settings::rootMode) or not be there before the first event.
+     *
+     * @return array{0: string, 1: int} the other lines, and how many of them are failures
+     */
+    private function withoutWhatIsMeant(string $text): array
+    {
+        // Made with the first export.
+        $meant = ['storage\.export_dir does not exist'];
+        if ($this->rootIsYetToCome()) {
+            array_push($meant, 'storage\.root does not exist', 'source events: IO failure for source events');
+        } elseif ($this->rootIsAnothers()) {
+            array_push($meant, 'storage\.\w+ .*', 'source events: .*');
+        } elseif ($this->storageModeIsRight()) {
+            $meant[] = 'storage\.root has mode \d+, configured \d+';
+        }
+        $all = explode("\n", $text);
+        $lines = (array) preg_grep('/^\[(?:FAIL|WARN)\] \S+ +('.implode('|', $meant).')$/', $all, PREG_GREP_INVERT);
+        if (count($lines) === count($all)) {
+            return [$text, 1];
+        }
+        // Its last line counts them all, which is no longer right.
+        $lines = (array) preg_grep('/^\d+ failed, \d+ warnings$/', $lines, PREG_GREP_INVERT);
+
+        return [implode("\n", $lines), count((array) preg_grep('/^\[FAIL\]/', $lines))];
+    }
+
+    /** Closed to this user: the website made it with its first event, and this is the one who installed. */
+    private function rootIsAnothers(): bool
+    {
+        $root = $this->settings->path((string) $this->settings->get('storage.root', 'storage/astrolab'));
+
+        return is_dir($root) && ! is_readable($root);
+    }
+
+    private function storageModeIsRight(): bool
+    {
+        $root = $this->settings->path((string) $this->settings->get('storage.root', 'storage/astrolab'));
+
+        return is_dir($root) && (fileperms($root) & 0777) === (int) octdec($this->settings->rootMode());
     }
 }

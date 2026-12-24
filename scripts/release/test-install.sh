@@ -80,6 +80,9 @@ if [ -n "$REAL_PHP" ]; then
   check "PHP: the line before it is intact" grep -qx "APP_NAME=x" "$TMP/p/.env"
   check "PHP: storage/astrolab/.gitignore" test "$(cat "$TMP/p/storage/astrolab/.gitignore")" = "$(printf '*\n!.gitignore')"
   check "PHP: the summary says so" said "gets a .gitignore"
+  check "PHP: another user can start the engine" test "$(stat -c %a "$TMP/p/storage/astrolab" "$TMP/p/storage/astrolab/bin" | tr '\n' ' ')" = "755 755 "
+  check "PHP: says how to choose the password" said "php artisan astrolab:password"
+  check "PHP: says where to go" said "Open /astrolab on your site."
   check "PHP: no download left behind" test -z "$(find "$TMP/p" -name '.download.*')"
   BEFORE=$(snapshot)
   install

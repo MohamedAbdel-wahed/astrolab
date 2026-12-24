@@ -10,7 +10,7 @@
 | 4: Laravel Rust adapter | done |
 | 5: Laravel Go adapter | done; run against the real engine |
 | 6: installer, release tooling, measured benchmarks, demo app | done; 0.1 is published (PHP 0.1.1) |
-| 7: dashboard and log pages | Laravel PHP: dashboard from 0.2.0; log pages, new design and `astrolab:update` are 0.3.0, not yet published. Laravel Rust and Go: an earlier design is written, not published, and **frozen** until PHP is stable: [`rust-and-go-later.md`](rust-and-go-later.md) |
+| 7: dashboard and log pages | Laravel PHP: dashboard from 0.2.0; log pages, new design and `astrolab:update` from 0.3.0; 0.3.1 (a password, and a server where another user runs the site) is ready, not published. Laravel Rust and Go: an earlier design is written, not published, and **frozen** until PHP is stable: [`rust-and-go-later.md`](rust-and-go-later.md) |
 
 The three adapters give the same answers (`scripts/cross_adapter.sh`), once Laravel Rust has the two-line repair of
 [`rust-and-go-later.md`](rust-and-go-later.md); without it that crate does not compile with today's engine.
@@ -28,7 +28,7 @@ The measured speeds are in the [README](../README.md#targets) and
 4. A funnel or a retention over 10 M events is answered within the default 5 s, but not with a `filter` (about 7 s),
    nor a funnel with a `group_by` (about 11 s). They still make a record of every event; the short way without one is
    `core/src/plan/steps.rs`.
-5. After 0.3.0: a note on the Health page when a Laravel log is very big.
+5. After 0.3.1: a note on the Health page when a Laravel log is very big.
 6. Then Laravel Rust, then Laravel Go: [`rust-and-go-later.md`](rust-and-go-later.md).
 
 ## Known limits

@@ -19,7 +19,8 @@ In your application's directory:
 curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
 ```
 
-It shows what it will do and asks once. By hand, the same is `composer require
+It shows what it will do and asks once; on a server it also asks for the password that will open
+`/astrolab`. Nothing in your web server or your code has to change. By hand, the same is `composer require
 mohamedabdel-wahed/laravel-astrolab`, the engine binary ([below](#configuration-and-the-engine-binary))
 and `php artisan astrolab:install`.
 
@@ -128,8 +129,19 @@ Open `/astrolab` in your browser.
   server; `astrolab:doctor` prints every check. It is not in the menu: when something needs fixing, every page says so at
   its top, with a link. You can always open it at `/astrolab/health`.
 
-With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else nobody can, until you
-say who in `app/Providers/AstrolabServiceProvider.php`:
+With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else it asks for a password. The
+installer lets you choose it; to set or change it, in your application's folder:
+
+```bash
+php artisan astrolab:password
+```
+
+It works with any login your application has, or none. Only a hash is kept, as `ASTROLAB_PASSWORD` in `.env`. A new
+password signs everyone out; `--remove` takes it away. After five wrong tries it makes you wait a minute.
+
+Or let people in by your application's own login, without another password: name them in
+`app/Providers/AstrolabServiceProvider.php`. This needs them to be logged in on `/astrolab` too, which is not so when your
+admin area has a guard or a session cookie of its own; use the password there.
 
 ```php
 protected function gate(): void
@@ -179,7 +191,7 @@ If the server has several sites, give each its own `error_log`: one shared file 
 The Overview, log and Health pages work without JavaScript. The charts, the results on the Reports page, and the warning
 that something needs fixing need it. With it, the first page also updates itself every 10 seconds.
 
-> **Logs hold private data.** Whoever passes the `viewAstrolab` gate can read them. Values that look
+> **Logs hold private data.** Whoever has the password or passes the `viewAstrolab` gate can read them. Values that look
 > like passwords, tokens and keys are replaced with `[hidden]`, but this is pattern matching and some
 > secrets may remain, and names, addresses and e-mails stay. Set `ASTROLAB_LOGS_ENABLED=false` to remove
 > the pages. A source's `queryable` list limits which fields are shown.
@@ -441,6 +453,11 @@ The mode must be spelled exactly. A typo is treated as `auto`.
 
 ## Commands
 
+The engine is in `storage/astrolab`, which the user who installs owns and the website only reads. Events are in
+`storage/app/astrolab`, which the website makes with the first one and nobody else can read. So run commands that work on
+them, such as `astrolab:compact`, as the website's user, often `www-data`. Installations from before 0.3.1 keep both in
+`storage/astrolab`.
+
 `astrolab:install` puts a `.gitignore` in `storage/astrolab` if there is none, so that the engine
 binary and the data there are not committed. It never changes one that exists. If you configure data
 paths elsewhere, keep them out of git yourself.
@@ -449,6 +466,7 @@ paths elsewhere, keep them out of git yourself.
 | --- | --- |
 | `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config and the dashboard's provider, create storage, write `astrolab.toml`, check the binary |
 | `astrolab:update` `[--yes] [--dry-run]` | Update the package, the engine and the configuration ([above](#updating)) |
+| `astrolab:password` `[--remove]` | Choose the password that opens the dashboard |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
 | `astrolab:compact` | Compact raw event files into Parquet |

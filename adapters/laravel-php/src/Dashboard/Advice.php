@@ -52,7 +52,7 @@ final class Advice
         $make = static fn (string $key, string $title, string $why, array $steps): Problem => new Problem($check->status, $key, $title, $why, $steps);
         $file = $this->short($this->settings->binary());
         $root = $this->short($this->settings->path((string) $this->settings->get('storage.root', 'storage/astrolab')));
-        $mode = (string) $this->settings->get('storage.dir_mode', '0750');
+        $mode = $this->settings->rootMode();
 
         return match (true) {
             // Nothing to do: no release is signed yet, the engine starts by itself when no daemon
@@ -70,6 +70,7 @@ final class Advice
             $is('/sha256 (is not set|does not match|matches)|does not match astrolab\.engine\.sha256|to verify engine\.sha256/') => $this->checksum($check, $file),
 
             $check->name === 'storage root', $is('/^storage\.(root|export_dir) (does not exist|is not a directory)/') => $make('storage', 'Astrolab’s folder is missing', 'Events and exports are kept in '.$root.'.', [['Make it:', 'php artisan astrolab:install']]),
+            $check->name === 'storage write' => $make('write', 'The website cannot record events', 'The folder for them, '.$root.', belongs to another user of the server. Logs are not affected.', [['Let the website make its own: set these under storage in config/astrolab.php:', "'root' => 'storage/app/astrolab',\n'export_dir' => 'storage/app/astrolab/exports',"], ['Then tell the engine:', self::CONFIG]]),
             $check->name === 'storage mode', $is('/^storage\.root has mode/') => $make('mode', 'Astrolab’s folder has the wrong permissions', 'Other users of the server may be able to read your events, or PHP may not be able to write them.', [['Set them:', 'chmod '.$mode.' '.$root]]),
             $is('/^storage\.export_dir has mode/') => $make('export mode', 'The folder for exports has the wrong permissions', 'Other users of the server may be able to read your exports, or PHP may not be able to write them.', [['Set them:', 'chmod '.$mode.' '.$this->short($this->settings->path((string) $this->settings->get('storage.export_dir', 'storage/astrolab/exports')))]]),
             $check->name === 'storage placement', $is('/^storage\.root resolves under/') => $make('public', 'Anyone may be able to download your events', 'Astrolab’s folder is inside a folder that the web server gives to visitors.', [['Move it, and set its new place as storage.root in config/astrolab.php, for example:', "'root' => 'storage/astrolab',"], ['Then tell the engine:', self::CONFIG]]),

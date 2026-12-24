@@ -36,10 +36,10 @@ return [
 
     // ─── Storage ────────────────────────────────────────────────────────────────────────────
     'storage' => [
-        'root' => 'storage/astrolab',        // doctor FAILS if this resolves under a web-served root
+        'root' => 'storage/app/astrolab',        // doctor FAILS if this resolves under a web-served root
         'dir_mode' => '0750',
         'file_mode' => '0640',
-        'export_dir' => 'storage/astrolab/exports',
+        'export_dir' => 'storage/app/astrolab/exports',
         'retention_days_raw' => 14,
         'retention_days_parquet' => 400,
         'retention_days_rollup' => 1100,
@@ -171,8 +171,9 @@ return [
     ],
 
     // ─── Dashboard ──────────────────────────────────────────────────────────────────────────
-    // Open to everyone only where APP_ENV is `local`. Anywhere else the gate decides, and it lets
-    // nobody in until app/Providers/AstrolabServiceProvider.php names them.
+    // Open to everyone only where APP_ENV is `local`. Anywhere else it takes the password that
+    // `php artisan astrolab:password` sets, or to be logged in to your application as somebody whom
+    // app/Providers/AstrolabServiceProvider.php names. Until there is one of the two: nobody.
     'dashboard' => [
         'enabled' => env('ASTROLAB_DASHBOARD_ENABLED', true),
         // The log pages show what the log files hold. Secrets are hidden by pattern; some may remain.
@@ -181,6 +182,7 @@ return [
         'domain' => env('ASTROLAB_DASHBOARD_DOMAIN'),
         'middleware' => ['web'],
         'gate' => 'viewAstrolab',
+        'password' => env('ASTROLAB_PASSWORD'),           // a hash; set by `astrolab:password`
         'timezone' => env('ASTROLAB_DASHBOARD_TIMEZONE'), // null = app.timezone
     ],
 ];

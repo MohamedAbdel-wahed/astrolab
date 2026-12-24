@@ -269,9 +269,10 @@ greps for them and fails the build on a hit.
 
 | Path | Mode | Notes |
 | --- | --- | --- |
-| `storage/astrolab/` | 0750 | Must resolve outside any web-served root; `doctor` fails if it is reachable under `public/` |
-| `storage/astrolab/events/**`, `rollups/**` | 0640 | Written with an explicit `umask`, not inherited |
-| `storage/astrolab/exports/**` | 0640 | Created `O_NOFOLLOW O_EXCL` |
+| `storage/app/astrolab/` (Laravel PHP), `storage/astrolab/` | 0750 | `storage.root`. Must resolve outside any web-served root; `doctor` fails if it is reachable under `public/` |
+| `storage/astrolab/`, `bin/`, `astrolab.toml` (Laravel PHP) | 0755, 0644 | The engine and its settings, no data and no secret. The website may be another user than the installer: it reads and runs them and cannot change them |
+| `events/**`, `rollups/**` under `storage.root` | 0640 | Written with an explicit `umask`, not inherited |
+| `exports/**` under `storage.root` | 0640 | Created `O_NOFOLLOW O_EXCL` |
 | `astrolab.sock` | 0600 | Owned by the app user; mode set via `umask` *before* `bind()`, since `chmod` after `bind` leaves a race window |
 
 The socket mode is applied before `bind` deliberately: setting it afterwards leaves a window in

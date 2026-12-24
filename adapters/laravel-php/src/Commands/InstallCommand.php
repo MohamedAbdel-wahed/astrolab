@@ -20,6 +20,8 @@ final class InstallCommand extends Command
     public function handle(Settings $settings): int
     {
         if ($this->option('engine-config')) {
+            $this->openEngine($settings);
+
             return $this->writeEngineConfig($settings, overwrite: true) ? self::SUCCESS : self::FAILURE;
         }
 
@@ -40,14 +42,26 @@ final class InstallCommand extends Command
         // (umask is process-global; decision A14).
         $root = $settings->path((string) $settings->get('storage.root', 'storage/astrolab'));
         $mode = $this->mode((string) $settings->get('storage.dir_mode', '0750'));
-        $dirs = [$root, $settings->path((string) $settings->get('storage.export_dir', $root.'/exports'))];
+        // The website is often another user than the one installing. What it only reads and runs is
+        // open to it; where it writes events it makes itself, if the folder above is shared with it.
+        $dirs = [];
+        if (is_dir($root) || $this->isWithin($root, $settings->binary()) || ! $this->isShared(dirname($root))) {
+            $dirs[$root] = $this->mode($settings->rootMode());
+            $dirs[$settings->path((string) $settings->get('storage.export_dir', $root.'/exports'))] = $mode;
+        }
+        $home = $settings->path('storage/astrolab');
         // The binary's directory is Astrolab's own only inside the storage root. Elsewhere it may
         // be one like /usr/local/bin, whose permissions are not ours to change.
         $binaryDir = dirname($settings->binary());
-        if ($this->isWithin($root, $binaryDir)) {
-            $dirs[] = $binaryDir;
+        foreach ([$home, $binaryDir] as $dir) {
+            if ($this->isWithin($root, $binaryDir) && $dir === $binaryDir || $this->isWithin($home, $binaryDir)) {
+                $dirs[$dir] = $mode | 0055;
+            }
         }
-        foreach ($dirs as $dir) {
+        if ($this->isWithin($home, dirname($settings->configPath()))) {
+            $dirs[$home] ??= $mode | 0055;
+        }
+        foreach ($dirs as $dir => $mode) {
             if (! is_dir($dir) && ! Quiet::call(static fn () => mkdir($dir, $mode, true)) && ! is_dir($dir)) {
                 $this->components->error('Could not create a storage directory.');
                 $failed = true;
@@ -57,7 +71,7 @@ final class InstallCommand extends Command
             Quiet::call(static fn () => chmod($dir, $mode));
         }
 
-        $this->keepOutOfGit($settings, [...$dirs, $settings->binary(), $settings->configPath()]);
+        $this->keepOutOfGit($settings, [...array_keys($dirs), $settings->binary(), $settings->configPath()]);
 
         if ($this->isUnderPublic($root)) {
             $this->components->error('storage.root resolves under the public directory. Move it: it holds raw event data.');
@@ -158,7 +172,7 @@ final class InstallCommand extends Command
         }
 
         $dir = dirname($path);
-        $dirMode = $this->mode((string) $settings->get('storage.dir_mode', '0750'), 0750);
+        $dirMode = $this->mode((string) $settings->get('storage.dir_mode', '0750')) | 0055;
         if (! is_dir($dir) && ! Quiet::call(static fn () => mkdir($dir, $dirMode, true)) && ! is_dir($dir)) {
             $this->components->error('Could not create the directory for astrolab.toml.');
 
@@ -168,7 +182,8 @@ final class InstallCommand extends Command
         // Written through a temporary file in the SAME directory and renamed, so a reader (the
         // daemon, a concurrent CLI call) never sees a half-written configuration. The mode is set
         // before the rename, so the file is never world-readable even briefly.
-        $mode = $this->mode((string) $settings->get('storage.file_mode', '0640'), 0640);
+        // Readable by the website too, whoever installs: it names paths and limits, and no secret.
+        $mode = $this->mode((string) $settings->get('storage.file_mode', '0640'), 0640) | 0044;
         $temp = $path.'.tmp-'.getmypid();
         $written = Quiet::call(static fn () => file_put_contents($temp, $rendered, LOCK_EX));
         if ($written === false || $written !== strlen($rendered)) {
@@ -219,6 +234,26 @@ final class InstallCommand extends Command
         $this->components->info('Engine binary found and SHA-256 verified.');
 
         return true;
+    }
+
+    /** An installation from before 0.3.1 kept the website out, unless it ran as the user who installed. */
+    private function openEngine(Settings $settings): void
+    {
+        $home = $settings->path('storage/astrolab');
+        $binaryDir = dirname($settings->binary());
+        if ($this->isWithin($home, $binaryDir)) {
+            foreach ([$home, $binaryDir] as $dir) {
+                Quiet::call(static fn () => chmod($dir, (fileperms($dir) & 0777) | 0055));
+            }
+        }
+    }
+
+    /** Whether other users than its owner write in this folder, as in Laravel's storage on a server. */
+    private function isShared(string $dir): bool
+    {
+        $stat = Quiet::call(static fn () => stat($dir));
+
+        return is_array($stat) && (($stat['mode'] & 0022) !== 0 || (function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid()));
     }
 
     private function mode(string $octal, int $fallback = 0750): int

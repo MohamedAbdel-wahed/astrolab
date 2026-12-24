@@ -137,8 +137,8 @@ the PHP package (`.gitattributes`). The root `composer.json` and `adapters/larav
 must agree; `scripts/release/test-composer-root.sh` checks it.
 
 A fix to the PHP package alone needs no new engine: tag the commit `vX.Y.Z+1`, set `PHP_VERSION` in
-`install.sh`, and replace `install.sh` and `SHA256SUMS` in the engine's release (`package.sh` writes
-the list). 0.1.1 was made this way: 0.1.0 refused Laravel 13.
+`install.sh`, and make a release `vX.Y.Z+1` with that `install.sh` alone: it is then the newest, and still takes the
+engine from the release that has it. 0.3.1 is made this way.
 
 ### 7. Rust: crates.io
 

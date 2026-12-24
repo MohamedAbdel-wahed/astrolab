@@ -7,11 +7,13 @@ namespace Astrolab\Reports;
 use Astrolab\Exceptions\ReportNameCollision;
 use Astrolab\Exceptions\UnknownReport;
 use Astrolab\Report;
+use Astrolab\Support\Quiet;
+use Closure;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Container\Container;
-use Astrolab\Support\Quiet;
 use PhpToken;
 use ReflectionClass;
+use Throwable;
 
 /**
  * Finds Report classes in the configured directory and resolves them by kebab-case name.
@@ -66,7 +68,7 @@ final class ReportRegistry
             return $this->map;
         }
 
-        $cached = $this->cache?->get($this->cacheKey);
+        $cached = $this->cached(fn (Repository $cache): mixed => $cache->get($this->cacheKey));
         if (is_array($cached)) {
             /** @var array<string, class-string<Report>> $cached */
             return $this->map = $cached + $this->explicitOnly($cached);
@@ -83,7 +85,7 @@ final class ReportRegistry
     public function refresh(): array
     {
         $map = $this->discover();
-        $this->cache?->forever($this->cacheKey, $map);
+        $this->cached(fn (Repository $cache): bool => $cache->forever($this->cacheKey, $map));
 
         return $this->map = $map;
     }
@@ -91,7 +93,20 @@ final class ReportRegistry
     public function forget(): void
     {
         $this->map = null;
-        $this->cache?->forget($this->cacheKey);
+        $this->cached(fn (Repository $cache): bool => $cache->forget($this->cacheKey));
+    }
+
+    /**
+     * The cache only saves a scan. One that cannot be used (a file another user made, a store that is
+     * down) means scanning again, never a page that fails.
+     */
+    private function cached(Closure $use): mixed
+    {
+        try {
+            return $this->cache === null ? null : $use($this->cache);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

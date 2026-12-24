@@ -102,7 +102,9 @@ it('install creates storage with the configured mode and verifies the binary SHA
         ->expectsOutputToContain('SHA-256 verified')
         ->assertSuccessful();
 
-    expect(fileperms($this->storage) & 0777)->toBe(0750)
+    // The website may run as another user and has to start the engine in there; exports stay closed.
+    expect(fileperms($this->storage) & 0777)->toBe(0755)
+        ->and(fileperms($this->storage.'/bin') & 0777)->toBe(0755)
         ->and(is_dir(config('astrolab.storage.export_dir')))->toBeTrue()
         ->and(fileperms(config('astrolab.storage.export_dir')) & 0777)->toBe(0750);
 });
@@ -151,7 +153,7 @@ it('install writes astrolab.toml from config/astrolab.php, with the storage file
         ->assertSuccessful();
 
     $toml = (string) file_get_contents($config);
-    expect(fileperms($config) & 0777)->toBe(0640)
+    expect(fileperms($config) & 0777)->toBe(0644)
         ->and($toml)->toContain('[limits]')
         ->and($toml)->toContain('timeout_ms = 5000')
         // the engine is given absolute paths: its working directory is not the application root
@@ -190,6 +192,7 @@ it('install refuses to write the engine configuration under the public directory
 it('doctor reports a missing astrolab.toml, and a stale one, without failing the run', function () {
     $config = $this->storage.'/astrolab.toml';
     config(['astrolab.engine.config' => $config, 'astrolab.engine.sha256' => hash_file('sha256', $this->binary)]);
+    chmod($this->storage, 0755);
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
@@ -227,7 +230,7 @@ it('doctor reports a healthy setup and lists the discovered reports and money fi
         'astrolab.reports.path' => __DIR__.'/../Fixtures/Reports',
         'astrolab.engine.sha256' => hash_file('sha256', $this->binary),
     ]);
-    chmod($this->storage, 0750);
+    chmod($this->storage, 0755);
     app()->forgetInstance(\Astrolab\Support\Settings::class);
     app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
 

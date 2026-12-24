@@ -10,7 +10,7 @@ The engine (`core`, `engine`) was not frozen, as PHP runs on it.
 
 | | Laravel PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| Published | 0.2.0; 0.3.0 is ready | 0.1.0, no dashboard | 0.1.0, no dashboard |
+| Published | 0.3.0; 0.3.1 is ready | 0.1.0, no dashboard | 0.1.0, no dashboard |
 | Events, reports, export, doctor, prune | yes | yes | yes |
 | Dashboard, switches in the environment, `astrolab:update` | yes | written, not published | written, not published |
 | Log pages | today's design | the design of commit `a97ebca` | the design of commit `a97ebca` |
@@ -21,7 +21,7 @@ With step 1 applied in a temporary copy, all three gave the same results and err
 
 ## Version numbers until then
 
-The engine and the PHP package are 0.3.0. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
+The engine is 0.3.0 and the PHP package 0.3.1. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
 
 - `install.sh` gives Rust and Go projects `RUST_GO_VERSION`, and Go the engine of that release. Raise it when they are
   published.
@@ -95,6 +95,13 @@ Copy the styles and the script unchanged, then make the pages produce the HTML t
 - The menu at the left is for navigation; a log's filters are above its list, never at the side.
 - The colours button is a sun or a moon that opens a menu: light, dark, system.
 - An error row is calm: red at its left edge only.
+- It has to work on a server as it is, with no edit of nginx, permissions or code (0.3.1, after the first real server):
+  - The style and the script have no `.css` or `.js` in their address: many nginx sites answer those themselves.
+  - The website is often another user than the one who installed. It can read and start the engine, and makes the events'
+    folder itself (`Settings::rootMode`, `InstallCommand`).
+  - A password of its own (`src/Dashboard/Password.php`) opens it, whatever login the application has. A refusal is an
+    answer, not an exception, so the application's error pages cannot replace it.
+  - A log or a cache that cannot be written never fails a page.
 - No delete or clear button for logs. For a very big Laravel log, a note on the Health page with `LOG_STACK=daily` and
   `LOG_DAILY_DAYS=14` was agreed for PHP after 0.3.0. Rust and Go need their own framework's words for it.
 - Examples and defaults suit any application: no shop, no currency.

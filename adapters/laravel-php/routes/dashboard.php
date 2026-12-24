@@ -7,6 +7,8 @@ use Astrolab\Http\Controllers\HealthController;
 use Astrolab\Http\Controllers\LogController;
 use Astrolab\Http\Controllers\OverviewController;
 use Astrolab\Http\Controllers\ReportController;
+use Astrolab\Http\Controllers\SignInController;
+use Astrolab\Http\Middleware\Authorize;
 use Astrolab\Support\Settings;
 use Illuminate\Support\Facades\Route;
 
@@ -20,4 +22,8 @@ if ((new Settings((array) config('astrolab')))->logsEnabled()) {
     Route::get('/logs/{source}/{id}', [LogController::class, 'show'])->where(['source' => '[^/]+', 'id' => '.+'])->name('logs.entry');
 }
 Route::get('/health', HealthController::class)->name('health');
-Route::get('/assets/{file}', AssetController::class)->where('file', 'astrolab\.(css|js)')->name('asset');
+// No .css or .js in the address: many nginx sites answer those themselves, with 404 if there is no such file.
+Route::get('/assets/{file}', AssetController::class)->where('file', 'style|script')->withoutMiddleware(Authorize::class)->name('asset');
+// The way in, so open to all.
+Route::get('/sign-in', [SignInController::class, 'show'])->withoutMiddleware(Authorize::class)->name('sign-in');
+Route::post('/sign-in', [SignInController::class, 'store'])->withoutMiddleware(Authorize::class);

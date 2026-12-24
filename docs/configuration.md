@@ -220,7 +220,9 @@ that contains them:
 | `dashboard.path` | `astrolab` | `ASTROLAB_DASHBOARD_PATH`. Where the dashboard is |
 | `dashboard.domain` | `null` | `ASTROLAB_DASHBOARD_DOMAIN`. Serve it on this domain only |
 | `dashboard.middleware` | `['web']` | Middleware before the check of the gate, which is always there |
-| `dashboard.gate` | `viewAstrolab` | The gate asked outside `APP_ENV=local`. Without a definition nobody gets in |
+| `dashboard.gate` | `viewAstrolab` | The gate asked outside `APP_ENV=local`. Without a definition nobody gets in by it |
+| `dashboard.password` | `null` | `ASTROLAB_PASSWORD`, a hash written by `php artisan astrolab:password`. Opens the dashboard outside `APP_ENV=local` without the application's login. Anything that is not a hash counts as none. Laravel PHP only |
+| `storage.root`, `storage.export_dir` | `storage/app/astrolab`, `…/exports` | Laravel PHP keeps events apart from the engine, so that the website's user can own them |
 | `dashboard.timezone` | `null` | `ASTROLAB_DASHBOARD_TIMEZONE`. Where a day begins on the dashboard's own charts; `null` = `app.timezone`. A report keeps its own |
 | `schedule.enabled` | `false` | `ASTROLAB_SCHEDULE`. Schedules `astrolab:compact` daily, then `astrolab:prune` daily, neither overlapping itself. Off by default because prune deletes data past `storage.retention_days_*`: check with `astrolab:prune --dry-run` first |
 | `schedule.compact_at` | `03:00` | Time of the daily compact |

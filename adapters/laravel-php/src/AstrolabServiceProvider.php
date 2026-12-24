@@ -14,6 +14,7 @@ use Astrolab\Commands\DaemonCommand;
 use Astrolab\Commands\DoctorCommand;
 use Astrolab\Commands\InstallCommand;
 use Astrolab\Commands\MakeReportCommand;
+use Astrolab\Commands\PasswordCommand;
 use Astrolab\Commands\PruneCommand;
 use Astrolab\Commands\UpdateCommand;
 use Astrolab\Contracts\AstrolabClient;
@@ -101,6 +102,7 @@ final class AstrolabServiceProvider extends ServiceProvider
                 PruneCommand::class,
                 DaemonCommand::class,
                 DoctorCommand::class,
+                PasswordCommand::class,
                 UpdateCommand::class,
             ]);
         }

@@ -66,7 +66,7 @@ it('lets nobody in outside the local environment until the gate says so', functi
 
     $this->actingAs((new User)->forceFill(['id' => 1, 'email' => 'someone@example.com']));
     $this->get('/astrolab'.$path)->assertForbidden();
-})->with(['', '/reports', '/reports/daily-revenue', '/logs', '/health', '/assets/astrolab.js']);
+})->with(['', '/reports', '/reports/daily-revenue', '/logs', '/health']);
 
 it('lets in exactly whom the gate names', function () {
     answering(overviewAnswer());
@@ -271,8 +271,8 @@ it('has Health out of the menu, and tells the other pages how much needs fixing'
 it('serves its two files and nothing else', function () {
     local();
 
-    $this->get('/astrolab/assets/astrolab.css')->assertOk()->assertHeader('Content-Type', 'text/css; charset=utf-8');
-    $this->get('/astrolab/assets/astrolab.js')->assertOk()->assertHeader('Content-Type', 'text/javascript; charset=utf-8');
+    $this->get('/astrolab/assets/style')->assertOk()->assertHeader('Content-Type', 'text/css; charset=utf-8');
+    $this->get('/astrolab/assets/script')->assertOk()->assertHeader('Content-Type', 'text/javascript; charset=utf-8');
     foreach (['other.js', 'astrolabxjs', '..%2Fviews%2Foverview.blade.php'] as $file) {
         $this->get('/astrolab/assets/'.$file)->assertNotFound();
     }

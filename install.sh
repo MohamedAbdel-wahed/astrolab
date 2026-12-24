@@ -17,7 +17,7 @@
 
 VERSION=0.3.0
 # The PHP package can have a newer patch release than the engine.
-PHP_VERSION=0.3.0
+PHP_VERSION=0.3.1
 # The newest Laravel Rust and Laravel Go packages, and the engine that the Go one expects.
 RUST_GO_VERSION=0.1.0
 RELEASES=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download
@@ -46,7 +46,7 @@ step() {
     shift
     if "$@" </dev/null >"$WORK/log" 2>&1; then
         tick "$what"
-        awk '/^[[:space:]]*$/ { warn = 0 } /^[[:space:]]*WARN[[:space:]]/ { warn = 1 } warn' "$WORK/log" | sed 's/^/  /'
+        [ -n "${QUIET-}" ] || awk '/^[[:space:]]*$/ { warn = 0 } /^[[:space:]]*WARN[[:space:]]/ { warn = 1 } warn' "$WORK/log" | sed 's/^/  /'
         return 0
     fi
     cross "$what"
@@ -227,7 +227,7 @@ keep_out_of_git() {
 fetch_engine() {
     name=astrolab-$VERSION-linux-$ARCH
     dir=$(dirname "$BINARY")
-    (umask 027 && mkdir -p "$dir") || fail "could not create $dir"
+    (umask 022 && mkdir -p "$dir") || fail "could not create $dir"
     keep_out_of_git
     TMP=$(mktemp -d "$dir/.download.XXXXXX") || fail "could not create a temporary directory in $dir"
     for file in "$name" SHA256SUMS; do
@@ -455,6 +455,20 @@ edit() {
     "$2" >"$WORK/new" && cat "$WORK/new" >"$1" && tick "edited $1"
 }
 
+# Outside APP_ENV=local the dashboard opens with a password: it shows the logs.
+ask_password() {
+    [ -f .env ] && [ "$(env_value APP_ENV)" != local ] && [ -z "$(env_value ASTROLAB_PASSWORD)" ] || return 0
+    if [ "$YES" = 0 ]; then
+        say ""
+        say "  Choose the password that opens Astrolab on this site."
+        for _ in 1 2 3; do
+            if php artisan astrolab:password </dev/tty >/dev/tty 2>&1; then return 0; fi
+        done
+    fi
+    TODO="$TODO
+    Choose the password that opens Astrolab:  php artisan astrolab:password"
+}
+
 install_php() {
     # shellcheck disable=SC2016 # PHP, not shell
     have=$(php -r '$c = json_decode((string) file_get_contents("composer.json"), true); echo $c["require"][$argv[1]] ?? "";' "$PHP_PACKAGE" </dev/null)
@@ -465,10 +479,13 @@ install_php() {
     fi
     # Publishes config/astrolab.php only if there is none, and keeps an existing astrolab.toml.
     step "php artisan astrolab:install" php artisan astrolab:install --no-interaction || exit 1
+    # What can wait is shown on the dashboard's own Health page, in plain words.
+    QUIET=1
     step "php artisan astrolab:doctor" php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS php artisan astrolab:doctor;"
-    NEXT="$NEXT
-    php artisan astrolab:make-report NewUsers
-  and see it in your browser at /astrolab (php artisan serve)."
+    QUIET=
+    ask_password
+    path=$(env_value ASTROLAB_DASHBOARD_PATH)
+    OPEN="Open /${path:-astrolab} on your site."
 }
 
 install_go() {
@@ -595,6 +612,7 @@ main() {
     fi
     approve
 
+    OPEN=
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     WORK=$(mktemp -d "$PWD/.astrolab-install.XXXXXX") || fail "could not create a temporary directory in the project"
@@ -612,6 +630,7 @@ main() {
 "
     [ -z "$PROBLEMS" ] || fail "installed, but not everything works yet. Look at and run again:$PROBLEMS"
     say "  ${BOLD}Astrolab is installed.$PLAIN"
+    [ -z "$OPEN" ] || say "  $OPEN"
     [ -z "$NEXT" ] || say "  Next, make your first report:$NEXT"
 }
 

@@ -6,6 +6,7 @@ namespace Astrolab\Client;
 
 use Astrolab\Exceptions\EngineUnavailable;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * `engine.mode = "auto"`: the daemon if reachable, else the CLI, and "never silently neither".
@@ -34,10 +35,14 @@ final class AutoTransport implements Transport
                 throw $socketFailure;
             }
 
-            $this->logger?->warning('Astrolab: daemon unavailable, falling back to the CLI.', [
-                'op' => $op,
-                'reason' => $socketFailure->getMessage(),
-            ]);
+            try {
+                $this->logger?->warning('Astrolab: daemon unavailable, falling back to the CLI.', [
+                    'op' => $op,
+                    'reason' => $socketFailure->getMessage(),
+                ]);
+            } catch (Throwable) {
+                // A log that cannot be written must not lose the answer; the Response says it too.
+            }
 
             try {
                 $response = $this->cli->send($op, $payload);

@@ -92,6 +92,21 @@ final class Settings
         return $this->path((string) $this->get('engine.binary', 'storage/astrolab/bin/astrolab'));
     }
 
+    /**
+     * The mode of storage.root. With the engine inside it (the layout before 0.3.1) others may pass
+     * through and look: the website often runs as another user than the one who installed, and has to
+     * start the engine. Event data stays closed: the engine makes its folders 0750 and files 0640.
+     */
+    public function rootMode(): string
+    {
+        $mode = (string) $this->get('storage.dir_mode', '0750');
+        $root = rtrim($this->path((string) $this->get('storage.root', 'storage/astrolab')), '/').'/';
+
+        return preg_match('/^0?[0-7]{3}$/D', $mode) === 1 && str_starts_with($this->binary(), $root)
+            ? sprintf('%04o', octdec($mode) | 0055)
+            : $mode;
+    }
+
     public function socket(): string
     {
         return $this->path((string) $this->get('engine.socket', 'storage/astrolab/astrolab.sock'));

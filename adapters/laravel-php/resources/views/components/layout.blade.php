@@ -29,8 +29,8 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="color-scheme" content="light dark">
     <title>{{ $title }} - Astrolab</title>
-    <link rel="stylesheet" href="{{ AssetController::url('astrolab.css') }}">
-    <script src="{{ AssetController::url('astrolab.js') }}"></script>
+    <link rel="stylesheet" href="{{ AssetController::url('style') }}">
+    <script src="{{ AssetController::url('script') }}"></script>
 </head>
 <body>
     <a class="skip" href="#main">Skip to content</a>
