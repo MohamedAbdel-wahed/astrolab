@@ -414,6 +414,36 @@ fn a_part_is_reserved_for_by_its_rows() {
     assert!(held >= ROWS * 1024, "{held}");
 }
 
+/// A part whose text compresses well holds far more than its file says: that is charged once it
+/// is read, on top of what was reserved for it before.
+#[test]
+fn a_part_is_charged_for_what_it_turns_out_to_hold() {
+    const ROWS: u64 = 4000;
+    const TEXT: u64 = ROWS * 4000;
+    let dir = Dir::events(&vec![
+        json!({"ts":"2026-03-01T00:00:00Z","event":"x","p":"a".repeat(4000)});
+        ROWS as usize
+    ]);
+    compact(&dir.config());
+    let mut query = count();
+    query["query"]["filter"] = json!({"field":"p","op":"ne","value":""});
+    let held = charged(&dir.config(), &query, 1);
+    // The text and half again while it is decoded; then at most a batch of rows and the change.
+    assert!(held >= TEXT + TEXT / 2, "{held}");
+    assert!(held <= TEXT + TEXT / 2 + 4 * MB, "{held}");
+}
+
+#[test]
+fn what_threads_hold_of_long_lines_ahead_is_charged() {
+    const LEN: u64 = 700_000;
+    let row = json!({"ts":"2026-03-01T00:00:00Z","event":"x","p":"a".repeat(LEN as usize)});
+    let two = Dir::events(&[row.clone(), row]);
+    let queue = reserved(&few(), 2, MB, 1024);
+    let held = charged(&two.config(), &count(), 2) - queue;
+    // Both lines are out at once, each reserved for itself.
+    assert!(held >= 2 * 2 * LEN, "{held}");
+}
+
 #[test]
 fn one_thread_holds_one_long_line_at_a_time() {
     let row = json!({"ts":"2026-03-01T00:00:00Z","event":"x","p":"a".repeat(700_000)});
@@ -459,15 +489,25 @@ fn the_charge_follows_the_size_of_what_is_held() {
 /// memory is run again on one thread.
 #[test]
 fn what_is_ahead_of_the_query_does_not_fail_it() {
-    let rows: Vec<Value> = (0..190)
+    // Short lines, and lines long enough that each one ahead is reserved for by itself.
+    for (count, len) in [(190, 500_000), (35, 3_000_000)] {
+        fails_only_because_of_what_is_ahead(count, len);
+    }
+}
+
+fn fails_only_because_of_what_is_ahead(count: usize, len: usize) {
+    let rows: Vec<Value> = (0..count)
         .map(|i| {
-            json!({"ts":"2026-03-01T00:00:00Z","event":"x","v":format!("{}{i}", "0".repeat(500_000))})
+            json!({"ts":"2026-03-01T00:00:00Z","event":"x","v":format!("{}{i}", "0".repeat(len))})
         })
         .collect();
     let dir = Dir::events(&rows);
     let query =
         wire(json!({"kind":"aggregate","select":[{"fn":"count_distinct","field":"v","as":"d"}]}));
     let mut config = dir.config();
+    if len > MB as usize {
+        config.limits.max_record_bytes = 4 * MB;
+    }
     config.limits.max_memory_mb = charged(&config, &query, 1).div_ceil(MB);
     for workers in [2, 4] {
         let mut plan = build(&config, &query);
@@ -477,7 +517,7 @@ fn what_is_ahead_of_the_query_does_not_fail_it() {
             "limit_exceeded",
             "the limit must be one the threads do not fit under"
         );
-        assert_eq!(shown(&plan)["rows"][0]["d"], 190, "{workers} workers");
+        assert_eq!(shown(&plan)["rows"][0]["d"], count, "{workers} workers");
     }
 }
 
