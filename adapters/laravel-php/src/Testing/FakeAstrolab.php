@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Astrolab\Testing;
 
 use Astrolab\Contracts\AstrolabClient;
+use Astrolab\Entries;
+use Astrolab\EntryQuery;
 use Astrolab\Exceptions\AstrolabException;
 use Astrolab\Exceptions\UnknownReport;
 use Astrolab\ExportResult;
@@ -13,6 +15,7 @@ use Astrolab\Reports\ReportRegistry;
 use Astrolab\Result;
 use Astrolab\Security;
 use Astrolab\Support\EventNormalizer;
+use Astrolab\Support\Name;
 use Astrolab\Support\Settings;
 use Closure;
 use Illuminate\Support\Collection;
@@ -33,6 +36,11 @@ final class FakeAstrolab implements AstrolabClient
     private array $reportResults = [];
 
     private ?Result $defaultResult = null;
+
+    private ?Entries $entriesResult = null;
+
+    /** @var list<array<string, mixed>> */
+    private array $askedEntries = [];
 
     /** @var list<array<string, mixed>> */
     private array $executed = [];
@@ -68,6 +76,16 @@ final class FakeAstrolab implements AstrolabClient
     public function logs(string $source): Query
     {
         return Query::onLogs($source, $this);
+    }
+
+    public function entries(string $source): EntryQuery
+    {
+        return new EntryQuery(function (array $payload): Entries {
+            $this->askedEntries[] = $payload;
+
+            return $this->entriesResult
+                ?? throw new AstrolabException('FakeAstrolab has no log entries. Call Astrolab::fakeEntries($answer).');
+        }, ['source' => Name::assert($source, 'log source')]);
     }
 
     public function funnel(array $steps): Query
@@ -163,6 +181,19 @@ final class FakeAstrolab implements AstrolabClient
         return $this;
     }
 
+    /**
+     * Stub every answer about log entries, in the engine's shape: `entries`, `groups`, `next`,
+     * `complete`, `reached`. What is left out is empty, and complete.
+     *
+     * @param  array<string, mixed>  $answer
+     */
+    public function fakeEntries(array $answer): self
+    {
+        $this->entriesResult = Entries::fromArray($answer + ['source' => 'fake', 'parser' => 'laravel', 'complete' => true]);
+
+        return $this;
+    }
+
     // ---- inspection ---------------------------------------------------------------------------
 
     /**
@@ -183,6 +214,16 @@ final class FakeAstrolab implements AstrolabClient
     public function executedSpecs(): array
     {
         return $this->executed;
+    }
+
+    /**
+     * Payloads of every question about log entries.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function askedEntries(): array
+    {
+        return $this->askedEntries;
     }
 
     // ---- assertions ---------------------------------------------------------------------------

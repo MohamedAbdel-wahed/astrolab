@@ -109,6 +109,7 @@ final class CliTransport implements Transport
         return match ($op) {
             // A spec carrying `output` is an export; the engine decides from the spec itself.
             'query', 'export' => [['query', '--format', 'json'], Json::encode($payload)],
+            'entries' => [['entries'], Json::encode($payload)],
             // One NDJSON line per event; one process per FLUSH, never per event.
             'ingest' => [['ingest'], $this->ndjson($payload)],
             'compact', 'aggregate' => [[$op], ''],

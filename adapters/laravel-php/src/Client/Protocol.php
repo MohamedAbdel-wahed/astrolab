@@ -20,13 +20,13 @@ final class Protocol
     /** Request frames are capped at 256 KiB; the daemon closes the connection on a longer one. */
     public const MAX_REQUEST_BYTES = 262_144;
 
-    public const OPS = ['query', 'export', 'ingest', 'compact', 'aggregate', 'prune', 'ping', 'version'];
+    public const OPS = ['query', 'export', 'ingest', 'compact', 'aggregate', 'prune', 'ping', 'version', 'entries'];
 
     /** Ops that may rightly run for minutes: the client waits `engine.maintenance_timeout_ms`. */
     public const MAINTENANCE = ['compact', 'aggregate', 'prune'];
 
     /** Ops that are safe to repeat: a retry over another transport cannot double-apply them. */
-    public const IDEMPOTENT = ['query', 'ping', 'version'];
+    public const IDEMPOTENT = ['query', 'ping', 'version', 'entries'];
 
     public static function newId(): string
     {

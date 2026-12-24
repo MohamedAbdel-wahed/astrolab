@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Astrolab\Contracts;
 
+use Astrolab\EntryQuery;
 use Astrolab\Query;
 use Astrolab\Security;
 
@@ -25,6 +26,9 @@ interface AstrolabClient extends QueryRunner
 
     /** Aggregate over a named log source. */
     public function logs(string $source): Query;
+
+    /** Single entries of a named log source. */
+    public function entries(string $source): EntryQuery;
 
     /**
      * @param  list<string|array{event: string, where?: \Astrolab\Filter}>  $steps
