@@ -167,9 +167,9 @@ resolution  = 60                   # seconds. A relative window's `to` is floore
                                    # repeated lastDays(30) calls share a key (decision A8).
                                    # 0 disables flooring: always fresh, never a cache hit.
 
-# ─── Dashboard: off by default, gated when on ───────────────────────────────────
+# ─── Dashboard: Laravel PHP only so far; the engine serves no pages and ignores this ────────────
 [dashboard]
-enabled    = false                 # no dashboard exists yet; no adapter route reads these
+enabled    = false                 # the engine's own default. Laravel PHP: true, see below
 path       = "/astrolab"
 gate       = "viewAstrolab"        # no token-in-query-string mode exists
 ```
@@ -191,7 +191,14 @@ that contains them:
 | `engine.config` | `storage/astrolab/astrolab.toml` | Where `astrolab.toml` is written. The CLI transport and `astrolab:daemon` pass it as `--config` when the file exists. Without the file the engine searches its working directory, then uses its built-in defaults. Install refuses a path under `public/` |
 | `engine.maintenance_timeout_ms` | `3600000` | How long the adapter waits for `compact`, `aggregate` and `prune`, on both transports. Queries and ingest keep `limits.timeout_ms` plus one second. In `auto` mode none of these is retried over the CLI once the daemon has received it. Giving up over the socket does not stop the daemon's compaction; on the CLI it kills the engine process |
 | `reports.namespace` | `App\Reports` | Namespace used by `astrolab:make-report` |
-| `schedule.enabled` | `false` | Schedules `astrolab:compact` daily, then `astrolab:prune` daily, neither overlapping itself. Off by default because prune deletes data past `storage.retention_days_*`: check with `astrolab:prune --dry-run` first |
+| `enabled` | `true` | `ASTROLAB_ENABLED`. Off: `track()` records nothing, there is no dashboard and nothing is scheduled. Reports the application asks for still answer. Good for tests: set it to `false` in `phpunit.xml` |
+| `dashboard.enabled` | `true` | `ASTROLAB_DASHBOARD_ENABLED`. Off: no dashboard routes exist |
+| `dashboard.path` | `astrolab` | `ASTROLAB_DASHBOARD_PATH`. Where the dashboard is |
+| `dashboard.domain` | `null` | `ASTROLAB_DASHBOARD_DOMAIN`. Serve it on this domain only |
+| `dashboard.middleware` | `['web']` | Middleware before the check of the gate, which is always there |
+| `dashboard.gate` | `viewAstrolab` | The gate asked outside `APP_ENV=local`. Without a definition nobody gets in |
+| `dashboard.timezone` | `null` | `ASTROLAB_DASHBOARD_TIMEZONE`. Where a day begins on the dashboard's own charts; `null` = `app.timezone`. A report keeps its own |
+| `schedule.enabled` | `false` | `ASTROLAB_SCHEDULE`. Schedules `astrolab:compact` daily, then `astrolab:prune` daily, neither overlapping itself. Off by default because prune deletes data past `storage.retention_days_*`: check with `astrolab:prune --dry-run` first |
 | `schedule.compact_at` | `03:00` | Time of the daily compact |
 | `schedule.prune_at` | `04:00` | Time of the daily prune |
 | `queue.connection` | `null` | Queue connection for `exportLater()`; `null` = the default |
@@ -199,7 +206,9 @@ that contains them:
 
 Environment variables read by the PHP config: `ASTROLAB_BINARY`, `ASTROLAB_ENGINE_VERSION`,
 `ASTROLAB_BINARY_SHA256`, `ASTROLAB_BINARY_SIGNATURE`, `ASTROLAB_MODE`, `ASTROLAB_SOCKET`,
-`ASTROLAB_WRITER_ID` (`ingest.writer_id`), `ASTROLAB_SECURITY_SOURCE` (`security.source`).
+`ASTROLAB_WRITER_ID` (`ingest.writer_id`), `ASTROLAB_SECURITY_SOURCE` (`security.source`), and
+the switches in the table above. After a change run `php artisan config:clear` if the configuration is cached;
+`astrolab.toml` need not be written again for the switches.
 
 Where the PHP defaults differ from the TOML above:
 

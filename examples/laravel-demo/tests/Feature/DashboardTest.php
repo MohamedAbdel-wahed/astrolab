@@ -19,7 +19,7 @@ class DashboardTest extends TestCase
 
     private function panels(callable $assert): void
     {
-        $this->get('/astrolab')->assertOk()->assertInertia(
+        $this->get('/demo')->assertOk()->assertInertia(
             fn (Page $page) => $page->component('Dashboard')->loadDeferredProps(
                 fn (Page $loaded) => $assert($loaded),
             ),
@@ -30,7 +30,7 @@ class DashboardTest extends TestCase
     {
         Astrolab::fake()->fakeResult([]);
 
-        $this->get('/astrolab')->assertInertia(fn (Page $page) => $page
+        $this->get('/demo')->assertInertia(fn (Page $page) => $page
             ->component('Dashboard')
             ->missing('revenue')->missing('funnel')->missing('retention')->missing('endpoints'));
     }
@@ -135,7 +135,7 @@ class DashboardTest extends TestCase
             throw new EngineUnavailable('No socket at /home/someone/secret.sock');
         });
 
-        $response = $this->get('/astrolab');
+        $response = $this->get('/demo');
         $response->assertInertia(fn (Page $page) => $page->loadDeferredProps(function (Page $loaded) {
             foreach (['revenue', 'funnel', 'retention', 'endpoints'] as $panel) {
                 $loaded->where("$panel.status", 'error')->where("$panel.error.code", 'engine_unavailable');

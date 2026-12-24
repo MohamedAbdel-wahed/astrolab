@@ -49,9 +49,9 @@ list() {
 done | xargs -0 cp --parents -t "$TMP/repo")
 git init -q "$TMP/repo" && git -C "$TMP/repo" add -A && git -C "$TMP/repo" commit -qm x
 files=$(git -C "$TMP/repo" archive HEAD | tar -t | grep -v '/$')
-others=$(grep -vE '^(composer\.json|LICENSE|adapters/laravel-php/(README\.md|(config|src|stubs)/.+))$' <<<"$files")
+others=$(grep -vE '^(composer\.json|LICENSE|adapters/laravel-php/(README\.md|(config|resources|routes|src|stubs)/.+))$' <<<"$files")
 check "the archive holds only the package" test -z "$others"
-for f in composer.json LICENSE adapters/laravel-php/src/AstrolabServiceProvider.php adapters/laravel-php/config/astrolab.php adapters/laravel-php/stubs/report.stub; do
+for f in composer.json LICENSE adapters/laravel-php/src/AstrolabServiceProvider.php adapters/laravel-php/config/astrolab.php adapters/laravel-php/stubs/report.stub adapters/laravel-php/stubs/AstrolabServiceProvider.stub adapters/laravel-php/routes/dashboard.php adapters/laravel-php/resources/dist/astrolab.js adapters/laravel-php/resources/views/overview.blade.php; do
   check "the archive has $f" grep -qx "$f" <<<"$files"
 done
 [ "$FAILS" -eq 0 ]

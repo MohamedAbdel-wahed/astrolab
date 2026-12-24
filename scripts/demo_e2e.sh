@@ -5,7 +5,7 @@
 set -uo pipefail
 BIN=$(realpath "${1:?path to the engine binary}")
 cd "$(dirname "$0")/../examples/laravel-demo" || exit 2
-PORT=${PORT:-18765}; URL=http://127.0.0.1:$PORT/astrolab; TMP=$(mktemp -d); FAILS=0; PIDS=()
+PORT=${PORT:-18765}; URL=http://127.0.0.1:$PORT/demo; TMP=$(mktemp -d); FAILS=0; PIDS=()
 cleanup() { for p in "${PIDS[@]}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; rm -rf "$TMP"; }
 trap cleanup EXIT
 check() { # name, condition result, detail
@@ -48,6 +48,10 @@ panels() { # label
 php artisan serve --host=127.0.0.1 --port="$PORT" >"$TMP/serve" 2>&1 & PIDS+=($!)
 for _ in $(seq 50); do curl -s -o "$TMP/page" "$URL" && break; sleep 0.2; done
 eq "page answers" "$(curl -s -o "$TMP/page" -w '%{http_code}' "$URL")" 200
+# The package's own dashboard, on the same data.
+for p in '?range=90d' /reports '/reports/daily-revenue?range=90d' '/reports/checkout-funnel?range=90d' '/reports/weekly-retention?range=90d' /logs/nginx /health; do
+  eq "dashboard $p" "$(curl -s -o "$TMP/own" -w '%{http_code}' "${URL%/demo}/astrolab$p")" 200
+  ! grep -q 'class="problem"' "$TMP/own"; check "dashboard $p shows no problem" $?; done
 VER=$(php -r 'preg_match("/\"version\":\"([^\"]*)\"/", html_entity_decode(file_get_contents($argv[1])), $m); echo $m[1] ?? "";' "$TMP/page")
 panels cli
 echo "revenue: $(field revenue.total <"$TMP/revenue.json") from $(field revenue.orders <"$TMP/revenue.json") orders"
@@ -78,7 +82,7 @@ export ASTROLAB_MODE=daemon ASTROLAB_SOCKET="$TMP/a.sock"
 php artisan astrolab:install --engine-config >/dev/null 2>&1; check "engine config for the daemon" $?
 php artisan astrolab:daemon >"$TMP/daemon" 2>&1 & PIDS+=($!)
 for _ in $(seq 100); do [ -S "$TMP/a.sock" ] && break; sleep 0.1; done
-PORT=$((PORT + 1)); URL=http://127.0.0.1:$PORT/astrolab
+PORT=$((PORT + 1)); URL=http://127.0.0.1:$PORT/demo
 php artisan serve --no-reload --host=127.0.0.1 --port="$PORT" >"$TMP/serve2" 2>&1 & PIDS+=($!)
 for _ in $(seq 50); do curl -s -o /dev/null "$URL" && break; sleep 0.2; done
 panels daemon

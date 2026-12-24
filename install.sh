@@ -17,7 +17,7 @@
 
 VERSION=0.1.0
 # The PHP package can have a newer patch release than the engine.
-PHP_VERSION=0.1.1
+PHP_VERSION=0.2.0
 RELEASE_URL=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download/v$VERSION
 PHP_PACKAGE=mohamedabdel-wahed/laravel-astrolab
 GO_MODULE=github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
@@ -364,6 +364,7 @@ summary() {
         say "  Found Laravel (PHP). This will:"
         say "    add $PHP_PACKAGE $PHP_VERSION   (composer.json, composer.lock)"
         say "    create config/astrolab.php if there is none, and storage/astrolab/"
+        say "    create app/Providers/AstrolabServiceProvider.php   (who may open the dashboard at /astrolab)"
     fi
     if [ -n "$GO" ]; then
         say "  Found Laravel Go. This will:"
@@ -462,7 +463,8 @@ install_php() {
     step "php artisan astrolab:install" php artisan astrolab:install --no-interaction || exit 1
     step "php artisan astrolab:doctor" php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS php artisan astrolab:doctor;"
     NEXT="$NEXT
-    php artisan astrolab:make-report DailyRevenue"
+    php artisan astrolab:make-report DailyRevenue
+  and see it in your browser at /astrolab (php artisan serve)."
 }
 
 install_go() {

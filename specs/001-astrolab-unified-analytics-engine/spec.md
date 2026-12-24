@@ -136,7 +136,9 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
   touching disk.
 - **FR-013**: Parsers never panic on arbitrary bytes; malformed input increments `skipped_lines`
   and the report completes.
-- **FR-014**: No HTTP routes exist by default; optional dashboard routes sit behind a gate.
+- **FR-014**: The dashboard is read-only, can be switched off, and outside the local environment is closed
+  behind a gate until the application says who may see it. No other HTTP routes exist. (Changed
+  2026-12-24 at the owner's request; before, no routes existed by default.)
 - **FR-015**: Error messages carry a stable machine code and never contain an absolute path,
   credential, connection string or raw row data.
 

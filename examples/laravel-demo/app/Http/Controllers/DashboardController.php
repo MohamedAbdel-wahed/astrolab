@@ -10,8 +10,6 @@ class DashboardController
 {
     public function __invoke(Panels $panels): Response
     {
-        abort_unless((bool) config('astrolab.dashboard.enabled'), 404);
-
         // Deferred: the page renders at once and each panel loads (and can fail) on its own.
         return Inertia::render('Dashboard', [
             'revenue' => Inertia::defer(fn () => $panels->revenue(), 'revenue'),

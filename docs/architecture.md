@@ -56,7 +56,7 @@ astrolab/
 │       │                                 # client it is built on
 │       └── astrolabtest/                 # fake for application tests
 │
-├── examples/laravel-demo/                # a Laravel app with a dashboard page (docs/TRY-IT.md)
+├── examples/laravel-demo/                # a Laravel app with a page of its own (docs/TRY-IT.md)
 ├── docs/
 └── .github/workflows/
 ```

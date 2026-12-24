@@ -49,9 +49,11 @@ final class EngineConfig
                 'resolution' => (int) $settings->get('cache.resolution', 60),
             ],
             'dashboard' => [
-                'enabled' => (bool) $settings->get('dashboard.enabled', false),
-                'path' => (string) $settings->get('dashboard.path', '/astrolab'),
-                'gate' => (string) $settings->get('dashboard.gate', 'viewAstrolab'),
+                // The engine serves no pages. Its defaults, whatever the application chose, so that
+                // switching the dashboard in .env does not make this file out of date.
+                'enabled' => false,
+                'path' => '/astrolab',
+                'gate' => 'viewAstrolab',
             ],
             'sources' => self::sources($settings),
         ];

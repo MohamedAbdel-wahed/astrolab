@@ -9,6 +9,7 @@ class GatingTest extends TestCase
 {
     public function test_outside_the_local_environment_the_dashboard_is_forbidden(): void
     {
+        $this->get('/demo')->assertForbidden();
         $this->get('/astrolab')->assertForbidden();
     }
 
@@ -17,19 +18,18 @@ class GatingTest extends TestCase
         $this->app['env'] = 'local';
         Astrolab::fake()->fakeResult([]);
 
-        $this->get('/astrolab')->assertOk();
+        $this->get('/demo')->assertOk();
     }
 
-    public function test_a_disabled_dashboard_does_not_exist(): void
+    public function test_the_package_has_its_own_dashboard_beside_the_demo_page(): void
     {
         $this->app['env'] = 'local';
-        config(['astrolab.dashboard.enabled' => false]);
 
-        $this->get('/astrolab')->assertNotFound();
+        $this->get('/astrolab/reports')->assertOk()->assertSee('Daily revenue');
     }
 
     public function test_the_root_redirects_to_the_dashboard(): void
     {
-        $this->get('/')->assertRedirect('/astrolab');
+        $this->get('/')->assertRedirect('/demo');
     }
 }

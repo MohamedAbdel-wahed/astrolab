@@ -73,12 +73,15 @@ php artisan demo:seed
 php artisan serve --host=127.0.0.1
 ```
 
-Open <http://127.0.0.1:8000/astrolab>. Press Ctrl+C to stop the server.
+Open <http://127.0.0.1:8000/demo>, a page made for this shop with the package's API, and
+<http://127.0.0.1:8000/astrolab>, the dashboard every application gets. Press Ctrl+C to stop the server.
 
 The demo has no login. The `viewAstrolab` gate (in `app/Providers/AppServiceProvider.php`) lets
-guests in only when `APP_ENV=local`; anywhere else the page answers 403.
+guests in only when `APP_ENV=local`; anywhere else both answer 403.
 
 ### What to check
+
+These are about the page at `/demo`.
 
 1. **Totals.** This must print exactly the orders and revenue that `demo:seed` printed (revenue in
    piastres, so without the decimal point):
@@ -159,8 +162,8 @@ Then:
    $rows = Astrolab::report('orders-per-day')->lastDays(30)->get()->rows;   // NOT YET VERIFIED
    ```
 
-4. The package ships no dashboard page or route. If you build one, protect it with a
-   `viewAstrolab` gate, as the demo does.
+4. Open `/astrolab` for the dashboard: events, every report as a chart, logs and a health page. Outside
+   `APP_ENV=local` it is closed until you name who may see it in `app/Providers/AstrolabServiceProvider.php`.
 
 Things that will surprise you:
 

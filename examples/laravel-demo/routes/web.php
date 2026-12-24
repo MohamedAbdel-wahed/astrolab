@@ -3,7 +3,8 @@
 use App\Http\Controllers\DashboardController;
 use Illuminate\Support\Facades\Route;
 
-Route::redirect('/', config('astrolab.dashboard.path'));
+// The demo's own page, built on the package's API. The package's dashboard is at /astrolab.
+Route::redirect('/', '/demo');
 
-Route::get(config('astrolab.dashboard.path'), DashboardController::class)
+Route::get('/demo', DashboardController::class)
     ->middleware('can:'.config('astrolab.dashboard.gate'));

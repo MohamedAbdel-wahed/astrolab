@@ -9,5 +9,7 @@
 /adapters/laravel-php/* export-ignore
 /adapters/laravel-php/README.md -export-ignore
 /adapters/laravel-php/config -export-ignore
+/adapters/laravel-php/resources -export-ignore
+/adapters/laravel-php/routes -export-ignore
 /adapters/laravel-php/src -export-ignore
 /adapters/laravel-php/stubs -export-ignore

@@ -65,7 +65,8 @@ Security posture is allowlist-only, enforced in the engine, never in the caller:
   dirs, including traversal and symlink escape.
 - Database access is read-only credentials, parameterized queries, configured tables and
   columns only.
-- No HTTP routes exist unless explicitly enabled, and then only behind a gate.
+- The dashboard is the only thing served over HTTP. It is read-only, one setting removes it, and outside
+  the local environment nobody gets in until the application names who may.
 - Unknown fields, oversized specs, and unknown spec versions are rejected, not ignored.
 
 Every limit has a configured default and returns a typed, actionable error on breach. An OOM,
@@ -158,7 +159,7 @@ principle wins or the scope shrinks — never the principle.
 - Any deviation from Principles I, III, IV, or VI requires the project owner's explicit
   written approval in the phase hand-off.
 
-**Version**: 1.1.1 | **Ratified**: 2026-12-04 | **Last Amended**: 2026-12-22
+**Version**: 1.2.0 | **Ratified**: 2026-12-04 | **Last Amended**: 2026-12-24
 
 <!-- 1.1.0: adversarial review of the Phase 1 design (Codex, 2026-12-04) found that Principle II
      as written ("both validations must agree") contradicted the actual design, in which Rust is
@@ -170,3 +171,8 @@ principle wins or the scope shrinks — never the principle.
 <!-- 1.1.1: owner decision D18 (2026-12-22): Astrolab serves exactly the three official Laravels.
      The introduction and Principle VIII now name Laravel Go instead of Goravel and plain Go.
      PATCH: a clarification of the targets; no principle is added, removed or redefined. -->
+
+<!-- 1.2.0: the owner asked on 2026-12-24 for a dashboard that every application gets, in the way of
+     Laravel Telescope. The rule "No HTTP routes exist unless explicitly enabled, and then only behind a
+     gate" now allows a read-only dashboard that is there by default and closed outside the local
+     environment. MINOR: it changes one security rule; no principle is removed. -->

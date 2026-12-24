@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Astrolab\Http\Controllers;
+
+use Astrolab\Dashboard\DashboardClient;
+use Astrolab\Dashboard\Panel;
+use Astrolab\Dashboard\Presenter;
+use Astrolab\Dashboard\Range;
+use Astrolab\Exceptions\UnknownReport;
+use Astrolab\Reports\ReportRegistry;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\Request;
+
+final class ReportController
+{
+    public function index(ReportRegistry $reports): View
+    {
+        return view('astrolab::reports.index', [
+            'reports' => Panel::of(static function () use ($reports): array {
+                $all = $reports->refresh();
+
+                return $all === [] ? [] : ['reports' => $all, 'skipped' => $reports->skipped()];
+            }),
+        ]);
+    }
+
+    public function show(Request $request, string $report, DashboardClient $client, Presenter $presenter): View
+    {
+        $range = Range::from($request->query('range'));
+
+        try {
+            $query = $client->astrolab->report($report);
+        } catch (UnknownReport) {
+            abort(404);
+        }
+
+        return view('astrolab::reports.show', [
+            'name' => $report,
+            'range' => $range,
+            'panel' => Panel::of(static fn (): array => $presenter->present($range->applyTo($query))),
+        ]);
+    }
+}

@@ -10,6 +10,11 @@
 
 return [
 
+    // ─── On or off ──────────────────────────────────────────────────────────────────────────
+    // Off: track() records nothing, there is no dashboard and nothing is scheduled. Reports that
+    // the application asks for still answer from what is stored.
+    'enabled' => env('ASTROLAB_ENABLED', true),
+
     // ─── Engine binary ──────────────────────────────────────────────────────────────────────
     'engine' => [
         'binary' => env('ASTROLAB_BINARY', 'storage/astrolab/bin/astrolab'),
@@ -145,7 +150,7 @@ return [
     'schedule' => [
         // Off by default. When on: compact daily at compact_at, then prune daily at prune_at. Prune
         // DELETES data past storage.retention_days_*: check with `astrolab:prune --dry-run` first.
-        'enabled' => false,
+        'enabled' => env('ASTROLAB_SCHEDULE', false),
         'compact_at' => '03:00',
         'prune_at' => '04:00',
     ],
@@ -155,10 +160,15 @@ return [
         'queue' => null,
     ],
 
-    // ─── Dashboard: off by default, gated when on ───────────────────────────────────────────
+    // ─── Dashboard ──────────────────────────────────────────────────────────────────────────
+    // Open to everyone only where APP_ENV is `local`. Anywhere else the gate decides, and it lets
+    // nobody in until app/Providers/AstrolabServiceProvider.php names them.
     'dashboard' => [
-        'enabled' => false,
-        'path' => '/astrolab',
+        'enabled' => env('ASTROLAB_DASHBOARD_ENABLED', true),
+        'path' => env('ASTROLAB_DASHBOARD_PATH', 'astrolab'),
+        'domain' => env('ASTROLAB_DASHBOARD_DOMAIN'),
+        'middleware' => ['web'],
         'gate' => 'viewAstrolab',
+        'timezone' => env('ASTROLAB_DASHBOARD_TIMEZONE'), // null = app.timezone
     ],
 ];

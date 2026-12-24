@@ -9,7 +9,8 @@
 | 3: Laravel PHP adapter | done |
 | 4: Laravel Rust adapter | done |
 | 5: Laravel Go adapter | done; run against the real engine |
-| 6: installer, release tooling, measured benchmarks, demo app with its dashboard | done; **nothing is published yet** |
+| 6: installer, release tooling, measured benchmarks, demo app | done; 0.1 is published (PHP 0.1.1) |
+| 7: dashboard | Laravel PHP: done, from 0.2.0. Laravel Rust and Laravel Go: not started |
 
 The three adapters send the same documents and give the same answers (`scripts/cross_adapter.sh`).
 The measured speeds are in the [README](../README.md#targets) and
@@ -17,8 +18,7 @@ The measured speeds are in the [README](../README.md#targets) and
 
 ## Open
 
-1. The first release: [`RELEASING.md`](RELEASING.md). Signing and the GitHub workflows have never run
-   for real.
+1. Signing has never run for real ([`RELEASING.md`](RELEASING.md)).
 2. **SC-004 is missed**: a 5 GiB nginx log takes 22 s from memory and 40 s from a 125 MB/s disk,
    against a target of 15 s.
 

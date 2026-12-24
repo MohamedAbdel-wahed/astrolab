@@ -40,6 +40,31 @@ final class Settings
         return $value;
     }
 
+    /**
+     * A switch. An environment file gives strings, so "off", "no" and "0" are off here; anything
+     * that is not a yes or a no keeps the default.
+     */
+    public function flag(string $key, bool $default): bool
+    {
+        return filter_var($this->get($key, $default), FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? $default;
+    }
+
+    /** The main switch, `ASTROLAB_ENABLED`. */
+    public function enabled(): bool
+    {
+        return $this->flag('enabled', true);
+    }
+
+    public function dashboardEnabled(): bool
+    {
+        return $this->enabled() && $this->flag('dashboard.enabled', true);
+    }
+
+    public function scheduleEnabled(): bool
+    {
+        return $this->enabled() && $this->flag('schedule.enabled', false);
+    }
+
     public function path(string $configured): string
     {
         if ($configured === '' || $configured[0] === '/' || preg_match('#^[A-Za-z]:[\\\\/]#', $configured) === 1) {

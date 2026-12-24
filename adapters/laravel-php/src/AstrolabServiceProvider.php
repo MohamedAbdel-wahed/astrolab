@@ -17,6 +17,7 @@ use Astrolab\Commands\MakeReportCommand;
 use Astrolab\Commands\PruneCommand;
 use Astrolab\Contracts\AstrolabClient;
 use Astrolab\Http\FlushAstrolabEvents;
+use Astrolab\Providers\DashboardServiceProvider;
 use Astrolab\Reports\ReportRegistry;
 use Astrolab\Support\Settings;
 use Illuminate\Console\Scheduling\Schedule;
@@ -80,6 +81,8 @@ final class AstrolabServiceProvider extends ServiceProvider
         ));
         $this->app->alias('astrolab', Astrolab::class);
         $this->app->alias('astrolab', AstrolabClient::class);
+
+        $this->app->register(DashboardServiceProvider::class);
     }
 
     public function boot(): void
@@ -104,6 +107,12 @@ final class AstrolabServiceProvider extends ServiceProvider
         $this->registerSchedule();
     }
 
+    /** Read now, not through the container's singleton: booting must not fix it before the tests or another provider have set the config. */
+    private function settings(): Settings
+    {
+        return new Settings((array) $this->app['config']->get('astrolab', []), $this->app->basePath());
+    }
+
     /**
      * Flush the buffer once per cycle, after the response: terminable middleware for HTTP, the
      * queue's job events for workers, and the app's terminating hook for console commands.
@@ -111,7 +120,7 @@ final class AstrolabServiceProvider extends ServiceProvider
      */
     private function registerFlushing(): void
     {
-        if ($this->app['config']->get('astrolab.ingest.flush', 'request_end') !== 'request_end') {
+        if (! $this->settings()->enabled() || $this->app['config']->get('astrolab.ingest.flush', 'request_end') !== 'request_end') {
             return;
         }
 
@@ -140,7 +149,8 @@ final class AstrolabServiceProvider extends ServiceProvider
 
     private function registerSchedule(): void
     {
-        if (! $this->app['config']->get('astrolab.schedule.enabled', false) || ! $this->app->runningInConsole()) {
+        // Not only in the console: the dashboard's health page looks the entries up too.
+        if (! $this->settings()->scheduleEnabled()) {
             return;
         }
 

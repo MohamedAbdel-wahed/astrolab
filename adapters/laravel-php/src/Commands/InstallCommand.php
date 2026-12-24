@@ -9,6 +9,7 @@ use Astrolab\Support\EngineConfig;
 use Astrolab\Support\Quiet;
 use Astrolab\Support\Settings;
 use Illuminate\Console\Command;
+use Illuminate\Support\ServiceProvider;
 
 final class InstallCommand extends Command
 {
@@ -24,6 +25,13 @@ final class InstallCommand extends Command
 
         if (! $this->option('no-publish')) {
             $this->call('vendor:publish', ['--tag' => 'astrolab-config'] + ($this->option('force') ? ['--force' => true] : []));
+        }
+
+        $this->publishProvider();
+
+        // A config published by 0.1 says so, from before there was a dashboard.
+        if ($settings->enabled() && ! $settings->dashboardEnabled()) {
+            $this->components->warn("The dashboard is off: 'dashboard' => ['enabled' => false] in config/astrolab.php, or ASTROLAB_DASHBOARD_ENABLED.");
         }
 
         $failed = false;
@@ -62,6 +70,36 @@ final class InstallCommand extends Command
         $failed = ! $this->verifyBinary($settings) || $failed;
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * The application's own provider, where it says who may open the dashboard. Written and
+     * registered once: a file that exists is never touched, not even with --force.
+     */
+    private function publishProvider(): void
+    {
+        $file = $this->laravel->path('Providers/AstrolabServiceProvider.php');
+        if ($this->option('no-publish') || is_file($file)) {
+            return;
+        }
+
+        $this->callSilently('vendor:publish', ['--tag' => 'astrolab-provider']);
+        if (! is_file($file)) {
+            $this->components->warn('Could not write app/Providers/AstrolabServiceProvider.php: outside APP_ENV=local nobody can open the dashboard.');
+
+            return;
+        }
+
+        // The stub says App; an application may be called something else.
+        $namespace = trim($this->laravel->getNamespace(), '\\');
+        if ($namespace !== 'App') {
+            file_put_contents($file, str_replace('namespace App\\Providers;', 'namespace '.$namespace.'\\Providers;', (string) file_get_contents($file)));
+        }
+
+        $class = $namespace.'\\Providers\\AstrolabServiceProvider';
+        ServiceProvider::addProviderToBootstrapFile($class)
+            ? $this->components->info('app/Providers/AstrolabServiceProvider.php says who may open the dashboard.')
+            : $this->components->warn('Add '.$class.'::class to bootstrap/providers.php: it says who may open the dashboard.');
     }
 
     /**

@@ -1,0 +1,22 @@
+<?php
+
+namespace App\Providers;
+
+use Astrolab\Providers\AstrolabApplicationServiceProvider;
+use Illuminate\Support\Facades\Gate;
+
+class AstrolabServiceProvider extends AstrolabApplicationServiceProvider
+{
+    /**
+     * Who may open the dashboard when APP_ENV is not "local".
+     * On your own computer (APP_ENV=local) it is open to everyone.
+     */
+    protected function gate(): void
+    {
+        Gate::define('viewAstrolab', function ($user) {
+            return in_array($user->email, [
+                // 'you@example.com',
+            ]);
+        });
+    }
+}

@@ -323,12 +323,21 @@ Applied in `track()`'s path **before** anything is written to disk, so raw PII n
   truncates and records a warning; `track()` never throws into a web request over a property
   size, because an analytics call must not be able to break checkout.
 
-## 10. No HTTP routes by default
+## 10. HTTP routes
 
-The package registers no routes. The optional dashboard routes are off in config and, when
-enabled, are wrapped in a gate (`Gate::authorize('viewAstrolab')` in PHP, a middleware in
-Laravel Rust). The Laravel Go package has no routes to enable. There is no token-in-query-string
-mode.
+Laravel Rust and Laravel Go: the packages register no routes.
+
+Laravel PHP has a dashboard at `/astrolab`, on by default and closed by default. With
+`APP_ENV=local` it is open, as Telescope and Horizon are; in every other environment each of its routes,
+its CSS and JavaScript included, asks the `viewAstrolab` gate and answers 403 until the application
+defines it (`app/Providers/AstrolabServiceProvider.php`, written by `astrolab:install` with an empty
+list). `ASTROLAB_DASHBOARD_ENABLED=false` removes the routes. So a server must not run with
+`APP_ENV=local`.
+
+It only reads: every route is a GET, and nothing in it changes data. A visitor chooses a report by its
+name, a time range from four, a declared log source and an event name of the form `track()` accepts;
+never a field, a filter, a path or a query. Values from events and logs are escaped, engine details are shown
+only with `APP_DEBUG=true`, and no file is loaded from another server. There is no token-in-query-string mode.
 
 ## 11. Error messages
 

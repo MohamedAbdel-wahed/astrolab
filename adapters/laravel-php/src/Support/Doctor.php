@@ -34,6 +34,7 @@ final class Doctor
     public function run(): array
     {
         return [
+            ...$this->switchedOff(),
             ...$this->binary(),
             ...$this->storage(),
             ...$this->engineConfigFile(),
@@ -46,6 +47,14 @@ final class Doctor
             ...$this->scheduler(),
             ...$this->engineDoctor(),
         ];
+    }
+
+    /** @return list<Check> */
+    private function switchedOff(): array
+    {
+        return $this->settings->enabled()
+            ? []
+            : [new Check(Check::WARN, 'astrolab', 'switched off (ASTROLAB_ENABLED): events are not recorded')];
     }
 
     /** @return list<Check> */
@@ -310,7 +319,7 @@ final class Doctor
     /** @return list<Check> */
     private function scheduler(): array
     {
-        if (! $this->settings->get('schedule.enabled', false)) {
+        if (! $this->settings->scheduleEnabled()) {
             return [new Check(Check::PASS, 'scheduler', 'off, the default: nothing is compacted or pruned unless you run it (astrolab.schedule.enabled)')];
         }
 
@@ -346,8 +355,12 @@ final class Doctor
             return [new Check(Check::FAIL, 'engine doctor', 'cannot run: no engine binary')];
         }
 
+        // Named, as for every query: without it the engine looks in the working directory, which for
+        // a web request is the document root, and checks its built-in defaults instead.
+        $config = is_file($this->settings->configPath()) ? ['--config', $this->settings->configPath()] : [];
+
         try {
-            [$exit, $stdout] = ProcessRunner::run([$binary, 'doctor'], '', 30_000, 1_048_576);
+            [$exit, $stdout] = ProcessRunner::run([$binary, 'doctor', ...$config], '', 30_000, 1_048_576);
         } catch (AstrolabException $e) {
             return [new Check(Check::FAIL, 'engine doctor', $e->errorCode() ?? $e::class)];
         }

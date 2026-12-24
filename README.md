@@ -4,7 +4,7 @@ A high-performance analytics engine that aggregates app events and server logs i
 metrics. One shared Rust core serves three ecosystems: **Laravel (PHP)**, **Laravel Rust**, and
 **Laravel Go** (<https://go.laravel.com>). These three are the only targets.
 
-> **Status: in development, nothing published yet.** State and open findings:
+> **Status: 0.1 is published; young.** State and open findings:
 > [`docs/RESUME.md`](docs/RESUME.md); task list:
 > [`tasks.md`](specs/001-astrolab-unified-analytics-engine/tasks.md).
 >
@@ -43,6 +43,12 @@ if the project still builds. Anywhere else it prints the line for you to add.
 - Without a terminal (CI, Docker): `curl ... | sh -s -- --yes`. To only look: `sh -s -- --dry-run`.
 - PHP and Go need Linux (x86_64 or aarch64), where the engine runs.
 - To read it first, download it and run `sh install.sh`.
+
+### The dashboard
+
+Laravel (PHP) applications get a dashboard at `/astrolab`: events, every report as a chart, logs, and a
+health page. It is open on your own computer and closed everywhere else until you name who may see it.
+[How](adapters/laravel-php/README.md#the-dashboard). Laravel Rust and Laravel Go do not have it yet.
 
 ### By hand
 

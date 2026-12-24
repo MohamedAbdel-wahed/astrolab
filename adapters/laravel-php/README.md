@@ -30,7 +30,8 @@ composer config repositories.astrolab path /path/to/laravel-astrolab/adapters/la
 composer require mohamedabdel-wahed/laravel-astrolab:@dev
 ```
 
-`astrolab:install` publishes `config/astrolab.php`, creates `storage/astrolab/`, writes
+`astrolab:install` publishes `config/astrolab.php`, writes and registers
+`app/Providers/AstrolabServiceProvider.php`, creates `storage/astrolab/`, writes
 `storage/astrolab/astrolab.toml` and checks the engine binary. The first run fails on the last
 step if the binary is missing.
 
@@ -72,6 +73,45 @@ This rewrites only `astrolab.toml`. Do not use `--force` for this: it also overw
 
 Useful environment variables: `ASTROLAB_BINARY`, `ASTROLAB_BINARY_SHA256`, `ASTROLAB_MODE`,
 `ASTROLAB_SOCKET`, `ASTROLAB_WRITER_ID`, `ASTROLAB_SECURITY_SOURCE`, `ASTROLAB_HASH_KEY`.
+
+### On and off
+
+| In `.env` | Default | Off means |
+| --- | --- | --- |
+| `ASTROLAB_ENABLED` | `true` | `track()` records nothing, there is no dashboard, nothing is scheduled. Reports still answer |
+| `ASTROLAB_DASHBOARD_ENABLED` | `true` | No dashboard; the rest works |
+| `ASTROLAB_SCHEDULE` | `false` | Compaction and pruning are not scheduled |
+
+In `phpunit.xml`, `<env name="ASTROLAB_ENABLED" value="false"/>` keeps your tests from recording events.
+
+## The dashboard
+
+Open `/astrolab` in your browser.
+
+- **Overview**: events and users over time, the most common events, the newest events. It updates itself.
+- **Reports**: every class in `app/Reports`, drawn by what its query asks for: columns or lines over time,
+  bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
+- **Logs**: the log sources in `config/astrolab.php`.
+- **Health**: what `astrolab:doctor` finds.
+
+With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else nobody can, until you
+say who in `app/Providers/AstrolabServiceProvider.php`:
+
+```php
+protected function gate(): void
+{
+    Gate::define('viewAstrolab', fn ($user) => in_array($user->email, [
+        'you@example.com',
+    ]));
+}
+```
+
+`ASTROLAB_DASHBOARD_PATH` moves it, `ASTROLAB_DASHBOARD_DOMAIN` puts it on a domain of its own, and
+`ASTROLAB_DASHBOARD_TIMEZONE` says where its days begin (default: the application's timezone).
+
+**Coming from 0.1?** Run `php artisan astrolab:install` once. Your `config/astrolab.php` still says
+`'dashboard' => ['enabled' => false]`: replace that section with the one in the package's
+[`config/astrolab.php`](config/astrolab.php).
 
 ## Tracking events
 
@@ -315,7 +355,7 @@ paths elsewhere, keep them out of git yourself.
 
 | Command | What it does |
 | --- | --- |
-| `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config, create storage, write `astrolab.toml`, check the binary |
+| `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config and the dashboard's provider, create storage, write `astrolab.toml`, check the binary |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
 | `astrolab:compact` | Compact raw event files into Parquet |
@@ -343,7 +383,7 @@ daemon started before the change), the engine refuses and nothing is deleted. Ru
 `astrolab:aggregate` is registered but **does not work** yet: the engine answers
 `not_implemented`.
 
-`schedule.enabled` is off by default. When it is on, the package schedules `astrolab:compact` daily
+`schedule.enabled` (`ASTROLAB_SCHEDULE`) is off by default. When it is on, the package schedules `astrolab:compact` daily
 at `schedule.compact_at` (`03:00`) and `astrolab:prune` daily at `schedule.prune_at` (`04:00`),
 neither overlapping itself. To schedule them yourself instead, add this to `routes/console.php`:
 
@@ -434,6 +474,5 @@ with 8 children each.
 - `anyOrder()` funnels.
 - Parquet export and export compression.
 - Database sources.
-- The dashboard: `dashboard.*` is accepted, but no route exists.
 
 No performance numbers are given here: nothing has been measured.

@@ -2,7 +2,7 @@
 
 /*
  * The demo's copy of the published package config. Changed from the defaults: the `nginx` source
- * (base_dir, endpoint_rules), no `app_log` source, and `dashboard.enabled`.
+ * (base_dir, endpoint_rules), no `app_log` source, and `dashboard`.
  *
  * Astrolab configuration. Mirrors docs/configuration.md key for key; the engine itself reads the
  * same keys from astrolab.toml. Config is the ONLY place a path, a credential, a limit or an
@@ -156,10 +156,13 @@ return [
         'queue' => null,
     ],
 
-    // ─── Dashboard: on in the demo, always behind the gate ───────────────────────────────────────────
+    // ─── Dashboard: the package's own, at /astrolab; the demo's page is at /demo ───────────────────────────────────────────
     'dashboard' => [
         'enabled' => true,
-        'path' => '/astrolab',
+        'path' => 'astrolab',
+        'domain' => null,
+        'middleware' => ['web'],
         'gate' => 'viewAstrolab',
+        'timezone' => 'Africa/Cairo',
     ],
 ];

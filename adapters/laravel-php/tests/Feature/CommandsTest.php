@@ -354,7 +354,9 @@ it('ships a config that mirrors every top-level key of docs/configuration.md', f
         ->and($config['limits']['max_spec_bytes'])->toBe(262_144)
         ->and($config['ingest']['on_oversize'])->toBe('truncate_and_warn')
         ->and($config['sources']['events']['money']['amount'])->toBe(['currency' => 'EGP', 'scale' => 2])
-        ->and($config['dashboard']['enabled'])->toBeFalse();
+        ->and($config['enabled'])->toBeTrue()
+        // On, but open to nobody outside `local` until the application names them (DashboardTest).
+        ->and($config['dashboard']['enabled'])->toBeTrue();
 });
 
 it('leaves the directory of an engine binary outside storage alone when installing', function (string $suffix) {

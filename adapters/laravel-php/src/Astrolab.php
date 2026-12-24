@@ -28,6 +28,8 @@ final class Astrolab implements AstrolabClient
     /** @var list<string> */
     private readonly array $moneyFields;
 
+    private readonly bool $enabled;
+
     public function __construct(
         private readonly Transport $transport,
         private readonly Settings $settings,
@@ -36,10 +38,15 @@ final class Astrolab implements AstrolabClient
     ) {
         $this->buffer = new EventBuffer;
         $this->moneyFields = $settings->moneyFields();
+        $this->enabled = $settings->enabled();
     }
 
     public function track(string $name, array $properties = []): void
     {
+        if (! $this->enabled) {
+            return;
+        }
+
         // Validation and an array append: no I/O, no logging, no transport (target: well under 1 ms).
         $this->buffer->add(EventNormalizer::normalize($name, $properties, $this->moneyFields));
     }
