@@ -64,7 +64,11 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 	app.Services(client)
 	app.Services(tracker)
-	app.Ticks(laravel.Tick{Name: flushTick, Every: s.FlushInterval, Run: tracker.Flush, RunOnShutdown: true})
+	if s.Enabled {
+		app.Ticks(laravel.Tick{Name: flushTick, Every: s.FlushInterval, Run: tracker.Flush, RunOnShutdown: true})
+	} else {
+		tracker.off = true
+	}
 
 	install := &installation{
 		settings: s, public: app.Config().App.PublicPath(), env: app.Env().String,
@@ -82,7 +86,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 			settings:           s,
 		},
 	)
-	if s.ScheduleMaintenance {
+	if s.ScheduleMaintenance && s.Enabled {
 		// A task runs for at most the maintenance timeout, so its lock outlives it and no more: a
 		// killed process delays the next run by little.
 		lock := s.MaintenanceTimeout + time.Minute
@@ -116,6 +120,9 @@ func TrackerFrom(ctx context.Context) *Tracker {
 // logged and dropped.
 func Track(ctx context.Context, name string, props Props) error {
 	tracker := TrackerFrom(ctx)
+	if tracker.off { // ASTROLAB_ENABLED=false: nothing is even checked
+		return nil
+	}
 	if err := tracker.Track(ctx, name, props); err != nil {
 		return err
 	}

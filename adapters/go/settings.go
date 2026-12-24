@@ -1,6 +1,7 @@
 package astrolab
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
@@ -85,6 +87,39 @@ type Settings struct {
 	// off by default. astrolab:aggregate is not scheduled: the engine still answers it with
 	// not_implemented.
 	ScheduleMaintenance bool
+	// Enabled is the main switch (ASTROLAB_ENABLED), on by default. Off, [Track] does nothing,
+	// there is no dashboard and nothing is scheduled. Reports that the application asks for still
+	// answer from what is stored.
+	Enabled bool
+	// Dashboard are the pages at /astrolab.
+	Dashboard Dashboard
+	// LogsEnabled shows the dashboard's log pages (ASTROLAB_LOGS_ENABLED), on by default.
+	LogsEnabled bool
+}
+
+// Dashboard are the settings of the package's pages.
+type Dashboard struct {
+	// Enabled registers the pages (ASTROLAB_DASHBOARD_ENABLED), on by default.
+	Enabled bool
+	// Path is where they are (ASTROLAB_DASHBOARD_PATH), "astrolab" by default.
+	Path string
+	// Domain, when set, is the only host that serves them (ASTROLAB_DASHBOARD_DOMAIN). It may hold
+	// a parameter, as in "{account}.example.com".
+	Domain string
+	// Timezone is the zone the pages show times in (ASTROLAB_DASHBOARD_TIMEZONE), such as
+	// "Africa/Cairo". It is UTC by default.
+	Timezone string
+	// Authorize says who may open the pages anywhere but the local environment, where everyone
+	// may. It returns nil to let the request in. It is nil by default, which lets nobody in. Use a
+	// policy of the application, as anywhere else in Laravel:
+	//
+	//	s.Dashboard.Authorize = func(ctx context.Context) error {
+	//		return auth.Authorize(ctx, policies.ViewAstrolab())
+	//	}
+	//
+	// ctx is the request's, after the web middleware group. A panic is a refusal, such as that of
+	// auth.Authorize in an application that signs nobody in.
+	Authorize func(ctx context.Context) error
 }
 
 func invalid(key, problem string) error {
@@ -144,6 +179,14 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		},
 		FlushInterval: time.Second,
 		ReportsDir:    "reports",
+		Enabled:       switchWord(env.String("ASTROLAB_ENABLED"), true),
+		Dashboard: Dashboard{
+			Enabled:  switchWord(env.String("ASTROLAB_DASHBOARD_ENABLED"), true),
+			Path:     env.String("ASTROLAB_DASHBOARD_PATH", "astrolab"),
+			Domain:   env.String("ASTROLAB_DASHBOARD_DOMAIN"),
+			Timezone: env.String("ASTROLAB_DASHBOARD_TIMEZONE"),
+		},
+		LogsEnabled: switchWord(env.String("ASTROLAB_LOGS_ENABLED"), true),
 	}
 
 	if _, ok := clientMode(s.Mode); !ok {
@@ -185,6 +228,11 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		return nil, invalid("maintenance_timeout", "must be longer than zero")
 	case s.Root == "":
 		return nil, invalid("root", "is not set")
+	}
+	if s.dashboardOn() {
+		if err := s.checkDashboard(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := s.retention(); err != nil {
 		return nil, err
@@ -238,6 +286,39 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 		s.Log = slogLogger{}
 	}
 	return s, nil
+}
+
+// switchWord reads an on/off switch with the words the PHP package takes. A word that means neither
+// leaves the default.
+func switchWord(text string, otherwise bool) bool {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "1", "true", "on", "yes":
+		return true
+	case "0", "false", "off", "no":
+		return false
+	}
+	return otherwise
+}
+
+func (s *Settings) dashboardOn() bool { return s.Enabled && s.Dashboard.Enabled }
+
+// checkDashboard tidies the pages' settings and refuses what would only fail on a request.
+func (s *Settings) checkDashboard() error {
+	s.Dashboard.Path = strings.Trim(s.Dashboard.Path, "/")
+	// Braces would make the path a route parameter, and the rest never match.
+	if strings.ContainsAny(s.Dashboard.Path, "{}?#% ") {
+		return invalid("ASTROLAB_DASHBOARD_PATH", "must be a plain path such as astrolab")
+	}
+	zone := s.Dashboard.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	// "Local" is Go's word for the server's zone, which the engine does not know.
+	if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
+		return invalid("ASTROLAB_DASHBOARD_TIMEZONE", "must be a time zone name such as Africa/Cairo")
+	}
+	s.Dashboard.Timezone = zone
+	return nil
 }
 
 func count(value any) (int64, bool) {

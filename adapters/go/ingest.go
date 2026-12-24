@@ -50,6 +50,7 @@ type Tracker struct {
 	events   [][]byte // each one encoded JSON object
 	overflow int
 	closed   bool
+	off      bool // the package's main switch is off; written only before the tracker is shared
 
 	sending chan struct{}      // holds a token while a flush runs
 	wake    chan struct{}      // asks the background goroutine to flush early
@@ -85,6 +86,9 @@ func NewTracker(options TrackerOptions) (*Tracker, error) {
 // Track buffers one event. It does no I/O and never waits for a flush. ctx is not consulted: an
 // event that happened is recorded even if the request that caused it has been cancelled.
 func (t *Tracker) Track(_ context.Context, name string, props Props) error {
+	if t.off {
+		return nil
+	}
 	body, err := encodeEvent(name, props, t.moneyFields)
 	if err != nil {
 		return err
