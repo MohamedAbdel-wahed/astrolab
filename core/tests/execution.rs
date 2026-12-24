@@ -381,6 +381,19 @@ fn funnel_inclusive_budget_latest_attempt_tail_nulls_and_groups() {
     );
 }
 #[test]
+fn a_funnel_does_not_start_after_the_window() {
+    // The scan reads on past the window's end for later steps; a first step there is not a start.
+    for (second, started) in [(172799, 1), (172800, 0)] {
+        let rows = [
+            event(second, "a", json!("u"), json!({})),
+            event(second + 1, "b", json!("u"), json!({})),
+        ];
+        let out = run(&rows, funnel_spec()).unwrap();
+        assert_eq!(out["rows"][0]["identities"], started, "{second}");
+        assert_eq!(out["rows"][1]["identities"], started, "{second}");
+    }
+}
+#[test]
 fn funnel_ties_use_writer_then_sequence_and_events_are_consumed_once() {
     let mut a = event(0, "a", json!("u"), json!({}));
     let mut b = event(0, "b", json!("u"), json!({}));
@@ -401,6 +414,125 @@ fn funnel_ties_use_writer_then_sequence_and_events_are_consumed_once() {
     );
     let out = run(&[], funnel_spec()).unwrap();
     assert_eq!(out["rows"][0]["conversion_from_start"], Value::Null);
+}
+#[test]
+fn funnel_step_filters_count_a_mismatched_row_once() {
+    let rows = [
+        event(0, "a", json!("u"), json!({})),
+        event(1, "b", json!("u"), json!({"v":"text"})),
+    ];
+    let q = spec(
+        json!({"kind":"funnel","identity":"user_id","within_seconds":10,"steps":[{"event":"a"},{"event":"b","filter":{"field":"v","op":"gt","value":0}}]}),
+    );
+    let out = run(&rows, q).unwrap();
+    assert_eq!(out["rows"][1]["identities"], 0);
+    assert_eq!(
+        out["meta"]["warnings"],
+        json!(["predicate type mismatch for field v: 1 rows"])
+    );
+}
+#[test]
+fn a_funnel_holds_no_copy_of_its_events() {
+    // About 3 MB of cities and 20 bytes that matter of each event.
+    let city = "c".repeat(1024);
+    let rows: Vec<_> = (0..3000)
+        .map(|i| {
+            let user = json!(format!("u{}", i % 100));
+            event(i, "a", user, json!({"city":city}))
+        })
+        .collect();
+    let mut q = funnel_spec();
+    q["query"]["group_by"] = json!([{"field":"city"}]);
+    let mut c = Config::default();
+    c.limits.max_memory_mb = 2;
+    let out = serde_json::to_value(run_config(&rows, q, c, "2026-01-05T00:00:00Z", None).unwrap())
+        .unwrap();
+    assert_eq!(out["rows"][0]["identities"], 100);
+}
+
+/// (second, event, identity, writer, v)
+type FunnelEvent = (i64, usize, usize, usize, i64);
+const FUNNEL_WITHIN: i64 = 10;
+
+/// The funnel by its definition: every start is followed on its own, always to the nearest next
+/// step, and the deepest one counts, the latest of those equally deep.
+fn funnel_reference(events: &[FunnelEvent]) -> std::collections::BTreeMap<String, [i64; 3]> {
+    let mut groups = std::collections::BTreeMap::new();
+    for user in 0..4 {
+        let mut own: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.2 == user)
+            .map(|(seq, e)| (e.0, e.3, seq, e.1, e.4))
+            .collect();
+        own.sort_unstable();
+        // Step 2 has a filter; the others take every event of their name.
+        let is = |i: usize, step: usize| own[i].3 == step && (step != 1 || own[i].4 > 0);
+        let mut best: Option<(usize, i64)> = None;
+        for start in (0..own.len()).filter(|&i| is(i, 0)) {
+            let (mut at, mut depth) = (start, 0);
+            while depth < 2 {
+                let after = (at + 1..own.len()).find(|&i| is(i, depth + 1));
+                match after {
+                    Some(i) if own[i].0 - own[start].0 <= FUNNEL_WITHIN => at = i,
+                    _ => break,
+                }
+                depth += 1;
+            }
+            best = best.max(Some((depth, own[start].0)));
+        }
+        if let Some((depth, second)) = best {
+            let counts = groups.entry(funnel_city(second)).or_insert([0; 3]);
+            for n in &mut counts[..=depth] {
+                *n += 1;
+            }
+        }
+    }
+    groups
+}
+/// By the second, so that starts at the same moment are in the same group.
+fn funnel_city(second: i64) -> String {
+    format!("c{}", second % 3)
+}
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 400, failure_persistence: None, ..Default::default()
+    })]
+    #[test]
+    fn a_funnel_counts_what_its_definition_says(
+        events in proptest::collection::vec((0i64..30, 0usize..3, 0usize..4, 0usize..2, 0i64..3), 0..60)
+    ) {
+        // An identity need not be a string.
+        let users = [json!("u"), json!("v"), json!(7), json!(true)];
+        let rows: Vec<_> = events
+            .iter()
+            .enumerate()
+            .map(|(seq, &(second, name, user, writer, v))| {
+                let mut row = event(
+                    second,
+                    ["a", "b", "c"][name],
+                    json!("u"),
+                    json!({"account":users[user],"city":funnel_city(second),"v":v}),
+                );
+                // The first writer to be read is not the first by name.
+                row["writer_id"] = json!(["w1", "w2"][writer]);
+                row["ingest_seq"] = json!(seq);
+                row
+            })
+            .collect();
+        let mut q = funnel_spec();
+        q["query"]["group_by"] = json!([{"field":"city"}]);
+        q["query"]["steps"][1]["filter"] = json!({"field":"v","op":"gt","value":0});
+        q["query"]["identity"] = json!("account");
+        let out = run(&rows, q).unwrap();
+        let mut seen = std::collections::BTreeMap::new();
+        for row in out["rows"].as_array().unwrap() {
+            let city = row["city"].as_str().unwrap().to_owned();
+            let step = row["step"].as_u64().unwrap() as usize - 1;
+            seen.entry(city).or_insert([0; 3])[step] = row["identities"].as_i64().unwrap();
+        }
+        proptest::prop_assert_eq!(seen, funnel_reference(&events));
+    }
 }
 fn threshold_spec(mode: &str, measure: Value, op: &str, value: i64) -> Value {
     spec(

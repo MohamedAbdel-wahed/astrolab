@@ -5,7 +5,10 @@ use crate::{
     spec::{Dimension, Ident},
 };
 use serde_json::Value as Json;
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap},
+};
 #[derive(Debug, Clone)]
 pub(crate) struct Key(pub Json);
 impl PartialEq for Key {
@@ -129,4 +132,52 @@ pub(crate) fn group_bytes(keys: &[Key]) -> u64 {
         .iter()
         .map(|k| 128 + crate::plan::record_bytes(&k.0))
         .sum::<u64>()
+}
+
+/// Numbers the distinct keys in the order they are first seen.
+#[derive(Default)]
+pub(crate) struct Names {
+    /// Nearly every identity is a string, and those are not compared one by one.
+    strings: HashMap<String, u32>,
+    others: BTreeMap<Key, u32>,
+}
+impl Names {
+    /// The number of `value`; `add` is asked first if it is new.
+    pub fn number(
+        &mut self,
+        value: &Json,
+        add: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        if let Some(number) = self.get(value) {
+            return Ok(number);
+        }
+        add()?;
+        let number = next(self.strings.len() + self.others.len())?;
+        match value.as_str() {
+            Some(text) => self.strings.insert(text.to_owned(), number),
+            None => self.others.insert(Key(value.clone()), number),
+        };
+        Ok(number)
+    }
+    pub fn get(&self, value: &Json) -> Option<u32> {
+        match value.as_str() {
+            Some(text) => self.strings.get(text),
+            None => self.others.get(&Key(value.clone())),
+        }
+        .copied()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (Key, u32)> + '_ {
+        let strings = self.strings.iter();
+        strings
+            .map(|(text, number)| (Key(Json::String(text.clone())), *number))
+            .chain(
+                self.others
+                    .iter()
+                    .map(|(key, number)| (key.clone(), *number)),
+            )
+    }
+}
+/// The number after `count` others.
+pub(crate) fn next(count: usize) -> Result<u32, Error> {
+    u32::try_from(count).map_err(|_| Error::AnalysisUnsupported)
 }

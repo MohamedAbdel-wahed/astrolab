@@ -1,4 +1,4 @@
-use super::{FirstSeenIndex, Row, funnel::ratio, value::*};
+use super::{FirstSeenIndex, Row, aggregate::Buckets, funnel::ratio, value::*};
 use crate::{
     Error,
     limits::runtime::Budget,
@@ -7,7 +7,7 @@ use crate::{
     spec::*,
 };
 use chrono::{DateTime, Days, NaiveDate, Utc};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 fn date(t: i64, tz: chrono_tz::Tz) -> Result<NaiveDate, Error> {
     Ok(DateTime::<Utc>::from_timestamp_micros(t)
         .ok_or(Error::AnalysisUnsupported)?
@@ -31,38 +31,68 @@ pub(crate) fn retention(
         .timezone
         .parse()
         .map_err(|_| Error::AnalysisUnsupported)?;
-    let mut members: BTreeMap<Key, i64> = BTreeMap::new();
-    let mut returns: BTreeSet<(Key, NaiveDate)> = BTreeSet::new();
+    let mut identities = Names::default();
+    // By the identity's number: its earliest cohort event the query matches, for now a candidate.
+    let mut earliest: Vec<Option<i64>> = Vec::new();
+    let mut returns: HashSet<(u32, NaiveDate)> = HashSet::new();
+    let mut days = Buckets::new(TimeBucket::Day, p.spec.time.week_start, tz);
+    // The local day of the row in hand, by its start.
+    let mut today: Option<(i64, NaiveDate)> = None;
     let mut skipped = 0;
     let stats = p.scan(b, d, |batch, b, _| {
         for row in batch {
-            let id = Key(row.get(q.identity.as_str()).clone());
-            if id.0.is_null() {
+            let id = row.get(q.identity.as_str());
+            if id.is_null() {
                 skipped += 1;
                 continue;
             }
             let event = row.get("event").as_str();
-            // The earliest cohort event the query matches, for now a candidate.
-            if event == Some(q.cohort_event.as_str()) {
-                if let Some(earliest) = members.get_mut(&id) {
-                    *earliest = (*earliest).min(row.timestamp);
-                } else {
-                    b.state(group_bytes(std::slice::from_ref(&id)) + 64)?;
-                    members.insert(id.clone(), row.timestamp);
-                }
+            let joins = event == Some(q.cohort_event.as_str());
+            let returned =
+                event == Some(q.return_event.as_ref().unwrap_or(&q.cohort_event).as_str());
+            if !joins && !returned {
+                continue;
             }
-            if event == Some(q.return_event.as_ref().unwrap_or(&q.cohort_event).as_str()) {
-                let key = (id, date(row.timestamp, tz)?);
-                if !returns.contains(&key) {
-                    b.state(group_bytes(std::slice::from_ref(&key.0)) + 64)?;
-                    returns.insert(key);
+            // The name, and its place in `earliest` while that list grows.
+            let number = identities.number(id, || {
+                b.reserve(256 + 128 + crate::plan::record_bytes(id) + 48)
+            })?;
+            if earliest.len() <= number as usize {
+                earliest.push(None);
+            }
+            if joins {
+                let first = &mut earliest[number as usize];
+                if first.is_none() {
+                    b.state(0)?;
+                }
+                *first = Some(first.map_or(row.timestamp, |t| t.min(row.timestamp)));
+            }
+            if returned {
+                let start = days.start_of(row.timestamp)?;
+                let day = match today {
+                    Some((known, day)) if known == start => day,
+                    _ => date(row.timestamp, tz)?,
+                };
+                today = Some((start, day));
+                if returns.insert((number, day)) {
+                    // Eight bytes each, in a table that may be half empty and is copied to grow.
+                    b.state(32)?;
                 }
             }
         }
         Ok(())
     })?;
     // A candidate is a member only if its event is in the window and nothing is older than it.
-    members.retain(|_, ts| *ts >= p.window.from.micros() && *ts < p.window.to.micros());
+    let mut members: BTreeMap<Key, i64> = BTreeMap::new();
+    for (id, number) in identities.iter() {
+        if let Some(ts) = earliest[number as usize]
+            && (p.window.from.micros()..p.window.to.micros()).contains(&ts)
+        {
+            b.reserve(group_bytes(std::slice::from_ref(&id)))?;
+            members.insert(id, ts);
+        }
+    }
+    drop(earliest);
     match index {
         Some(index) => {
             let mut older = Vec::new();
@@ -97,6 +127,7 @@ pub(crate) fn retention(
         if i % crate::plan::BATCH_ROWS == 0 {
             b.check()?;
         }
+        let number = identities.get(&id.0);
         let cohort = crate::window::start_of_bucket(*first, grain, p.spec.time.week_start, tz)?;
         let first_day = date(*first, tz)?;
         for offset in &offsets {
@@ -116,7 +147,7 @@ pub(crate) fn retention(
             let (size, returned, censored) = groups.get_mut(&key).expect("cohort offset");
             if mature {
                 *size += 1;
-                if returns.contains(&(id.clone(), target)) {
+                if number.is_some_and(|number| returns.contains(&(number, target))) {
                     *returned += 1;
                 }
             } else {
