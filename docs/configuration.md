@@ -7,7 +7,8 @@ if an operator never opens this file.
 The three adapters express the same configuration in their framework's idiom:
 `config/astrolab.php`, an `#[derive(Section)]` struct plus `.env` (Laravel Rust has no publishable
 config file — see `docs/upstream-versions.md`), and for Laravel Go the environment plus the
-`astrolab.NewPackage` settings function (no config file either). The engine itself reads
+`astrolab.NewPackage` settings function (no config file either; the dashboard's variables are in
+`docs/api-surface.md`, "Laravel Go"). The engine itself reads
 `astrolab.toml`. All of them map onto the same keys, shown here as TOML.
 
 ```toml
