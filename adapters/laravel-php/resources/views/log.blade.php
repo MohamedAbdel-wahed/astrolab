@@ -29,7 +29,7 @@
                 @else
                     @if ($data['exception'])
                         <h2>Exception</h2>
-                        <p class="exception"><strong>{{ $data['exception']['class'] }}</strong> {{ $data['exception']['message'] }}</p>
+                        <p class="exception"><strong>{{ $data['exception']['class'] }}</strong> {{ $data['exception']['message'] }}@if ($data['exception']['code'] !== '') (code {{ $data['exception']['code'] }})@endif</p>
                         @if ($data['exception']['where'] !== '')
                             <p class="exception"><code>{{ $data['exception']['where'] }}</code></p>
                         @endif

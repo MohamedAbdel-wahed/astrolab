@@ -67,8 +67,10 @@ final class LogPresenter
             'channel' => isset($entry['channel']) ? (string) $entry['channel'] : '',
             'exception' => $exception === [] ? null : [
                 'class' => (string) ($exception['class'] ?? 'Exception'),
-                'message' => (string) ($exception['message'] ?? ''),
-                'where' => isset($exception['file']) ? $exception['file'].(isset($exception['line']) ? ':'.$exception['line'] : '') : '',
+                // Laravel logs an exception under its own message: once is enough.
+                'message' => ($exception['message'] ?? '') === $this->text($entry) ? '' : (string) ($exception['message'] ?? ''),
+                'code' => (string) ($exception['code'] ?? ''),
+                'where' => isset($exception['file']) ? $this->inApplication((string) $exception['file']).(isset($exception['line']) ? ':'.$exception['line'] : '') : '',
             ],
             'context' => $context === null || $context === [] ? null
                 : (string) json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
@@ -94,10 +96,16 @@ final class LogPresenter
             if ($runs === [] || $runs[array_key_last($runs)]['vendor'] !== $vendor) {
                 $runs[] = ['vendor' => $vendor, 'lines' => []];
             }
-            $runs[array_key_last($runs)]['lines'][] = $line;
+            $runs[array_key_last($runs)]['lines'][] = $this->inApplication($line);
         }
 
         return $runs;
+    }
+
+    /** Paths as a developer knows them: `app/Services/Billing.php`, not from the root of the disk. */
+    private function inApplication(string $line): string
+    {
+        return str_replace(rtrim(base_path(), '/\\').DIRECTORY_SEPARATOR, '', $line);
     }
 
     /**

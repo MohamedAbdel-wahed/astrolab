@@ -343,6 +343,22 @@ it('shows one entry in full, the framework’s lines folded', function () {
     expect(asked($transport))->toBe([['source' => 'app_log', 'mode' => 'entry', 'id' => '81-4096']]);
 });
 
+it('says an exception once and names files from the application', function () {
+    logEngine(['entries' => [logEntry([
+        'message' => 'Order 9 could not be charged',
+        'context' => [],
+        'exception' => ['class' => 'RuntimeException', 'message' => 'Order 9 could not be charged', 'code' => 42, 'file' => base_path('app/Billing.php'), 'line' => 15],
+        'trace' => ['#0 '.base_path('app/Order.php').'(11): charge()', '#1 '.base_path('vendor/a.php').'(2): a()', '#2 '.base_path('vendor/b.php').'(3): b()'],
+    ])]]);
+
+    $page = $this->get('/astrolab/logs/app_log/81-4096')->assertOk()
+        ->assertSeeInOrder(['RuntimeException', '(code 42)', 'app/Billing.php:15', '#0 app/Order.php(11)', '2 framework lines', '#1 vendor/a.php(2)'])
+        ->assertDontSee(base_path())
+        ->assertDontSee('Details');
+
+    expect(substr_count((string) $page->getContent(), 'Order 9 could not be charged'))->toBe(1);
+});
+
 it('shows the fields of a request', function () {
     withNginx();
     logEngine(['parser' => 'nginx', 'entries' => [nginxEntry(['target' => '/orders/9?page=2', 'protocol' => 'HTTP/1.1', 'referer' => 'https://shop.example/', 'user_agent' => 'curl/8', 'user' => 'sam'])]]);
