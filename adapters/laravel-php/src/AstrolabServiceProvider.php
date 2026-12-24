@@ -15,6 +15,7 @@ use Astrolab\Commands\DoctorCommand;
 use Astrolab\Commands\InstallCommand;
 use Astrolab\Commands\MakeReportCommand;
 use Astrolab\Commands\PruneCommand;
+use Astrolab\Commands\UpdateCommand;
 use Astrolab\Contracts\AstrolabClient;
 use Astrolab\Http\FlushAstrolabEvents;
 use Astrolab\Providers\DashboardServiceProvider;
@@ -100,6 +101,7 @@ final class AstrolabServiceProvider extends ServiceProvider
                 PruneCommand::class,
                 DaemonCommand::class,
                 DoctorCommand::class,
+                UpdateCommand::class,
             ]);
         }
 

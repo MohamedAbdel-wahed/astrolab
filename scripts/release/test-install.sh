@@ -23,7 +23,11 @@ done
 REAL_PHP=$(command -v php || true)
 cat >"$BIN/php" <<STUB
 #!/bin/sh
-if [ "\$1" = artisan ]; then echo "php \$*" >>"\$LOG"; [ "\$2" != astrolab:doctor ] || exit \${DOCTOR_STATUS:-0}; exit 0; fi
+if [ "\$1" = artisan ]; then echo "php \$*" >>"\$LOG"
+  if [ -n "\${WARNS-}" ] && [ "\$2" = astrolab:install ]; then
+    printf '\n   INFO  Storage directories ready.\n\n   WARN  The dashboard is off: it is set\n  to false.\n\n   INFO  Written.\n'
+  fi
+  [ "\$2" != astrolab:doctor ] || exit \${DOCTOR_STATUS:-0}; exit 0; fi
 exec "$REAL_PHP" "\$@"
 STUB
 # shellcheck disable=SC2016
@@ -83,6 +87,14 @@ if [ -n "$REAL_PHP" ]; then
   install
   check "a changed checksum is kept" grep -qx "ASTROLAB_BINARY_SHA256=mine" "$TMP/p/.env"
   check "and the right line is printed" said "ASTROLAB_BINARY_SHA256=$SUM"
+
+  project && php_project
+  export WARNS=1
+  install
+  unset WARNS
+  check "PHP: a warning of a step that succeeded is shown" said "WARN  The dashboard is off: it is set"
+  check "PHP: with the line it wraps onto" said "to false."
+  check "PHP: and nothing else of its output" test "$(grep -c 'INFO' <<<"$OUT")" = 0
 
   project && php_project
   export DOCTOR_STATUS=1

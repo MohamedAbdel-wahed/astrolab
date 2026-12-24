@@ -44,6 +44,20 @@ if the project still builds. Anywhere else it prints the line for you to add.
 - PHP and Go need Linux (x86_64 or aarch64), where the engine runs.
 - To read it first, download it and run `sh install.sh`.
 
+### Updating
+
+Laravel (PHP), in your application's directory:
+
+```bash
+php artisan astrolab:update
+```
+
+It shows the installed and the newest version, asks once, updates the package with Composer, puts
+the matching engine binary in place (SHA-256 checked), adds new settings to your
+`config/astrolab.php` (your changes stay, and a copy of the old file is kept), writes `astrolab.toml`
+again and runs the doctor. `--dry-run` only looks; `--yes` does not ask. Running it again is safe.
+[Details](adapters/laravel-php/README.md#updating).
+
 ### The dashboard
 
 Laravel (PHP) applications get a dashboard at `/astrolab`: events, every report as a chart, logs, and a

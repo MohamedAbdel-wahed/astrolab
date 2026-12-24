@@ -42,6 +42,12 @@ dependencies), `adapters/laravel-rust/macros/Cargo.toml`, `core/src/config.rs`,
 `examples/laravel-demo/config/astrolab.php`, `adapters/go/settings.go` and `install.sh`. Then regenerate
 `Cargo.lock`, `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`.
 
+`php artisan astrolab:update` takes the engine version from the default of `engine.version` in the
+new package's `config/astrolab.php` and downloads that release's files. So a package that wants a
+new engine must not reach Packagist before that GitHub release is published, and a release's file
+names and `SHA256SUMS` format must stay as they are. Add a new config key with its comment above it
+and on lines of its own, so that the command can copy it.
+
 Merge to `main` and push. On the build server run `scripts/verify.sh` and the `lint` and
 `supply-chain` groups of `scripts/release/gates.sh`. Everything must pass.
 
