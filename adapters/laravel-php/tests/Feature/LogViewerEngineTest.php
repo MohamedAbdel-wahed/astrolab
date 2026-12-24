@@ -7,7 +7,7 @@ use Astrolab\Support\Settings;
 use Astrolab\Tests\Support\Engine as Dirs;
 
 /** The log pages over a real engine (ASTROLAB_ENGINE_BIN) and a file that Laravel wrote. */
-it('reads the application\'s own log', function () {
+it('reads the application\'s own log', function (string $timezone) {
     $binary = getenv('ASTROLAB_ENGINE_BIN');
     if ($binary === false || ! is_executable($binary)) {
         $this->markTestSkipped('ASTROLAB_ENGINE_BIN does not name an engine binary');
@@ -27,6 +27,8 @@ it('reads the application\'s own log', function () {
         'astrolab.sources.app_log.base_dir' => $dir.'/logs',
     ]);
     $this->app['env'] = 'local';
+    // As Laravel does with app.timezone.
+    date_default_timezone_set($timezone);
     file_put_contents($dir.'/astrolab.toml', EngineConfig::render($this->app->make(Settings::class)));
 
     $log = logger()->channel('real');
@@ -55,4 +57,11 @@ it('reads the application\'s own log', function () {
 
     expect($links((string) $this->get('/astrolab/logs/app_log?q=hunter2')->getContent()))->toBe([]);
     $this->get('/astrolab/logs/app_log?view=groups')->assertSeeInOrder(['120 times'])->assertSee('10 times');
-});
+
+    // The last hour, so a zone read wrongly finds nothing.
+    $since = gmdate('Y-m-d\TH:i:s\Z', time() - 3600);
+    $until = gmdate('Y-m-d\TH:i:s\Z', time() + 60);
+    expect($links((string) $this->get("/astrolab/logs/app_log?from=$since&to=$until")->getContent()))->toHaveCount(50);
+})->with(['UTC', 'Africa/Cairo', 'America/New_York']);
+
+afterEach(fn () => date_default_timezone_set('UTC'));

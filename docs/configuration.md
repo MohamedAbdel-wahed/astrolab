@@ -123,6 +123,8 @@ parser   = "laravel"
 base_dir = "storage/logs"
 glob     = "laravel*.log"          # single-component glob: only * and ?, and a leading * does
                                    # not match a dotfile
+timezone = "UTC"                   # Laravel writes its log's times without a zone. In
+                                   # config/astrolab.php the default is the application's app.timezone
 
 [sources.app_log_json]             # a Laravel Rust (tracing) or Go (slog) app's JSON lines
 kind     = "logs"

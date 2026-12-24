@@ -215,13 +215,18 @@ final class EngineConfig
      */
     private static function logSource(Settings $settings, array $source): array
     {
+        // Laravel writes the times of its log without a zone, in the application's own
+        // (app.timezone, which it makes PHP's default). Read as UTC, a log from Cairo would be
+        // two hours in the future and its newest entries would not be found.
+        $timezone = ($source['parser'] ?? '') === 'laravel' ? date_default_timezone_get() : 'UTC';
+
         $out = [
             'kind' => 'logs',
             'parser' => (string) ($source['parser'] ?? ''),
             'log_format' => self::optional($source['log_format'] ?? null),
             'base_dir' => $settings->path((string) ($source['base_dir'] ?? '')),
             'glob' => (string) ($source['glob'] ?? ''),
-            'timezone' => (string) ($source['timezone'] ?? 'UTC'),
+            'timezone' => (string) ($source['timezone'] ?? $timezone),
             'unmatched_endpoint' => (string) ($source['unmatched_endpoint'] ?? '(other)'),
         ] + self::shared($source);
 

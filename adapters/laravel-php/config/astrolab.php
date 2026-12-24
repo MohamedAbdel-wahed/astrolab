@@ -118,6 +118,7 @@ return [
             'parser' => 'laravel',
             'base_dir' => 'storage/logs',
             'glob' => 'laravel*.log',
+            // 'timezone' => 'Africa/Cairo',  // of the times in the file; app.timezone if not set
         ],
     ],
 

@@ -211,3 +211,21 @@ it('passes a bad closed value through unchanged, for the engine to reject', func
     expect(EngineConfig::render(settings(['ingest' => ['on_oversize' => 'throw']])))
         ->toContain('on_oversize = "throw"');
 });
+
+it('reads Laravel\'s own log in the application\'s time zone, unless the source names one', function () {
+    $before = date_default_timezone_get();
+    date_default_timezone_set('Africa/Cairo'); // as Laravel does with app.timezone
+    $sources = [
+        'app_log' => ['kind' => 'logs', 'parser' => 'laravel', 'base_dir' => 'storage/logs', 'glob' => '*.log'],
+        'other' => ['kind' => 'logs', 'parser' => 'laravel', 'base_dir' => 'storage/logs', 'glob' => '*.log', 'timezone' => 'Asia/Tokyo'],
+        'json' => ['kind' => 'logs', 'parser' => 'jsonl', 'base_dir' => 'storage/logs', 'glob' => '*.log'],
+    ];
+    try {
+        $toml = \Astrolab\Support\EngineConfig::render(new \Astrolab\Support\Settings(['sources' => $sources] + (require dirname(__DIR__, 2).'/config/astrolab.php'), '/srv/app'));
+    } finally {
+        date_default_timezone_set($before);
+    }
+
+    expect(preg_match_all('/^timezone = "([^"]+)"/m', $toml, $zones))->toBe(3)
+        ->and($zones[1])->toBe(['Africa/Cairo', 'Asia/Tokyo', 'UTC']);
+});
