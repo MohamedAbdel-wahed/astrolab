@@ -416,6 +416,59 @@ fn funnel_ties_use_writer_then_sequence_and_events_are_consumed_once() {
     assert_eq!(out["rows"][0]["conversion_from_start"], Value::Null);
 }
 #[test]
+fn a_grouped_funnel_that_repeats_an_event_groups_by_the_start_and_may_have_no_group() {
+    let mut q = spec(
+        json!({"kind":"funnel","identity":"user_id","within_seconds":10,"steps":[{"event":"x"},{"event":"x"}]}),
+    );
+    q["query"]["group_by"] = json!([{"field":"city"}]);
+    // Each event matches both steps.
+    let rows = [
+        event(0, "x", json!("u"), json!({"city":"A"})),
+        event(1, "x", json!("u"), json!({"city":"B"})),
+    ];
+    let out = run(&rows, q.clone()).unwrap();
+    assert_eq!(out["rows"][1]["city"], "A");
+    assert_eq!(out["rows"][1]["identities"], 1);
+    assert_eq!(out["rows"].as_array().unwrap().len(), 2);
+    // With dimensions and no start there is no group, so no row.
+    assert_eq!(run(&[], q).unwrap()["rows"], json!([]));
+}
+#[test]
+fn a_grouped_funnel_is_refused_past_the_group_limit_and_allowed_at_it() {
+    let rows = [
+        event(0, "a", json!("u"), json!({"city":"A"})),
+        event(1, "a", json!("v"), json!({"city":"B"})),
+    ];
+    let mut q = funnel_spec();
+    q["query"]["group_by"] = json!([{"field":"city"}]);
+    q["limits"] = json!({"max_group_cardinality":2});
+    assert!(run(&rows, q.clone()).is_ok());
+    q["limits"] = json!({"max_group_cardinality":1});
+    assert!(matches!(
+        run(&rows, q),
+        Err(Error::LimitExceeded {
+            limit: LimitName::MaxGroupCardinality,
+            value: 1
+        })
+    ));
+}
+#[test]
+fn of_two_starts_at_the_same_moment_the_first_in_event_order_gives_the_group() {
+    // A later start replaces an earlier one; an equally late one does not.
+    let mut rows = [
+        event(0, "a", json!("u"), json!({"city":"first"})),
+        event(0, "a", json!("u"), json!({"city":"second"})),
+        event(1, "b", json!("u"), json!({})),
+    ];
+    rows[1]["ingest_seq"] = json!(2);
+    rows[2]["ingest_seq"] = json!(3);
+    let mut q = funnel_spec();
+    q["query"]["group_by"] = json!([{"field":"city"}]);
+    let out = run(&rows, q).unwrap();
+    assert_eq!(out["rows"][1]["city"], "first");
+    assert_eq!(out["rows"][1]["identities"], 1);
+}
+#[test]
 fn funnel_step_filters_count_a_mismatched_row_once() {
     let rows = [
         event(0, "a", json!("u"), json!({})),
@@ -1057,4 +1110,87 @@ fn replacing_min_and_max_reserves_only_the_live_value() {
             json!([{"v":format!("{last:04}{}","a".repeat(1024))}])
         );
     }
+}
+
+/// The values of one column of the result, in row order.
+fn column(out: &Value, name: &str) -> Vec<Value> {
+    out["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[name].clone())
+        .collect()
+}
+
+#[test]
+fn rows_are_ordered_by_each_dimension_by_value_and_nulls_by_the_next() {
+    // Text is ordered by its bytes and numbers by their value, not by how either is printed.
+    for values in [
+        vec![json!("a"), json!("a!"), Value::Null],
+        vec![json!(9.5), json!(10.5), Value::Null],
+    ] {
+        let rows: Vec<_> = values
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, v)| event(i as i64, "x", json!("u"), json!({"v":v})))
+            .collect();
+        let mut q = aggregate(json!([{"fn":"count","as":"n"}]));
+        q["query"]["group_by"] = json!([{"field":"v"}]);
+        assert_eq!(column(&run(&rows, q).unwrap(), "v"), values);
+    }
+    let rows: Vec<_> = (0..3)
+        .map(|i| event(i, "x", json!("u"), json!({"first":null,"second":i})))
+        .collect();
+    let mut q = aggregate(json!([{"fn":"count","as":"n"}]));
+    q["query"]["group_by"] = json!([{"field":"first"},{"field":"second"}]);
+    assert_eq!(
+        column(&run(&rows, q).unwrap(), "second"),
+        [json!(0), json!(1), json!(2)]
+    );
+}
+
+/// A funnel's rows come in the order its groups are kept in: nothing sorts them again.
+#[test]
+fn funnel_groups_are_ordered_by_value_with_null_last() {
+    for values in [
+        vec![json!("a"), json!("a!"), Value::Null],
+        vec![json!(false), json!(true), Value::Null],
+    ] {
+        let rows: Vec<_> = values
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, v)| event(i as i64, "a", json!(format!("u{i}")), json!({"v":v})))
+            .collect();
+        let mut q = funnel_spec();
+        q["query"]["group_by"] = json!([{"field":"v"}]);
+        let out = run(&rows, q).unwrap();
+        assert_eq!(column(&out, "v")[..3], values[..]);
+    }
+}
+
+/// The count of microseconds grows a digit on 2001-09-09.
+#[test]
+fn buckets_are_ordered_as_instants() {
+    let rows: Vec<_> = ["2001-09-10T00:00:00Z", "2001-09-08T00:00:00Z"]
+        .iter()
+        .enumerate()
+        .map(|(i, ts)| json!({"ts":ts,"event":"x","user_id":"u","ingest_seq":i}))
+        .collect();
+    let mut q = aggregate(json!([{"fn":"count","as":"n"}]));
+    q["time"] = json!({"from":"2001-09-01T00:00:00Z","to":"2001-09-20T00:00:00Z","bucket":"day"});
+    assert_eq!(
+        column(&run(&rows, q).unwrap(), "bucket"),
+        [json!("2001-09-08T00:00:00Z"), json!("2001-09-10T00:00:00Z")]
+    );
+}
+
+/// With no index, no store to search and nothing that matches, there is still no answer.
+#[test]
+fn a_retention_without_history_or_index_is_unavailable_even_with_no_events() {
+    let q = spec(
+        json!({"kind":"retention","cohort_event":"signup","identity":"user_id","cohort_bucket":"day","offsets":[0]}),
+    );
+    assert!(matches!(run(&[], q), Err(Error::FirstSeenUnavailable)));
 }
