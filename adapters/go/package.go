@@ -54,7 +54,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	if err := client.RegisterReports(s.Reports...); err != nil {
 		return err
 	}
-	// No goroutine of its own: Laravel's ticks and units of work decide when to send.
+	// No goroutine that runs all the time: Laravel's ticks and units of work decide when to send.
 	tracker, err := NewTracker(TrackerOptions{
 		Transport: transport, MoneyFields: s.moneyFields(), Log: s.Log, FlushInterval: -1,
 	})
@@ -111,16 +111,23 @@ func TrackerFrom(ctx context.Context) *Tracker {
 // In a server, a queue worker or a command with ticks, the event is buffered and the flush tick
 // sends it, at the latest during a graceful shutdown. Anywhere else (a one-off or scheduled
 // command, a test) it is sent when the request, command or job finishes. When the buffer is half
-// full, the call that fills it sends it. A batch that cannot be sent is logged and dropped.
+// full it is sent early: in the first case beside the call, which does not wait, and otherwise by
+// the call that fills it, so that a long command loses nothing. A batch that cannot be sent is
+// logged and dropped.
 func Track(ctx context.Context, name string, props Props) error {
 	tracker := TrackerFrom(ctx)
 	if err := tracker.Track(ctx, name, props); err != nil {
 		return err
 	}
+	_, hosted := laravel.CurrentHost(ctx)
 	select {
 	case <-tracker.wake: // the buffer is half full: send now rather than drop what follows
+		if hosted {
+			tracker.flushSoon()
+			return nil
+		}
 	default:
-		if _, hosted := laravel.CurrentHost(ctx); hosted || flushWhenDone(ctx, tracker) {
+		if hosted || flushWhenDone(ctx, tracker) {
 			return nil
 		}
 	}

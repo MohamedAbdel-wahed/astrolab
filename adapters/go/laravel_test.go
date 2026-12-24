@@ -268,6 +268,59 @@ func TestAHostThatRunsTicksSendsFromTheTickAndAtShutdown(t *testing.T) {
 	}
 }
 
+// In a server the call that finds the buffer half full must not wait for the engine, and nothing
+// tracked meanwhile is lost or sent twice.
+func TestAHalfFullBufferIsSentBesideTheCallInAHost(t *testing.T) {
+	before, entered, release := gate()
+	transport := &recorder{before: before}
+	opts := options(transport, func(s *astrolab.Settings) { s.FlushInterval = time.Hour })
+	const events = astrolab.MaxBufferedEvents/2 + 100
+	opts.Commands = []laravel.Command{&appCommand{hosted: true, run: func(ctx context.Context) error {
+		// The engine answers only once every call has returned.
+		defer close(release)
+		done := make(chan error, 1)
+		go func() {
+			for i := range events {
+				if err := astrolab.Track(ctx, "tracked", astrolab.Props{"i": i}); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+		if err := receive(t, done, "Track, which waited for the engine"); err != nil {
+			return err
+		}
+		receive(t, entered, "the early flush")
+		return nil
+	}}}
+
+	laraveltest.New(t, opts).Command("app:watch").AssertSuccessful()
+
+	numbers(t, transport.events(), events)
+}
+
+// A one-off command has nobody to send for it: the call sends, and more than a buffer is kept.
+func TestALongCommandLosesNothing(t *testing.T) {
+	transport := &wire{}
+	const events = 2*astrolab.MaxBufferedEvents + 7
+	opts := options(transport)
+	opts.Commands = []laravel.Command{&appCommand{run: func(ctx context.Context) error {
+		for range events {
+			if err := astrolab.Track(ctx, "tracked", nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}}
+
+	laraveltest.New(t, opts).Command("app:once").AssertSuccessful()
+
+	if got := len(transport.sent()); got != events {
+		t.Fatalf("sent %d events, want %d", got, events)
+	}
+}
+
 func TestTheServerFlushesTheTrackerWhenItShutsDown(t *testing.T) {
 	transport := &wire{}
 	opts := options(transport, func(s *astrolab.Settings) { s.FlushInterval = time.Hour })

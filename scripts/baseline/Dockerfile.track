@@ -1,0 +1,3 @@
+# PHP 8.5 CLI with strace, to time track() and to watch its system calls.
+FROM php:8.5-cli@sha256:50449b46baf90d8009a86cfd34d166d89c9a1b04cb44450f9e736dd9bde541bb
+RUN apt-get update -qq >/dev/null && apt-get install -y -qq strace >/dev/null
