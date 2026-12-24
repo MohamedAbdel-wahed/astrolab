@@ -42,7 +42,10 @@ const SLACK: i64 = 60_000_000;
 const MESSAGE_CHARS: usize = 500;
 /// The longest header: a datetime, a channel and a level.
 const HEADER_BYTES: u64 = 256;
-const MAX_CURSOR_BYTES: usize = 16 * 1024;
+/// A cursor travels in a page address.
+const MAX_CURSOR_BYTES: usize = 2000;
+/// What is read of a file to know how old its first entry is.
+const FIRST_BYTES: u64 = 4096;
 /// Members of an entry that only mode `entry` shows.
 const DETAILS: [&str; 8] = [
     "context",
@@ -160,69 +163,107 @@ struct Place {
     at: u64,
     /// No record starts from here to `at`.
     low: u64,
-    /// The file is new since the first page: what is newer than the last entry given is left out.
-    new: bool,
+    /// Records at or after the cursor's mark are still being passed over.
+    skipping: bool,
 }
 
+/// An entry's place in the order of entries: its time, its file and where it starts.
+type Key = (i64, u64, u64);
+
+/// A file the cursor does not name is finished, or not reached yet, or new: in each case what it
+/// has at or after the mark was given already or is newer than the first page, and what is before
+/// the mark is still to be given.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Cursor {
-    /// The time of the last entry looked at.
-    time: Option<i64>,
+    /// The lowest entry looked at.
+    mark: Option<Key>,
+    /// The files that are partly read.
     places: BTreeMap<u64, Place>,
 }
-impl Cursor {
-    /// `1_<time>_<inode>.<at>.<low>[.n]_<finished inode>...`
-    fn write(&self) -> String {
-        let mut out = String::from("1_");
-        if let Some(time) = self.time {
-            out.push_str(&time.to_string());
+
+fn base36(mut n: u64) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
+        n /= 36;
+        if n == 0 {
+            return digits.iter().rev().collect();
         }
-        for (ino, p) in &self.places {
-            out.push_str(&match (p.at, p.new) {
-                (0, _) => format!("_{ino}"),
-                (at, false) => format!("_{ino}.{at}.{}", p.low),
-                (at, true) => format!("_{ino}.{at}.{}.n", p.low),
-            });
+    }
+}
+
+fn from36(s: &str) -> Option<u64> {
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        .then(|| u64::from_str_radix(s, 36).ok())?
+}
+
+impl Cursor {
+    /// `2_[<time>.<inode>.<start>]_<inode>.<at>[.<at - low>][~]_...`, numbers in base 36, `~` for
+    /// a file that is still passing over records.
+    fn write(&self) -> String {
+        let mut out = String::from("2_");
+        if let Some((time, ino, start)) = self.mark {
+            let sign = if time < 0 { "-" } else { "" };
+            let time = base36(time.unsigned_abs());
+            out.push_str(&format!("{sign}{time}.{}.{}", base36(ino), base36(start)));
+        }
+        for (&ino, p) in &self.places {
+            out.push_str(&format!("_{}.{}", base36(ino), base36(p.at)));
+            if p.at > p.low {
+                out.push('.');
+                out.push_str(&base36(p.at - p.low));
+            }
+            if p.skipping {
+                out.push('~');
+            }
         }
         out
     }
 
     fn read(text: &str) -> Option<Self> {
-        let number = |s: &str| {
-            s.bytes()
-                .all(|b| b.is_ascii_digit())
-                .then(|| s.parse::<u64>().ok())?
-        };
         if text.len() > MAX_CURSOR_BYTES {
             return None;
         }
         let mut parts = text.split('_');
-        if parts.next()? != "1" {
+        if parts.next()? != "2" {
             return None;
         }
-        let time = match parts.next()? {
+        let mark = match parts.next()? {
             "" => None,
-            t => Some(t.parse().ok()?),
+            mark => {
+                let mut fields = mark.split('.');
+                let time = fields.next()?;
+                let time = match time.strip_prefix('-') {
+                    Some(t) => 0i64.checked_sub_unsigned(from36(t)?)?,
+                    None => i64::try_from(from36(time)?).ok()?,
+                };
+                let key = (time, from36(fields.next()?)?, from36(fields.next()?)?);
+                if fields.next().is_some() {
+                    return None;
+                }
+                Some(key)
+            }
         };
         let mut places = BTreeMap::new();
         for part in parts {
+            let (part, skipping) = match part.strip_suffix('~') {
+                Some(part) => (part, true),
+                None => (part, false),
+            };
             let fields: Vec<&str> = part.split('.').collect();
-            let (ino, place) = match fields.as_slice() {
-                [ino] => (ino, (0, 0, false)),
-                [ino, at, low] => (ino, (number(at)?, number(low)?, false)),
-                [ino, at, low, "n"] => (ino, (number(at)?, number(low)?, true)),
+            let (ino, at, back) = match fields.as_slice() {
+                [ino, at] => (ino, from36(at)?, 0),
+                [ino, at, back] => (ino, from36(at)?, from36(back)?),
                 _ => return None,
             };
-            let (at, low, new) = place;
-            if low > at
-                || places
-                    .insert(number(ino)?, Place { at, low, new })
-                    .is_some()
-            {
+            let low = at.checked_sub(back)?;
+            let place = Place { at, low, skipping };
+            if at == 0 || places.insert(from36(ino)?, place).is_some() {
                 return None;
             }
         }
-        Some(Self { time, places })
+        Some(Self { mark, places })
     }
 }
 
@@ -359,6 +400,18 @@ fn header_time(parser: &LaravelParser, line: &[u8]) -> Option<Timestamp> {
     Some(parser.header(text)?.ts)
 }
 
+/// The time of the record that starts with this line, if one does.
+fn line_time(format: &Format, text: &[u8]) -> Result<Option<Timestamp>, Error> {
+    let line = text.split(|&b| b == b'\n').next().unwrap_or(&[]);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut stats = ParseStats::default();
+    Ok(match format {
+        Format::Laravel(parser) => header_time(parser, line),
+        Format::Nginx(p) => p.parse_line(line, &mut stats)?.map(|r| r.time_local),
+        Format::Jsonl(p) => p.parse_line(line, &mut stats)?.map(|r| r.ts),
+    })
+}
+
 /// Reads the record in `start..end`; `None` for a line that is no entry.
 fn parse(
     format: &Format,
@@ -412,6 +465,8 @@ struct Open {
     head: Option<Head>,
     /// Lines passed that wait for the header above them.
     loose: u64,
+    /// Opened by this request, with nothing taken from it: the cursor may leave it out.
+    fresh: bool,
 }
 impl Open {
     /// Finds the next record going backwards, unless there is one already.
@@ -457,6 +512,7 @@ impl Open {
         meter.budget.release(head.data.len() as u64);
         self.place.at = head.start;
         self.place.low = head.start;
+        self.fresh = false;
         Some(head)
     }
 
@@ -484,22 +540,7 @@ impl Open {
                 let line = self
                     .blocks
                     .bytes(start, BLOCK.min(mid - low + BLOCK), meter)?;
-                let time = match format {
-                    Format::Laravel(parser) => header_time(parser, &line),
-                    _ => {
-                        let line = line.split(|&b| b == b'\n').next().unwrap_or(&[]);
-                        let line = line.strip_suffix(b"\r").unwrap_or(line);
-                        let mut stats = ParseStats::default();
-                        match format {
-                            Format::Nginx(p) => {
-                                p.parse_line(line, &mut stats)?.map(|r| r.time_local)
-                            }
-                            Format::Jsonl(p) => p.parse_line(line, &mut stats)?.map(|r| r.ts),
-                            Format::Laravel(_) => None,
-                        }
-                    }
-                };
-                if let Some(time) = time {
+                if let Some(time) = line_time(format, &line)? {
                     break Some((start, time));
                 }
                 // Below `low` every record is older than the bound already.
@@ -731,7 +772,7 @@ fn gather(
                     Place {
                         at: 0,
                         low: 0,
-                        new: false,
+                        skipping: false,
                     }
                 } else {
                     saved
@@ -743,6 +784,7 @@ fn gather(
                     place,
                     head: None,
                     loose: 0,
+                    fresh: false,
                 });
             }
             None if floor.is_none_or(|f| listed.changed >= f) => waiting.push(listed),
@@ -750,7 +792,9 @@ fn gather(
         }
     }
     let mut waiting = waiting.into_iter().peekable();
-    let mut time = cursor.time;
+    // What the cursor the request came with has passed, and what this request reaches.
+    let passed = cursor.mark;
+    let mut mark = cursor.mark;
     let mut reached: Option<Timestamp> = None;
     let mut groups = Groups::default();
     let mut seen = 0u64;
@@ -769,6 +813,12 @@ fn gather(
                     Err(Stop::Share) => return Ok(false),
                     Err(Stop::Fail(e)) => return Err(e.into()),
                 }
+                if file.place.skipping
+                    && let Some(head) = &file.head
+                    && passed.is_some_and(|p| (head.ts.micros(), file.ino, head.start) < p)
+                {
+                    file.place.skipping = false;
+                }
             }
             let best = opened
                 .iter()
@@ -779,7 +829,23 @@ fn gather(
             let next = waiting
                 .next_if(|l| best.is_none_or(|(ts, _, _)| l.changed.saturating_add(SLACK) >= ts));
             if let Some(listed) = next {
-                let blocks = open(dir, listed, meter)?;
+                let mut blocks = open(dir, listed, meter)?;
+                // Nothing at or after this is wanted from a file that was not named.
+                let bound = [to, passed.map(|p| p.0)].into_iter().flatten().min();
+                if let Some(bound) = bound {
+                    // A file that begins later than that is finished, or has nothing to give.
+                    let start = blocks.bytes(0, FIRST_BYTES, meter)?;
+                    let mut first = None;
+                    for line in start.split(|&b| b == b'\n') {
+                        first = line_time(format, line)?;
+                        if first.is_some() {
+                            break;
+                        }
+                    }
+                    if first.is_some_and(|t| t.micros() > bound.saturating_add(SLACK)) {
+                        continue;
+                    }
+                }
                 meter.budget.reserve(BLOCK)?;
                 let len = blocks.len;
                 let mut file = Open {
@@ -788,13 +854,14 @@ fn gather(
                     place: Place {
                         at: len,
                         low: len,
-                        new: cursor.time.is_some(),
+                        skipping: passed.is_some(),
                     },
                     head: None,
                     loose: 0,
+                    fresh: true,
                 };
-                let sought = match to {
-                    Some(to) => file.seek(format, to.saturating_add(SLACK), meter),
+                let sought = match bound {
+                    Some(bound) => file.seek(format, bound.saturating_add(SLACK), meter),
                     None => Ok(()),
                 };
                 opened.push(file);
@@ -810,12 +877,9 @@ fn gather(
             let Some(file) = opened.get_mut(index) else {
                 return Ok(true);
             };
-            if file.place.new {
-                if cursor.time.is_some_and(|t| ts > t) {
-                    file.take(meter);
-                    continue;
-                }
-                file.place.new = false;
+            if file.place.skipping {
+                file.take(meter);
+                continue;
             }
             seen += 1;
             meter.budget.rows(seen)?;
@@ -830,7 +894,7 @@ fn gather(
                 file.place = Place {
                     at: 0,
                     low: 0,
-                    new: false,
+                    skipping: false,
                 };
                 continue;
             }
@@ -851,8 +915,10 @@ fn gather(
                     answer.entries.push(value);
                 }
             }
-            file.take(meter);
-            time = Some(ts);
+            if let Some(head) = file.take(meter) {
+                let key = (ts, ino, head.start);
+                mark = Some(mark.map_or(key, |m| m.min(key)));
+            }
         }
     };
     let ended = outcome()?;
@@ -860,15 +926,26 @@ fn gather(
     let filled = query.mode == Mode::List && answer.entries.len() == query.limit;
     answer.complete = ended || filled;
     if query.mode == Mode::List && (full || !ended) {
-        let cursor = Cursor {
-            time,
-            places: opened.iter().map(|f| (f.ino, f.saved())).collect(),
-        }
-        .write();
-        if cursor.len() > MAX_CURSOR_BYTES {
+        let places = opened
+            .iter()
+            .filter(|f| f.place.at > 0)
+            // Untouched, and wholly older than the mark: it is found again by its time.
+            .filter(|f| {
+                !f.fresh
+                    || f.head.as_ref().is_none_or(|h| {
+                        mark.is_none_or(|m| h.ts.micros().saturating_add(SLACK) >= m.0)
+                    })
+            })
+            .map(|f| (f.ino, f.saved()))
+            .collect();
+        let cursor = Cursor { mark, places }.write();
+        if let Some(fits) = cursor.get(..MAX_CURSOR_BYTES)
+            && cursor.len() > MAX_CURSOR_BYTES
+        {
+            // Never a cursor cut short: too many files are being written at once.
             return Err(Error::LimitExceeded {
                 limit: LimitName::MaxPartitionsScanned,
-                value: opened.len() as u64,
+                value: fits.matches('_').count() as u64 - 1,
             }
             .into());
         }
@@ -1090,53 +1167,20 @@ mod tests {
 
     #[test]
     fn a_cursor_reads_back_and_a_bad_one_is_refused() {
+        let place = |at, low, skipping| Place { at, low, skipping };
         let cursor = Cursor {
-            time: Some(-5),
-            places: BTreeMap::from([
-                (
-                    7,
-                    Place {
-                        at: 0,
-                        low: 0,
-                        new: false,
-                    },
-                ),
-                (
-                    8,
-                    Place {
-                        at: 10,
-                        low: 4,
-                        new: false,
-                    },
-                ),
-                (
-                    9,
-                    Place {
-                        at: 10,
-                        low: 10,
-                        new: true,
-                    },
-                ),
-            ]),
+            mark: Some((-5, 7, 36)),
+            places: BTreeMap::from([(8, place(36, 4, false)), (9, place(10, 10, true))]),
         };
-        assert_eq!(cursor.write(), "1_-5_7_8.10.4_9.10.10.n");
+        assert_eq!(cursor.write(), "2_-5.7.10_8.10.w_9.a~");
         assert_eq!(Cursor::read(&cursor.write()), Some(cursor));
-        assert_eq!(Cursor::read("1_"), Some(Cursor::default()));
+        assert_eq!(Cursor::read("2_"), Some(Cursor::default()));
         for bad in [
-            "",
-            "2_",
-            "1",
-            "1_x",
-            "1__",
-            "1__a",
-            "1__1.2",
-            "1__1.2.3",
-            "1__+1",
-            "1__1.2.1.x",
-            "1__1_1",
+            "", "1_", "2", "2_x", "2_1.2", "2_1.2.3.4", "2__", "2__1", "2__1.2.3", "2__1.0",
+            "2__+1.2", "2__1.A", "2__1.2.3.4", "2__1.2_1.2",
         ] {
             assert_eq!(Cursor::read(bad), None, "{bad:?}");
         }
-        assert_eq!(Cursor::read(&format!("1__{}", "1".repeat(20_000))), None);
+        assert_eq!(Cursor::read(&format!("2__{}.1", "1".repeat(2000))), None);
     }
 }

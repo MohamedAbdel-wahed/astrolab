@@ -78,7 +78,8 @@ impl Blocks {
         if upto > self.base && upto <= self.base + self.buf.len() as u64 {
             return Ok(());
         }
-        if meter.used >= meter.share {
+        // The first block of a file is always read, so that every request gets somewhere.
+        if meter.used >= meter.share && !self.buf.is_empty() {
             return Err(Stop::Share);
         }
         meter.budget.check()?;
