@@ -62,8 +62,14 @@ fn optional(s: Option<&str>) -> Value {
     s.map_or(Value::Null, masked)
 }
 
-/// Every member an entry can have but `id`, `ts` and `truncated`.
-pub(super) fn fields(parsed: &Parsed, cut: bool, allow: &Allow<'_>) -> Map<String, Value> {
+/// Every member an entry can have but `id`, `ts` and `truncated`. With `brief`, for an answer
+/// that shows no details and searches nothing, `context` only says whether there are any.
+pub(super) fn fields(
+    parsed: &Parsed,
+    cut: bool,
+    brief: bool,
+    allow: &Allow<'_>,
+) -> Map<String, Value> {
     let mut out = Map::new();
     let mut put = |member: &str, field: &str, value: &dyn Fn() -> Value| {
         if allow.has(field) {
@@ -100,9 +106,14 @@ pub(super) fn fields(parsed: &Parsed, cut: bool, allow: &Allow<'_>) -> Map<Strin
             put("level", "level", &|| masked(level));
             put("channel", "channel", &|| masked(channel));
             put("message", "message", &|| masked(&message));
-            let mut context = context.unwrap_or(Value::Null);
-            mask::value(&mut context);
-            if allow.has("context") {
+            if !allow.has("context") {
+            } else if brief {
+                if context.is_some() || !tail.trim().is_empty() {
+                    out.insert("context".into(), Value::Bool(true));
+                }
+            } else {
+                let mut context = context.unwrap_or(Value::Null);
+                mask::value(&mut context);
                 details(&mut out, context, &tail, cut);
             }
         }
@@ -137,8 +148,13 @@ pub(super) fn fields(parsed: &Parsed, cut: bool, allow: &Allow<'_>) -> Map<Strin
                     Value::Object(all)
                 }
             };
-            mask::value(&mut context);
-            if shown {
+            if !shown {
+            } else if brief {
+                if !context.is_null() {
+                    out.insert("context".into(), Value::Bool(true));
+                }
+            } else {
+                mask::value(&mut context);
                 details(&mut out, context, "", cut);
             }
         }
@@ -315,30 +331,33 @@ fn split_lines(body: &str) -> Option<(String, Option<Value>)> {
         let (message, context) = split_message_context(body);
         return Some((message.to_owned(), context));
     }
-    let width = |c: char| match c {
-        '\n' | '\r' | '\t' => 2,
-        c if c < ' ' => 6,
-        c => c.len_utf8(),
+    let width = |c: u8| match c {
+        b'\n' | b'\r' | b'\t' => 2,
+        c if c < b' ' => 6,
+        _ => 1,
     };
     let mut escaped = String::with_capacity(body.len() + body.len() / 16);
-    for c in body.chars() {
-        match c {
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            c if c < ' ' => escaped.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => escaped.push(c),
+    let mut done = 0;
+    for (at, b) in body.bytes().enumerate().filter(|&(_, b)| b < b' ') {
+        escaped.push_str(body.get(done..at)?);
+        match b {
+            b'\n' => escaped.push_str("\\n"),
+            b'\r' => escaped.push_str("\\r"),
+            b'\t' => escaped.push_str("\\t"),
+            b => escaped.push_str(&format!("\\u{b:04x}")),
         }
+        done = at + 1;
     }
+    escaped.push_str(body.get(done..)?);
     let (message, context) = split_message_context(&escaped);
     let mut left = message.len();
     let mut end = 0;
-    for c in body.chars() {
-        let Some(rest) = left.checked_sub(width(c)) else {
+    for b in body.bytes() {
+        let Some(rest) = left.checked_sub(width(b)) else {
             break;
         };
         left = rest;
-        end += c.len_utf8();
+        end += 1;
     }
     let message = body.get(..end)?.trim_end().to_owned();
     Some((message, context))

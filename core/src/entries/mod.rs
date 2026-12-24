@@ -593,7 +593,8 @@ impl Filter<'_> {
         {
             return None;
         }
-        let fields = shape::fields(&head.parsed, head.cut, &self.allow);
+        let brief = self.search.is_none();
+        let fields = shape::fields(&head.parsed, head.cut, brief, &self.allow);
         let status = fields.get("status").and_then(Value::as_u64);
         if r.status_min.is_some_and(|m| status.is_none_or(|s| s < m))
             || r.status_max.is_some_and(|m| status.is_none_or(|s| s > m))
@@ -1034,7 +1035,7 @@ fn one(
     };
     let allow = &query.filter.allow;
     let nginx = matches!(query.format, Format::Nginx(_));
-    let fields = shape::fields(&head.parsed, head.cut, allow);
+    let fields = shape::fields(&head.parsed, head.cut, false, allow);
     answer.reached = Some(head.ts);
     answer
         .entries

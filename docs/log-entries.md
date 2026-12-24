@@ -58,8 +58,8 @@ Fields that a non-empty `queryable` of the source leaves out are absent, and `se
 
 - Backwards from the end in blocks, one reader per file, merged by time, newest first. A file whose last change is older
   than what is still wanted is not opened. Compressed files (`.gz`, `.bz2`, `.xz`, `.zst`) are left out.
-- One request looks at no more than 64 MiB (list) or 256 MiB (groups). If it stops there, `complete` is false; a list then
-  has a `next`, even with no entries.
+- One request looks at no more than 64 MiB (list) or 256 MiB (groups), and stops reading after three quarters of
+  `timeout_ms`. If it stops there, `complete` is false; a list then has a `next`, even with no entries.
 - With `to` and no cursor, the place in a file is found by bisection.
 - Laravel: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
   never held whole.

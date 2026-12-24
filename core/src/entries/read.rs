@@ -79,10 +79,12 @@ impl Blocks {
             return Ok(());
         }
         // The first block of a file is always read, so that every request gets somewhere.
-        if meter.used >= meter.share && !self.buf.is_empty() {
+        meter.budget.check()?;
+        // A slow machine stops as at its share, with what it has, before the time is up.
+        let late = meter.budget.elapsed_ms() >= meter.budget.limits.timeout_ms / 4 * 3;
+        if (late || meter.used >= meter.share) && !self.buf.is_empty() {
             return Err(Stop::Share);
         }
-        meter.budget.check()?;
         let base = upto.saturating_sub(BLOCK);
         let mut buf = std::mem::take(&mut self.buf);
         self.fill(base, upto - base, &mut buf, meter)?;
