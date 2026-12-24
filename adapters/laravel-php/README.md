@@ -55,6 +55,33 @@ cp target/release/astrolab /path/to/app/storage/astrolab/bin/astrolab
 
 Then check the setup with `php artisan astrolab:doctor`.
 
+## Updating
+
+```bash
+php artisan astrolab:update            # shows what it will do and asks once
+php artisan astrolab:update --dry-run  # only look
+php artisan astrolab:update --yes      # do not ask: needed without a terminal
+```
+
+It does this:
+
+1. Asks Composer for the newest version and runs `composer require
+   mohamedabdel-wahed/laravel-astrolab:<version>`. If Composer refuses, you see why and nothing changes.
+2. In a new process, so that the new code does it: downloads the engine that version wants, if yours
+   differs, checks it against the release's `SHA256SUMS`, and replaces the old one. It changes
+   `ASTROLAB_BINARY_SHA256` in `.env` only if it holds the old binary's checksum; else it prints the line.
+3. Adds settings that are new to your `config/astrolab.php`, keeping your values, comments and order.
+   The old file is kept as `config/astrolab.php.bak-<old version>`. What it cannot place safely it
+   prints. It does not add to `sources`.
+4. Writes `astrolab.toml` again and runs `astrolab:doctor`.
+
+It leaves the engine alone if `ASTROLAB_ENGINE_VERSION` is set or `engine.binary` is not a file
+under `storage/astrolab`, and says what to do. It does not stop a running daemon: restart it. If a
+run is interrupted, run it again.
+
+0.2.0 and older do not have the command. Run `composer require
+mohamedabdel-wahed/laravel-astrolab:<newer version>` once, then `php artisan astrolab:update`.
+
 ## Configuration and the engine binary
 
 `config/astrolab.php` is the only place for paths, limits, sources and allowlists. Every key is
@@ -109,9 +136,9 @@ protected function gate(): void
 `ASTROLAB_DASHBOARD_PATH` moves it, `ASTROLAB_DASHBOARD_DOMAIN` puts it on a domain of its own, and
 `ASTROLAB_DASHBOARD_TIMEZONE` says where its days begin (default: the application's timezone).
 
-**Coming from 0.1?** Run `php artisan astrolab:install` once. Your `config/astrolab.php` still says
-`'dashboard' => ['enabled' => false]`: replace that section with the one in the package's
-[`config/astrolab.php`](config/astrolab.php).
+**Coming from 0.1?** Run `php artisan astrolab:update` (see [Updating](#updating)). It replaces the
+`'dashboard' => ['enabled' => false]` section of your `config/astrolab.php` if you never changed it.
+If you did, replace it yourself with the one in the package's [`config/astrolab.php`](config/astrolab.php).
 
 ## Tracking events
 
@@ -356,6 +383,7 @@ paths elsewhere, keep them out of git yourself.
 | Command | What it does |
 | --- | --- |
 | `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config and the dashboard's provider, create storage, write `astrolab.toml`, check the binary |
+| `astrolab:update` `[--yes] [--dry-run]` | Update the package, the engine and the configuration ([above](#updating)) |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
 | `astrolab:compact` | Compact raw event files into Parquet |

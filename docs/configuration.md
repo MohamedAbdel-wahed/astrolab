@@ -210,6 +210,10 @@ Environment variables read by the PHP config: `ASTROLAB_BINARY`, `ASTROLAB_ENGIN
 the switches in the table above. After a change run `php artisan config:clear` if the configuration is cached;
 `astrolab.toml` need not be written again for the switches.
 
+`php artisan astrolab:update` adds keys that are new in the package to a published
+`config/astrolab.php`, one and two levels deep, except inside `sources`. It also moves the shipped
+default of `engine.version` (`env('ASTROLAB_ENGINE_VERSION', 'x.y.z')`) to the new engine.
+
 Where the PHP defaults differ from the TOML above:
 
 - The shipped config declares `events` and `app_log`; `nginx` is there but commented out, because its
