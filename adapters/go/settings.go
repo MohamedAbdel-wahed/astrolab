@@ -161,7 +161,7 @@ func loadSettings(app *laravel.Registrar, configure []func(*Settings)) (*Setting
 				},
 			},
 		},
-		Version:  env.String("ASTROLAB_ENGINE_VERSION", "0.1.0"),
+		Version:  env.String("ASTROLAB_ENGINE_VERSION", engineVersion),
 		SHA256:   env.String("ASTROLAB_BINARY_SHA256"),
 		Root:     env.String("ASTROLAB_STORAGE", "storage/astrolab"),
 		DirMode:  0o750,
