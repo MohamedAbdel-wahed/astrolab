@@ -336,7 +336,7 @@ pub(super) fn can_prefilter(needle: &str, format: &Format, config: &Config, sour
 /// The first line of a message without what differs between two of a kind: quoted text, UUIDs,
 /// hexadecimal ids and numbers.
 pub(super) fn kind_of(message: &str) -> String {
-    let line = message.lines().next().unwrap_or("");
+    let line = message.lines().next().unwrap_or("").trim_end();
     let mut out = String::with_capacity(line.len());
     let mut chars = line.char_indices().peekable();
     let mut after_word = false;
