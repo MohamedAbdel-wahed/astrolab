@@ -117,17 +117,6 @@ match = "/users/:id"
 [[sources.nginx.endpoint_rules]]
 match = "/orders/:id/items/:item_id"
 
-[sources.nginx_errors]             # nginx's error log: why a request failed
-kind     = "logs"
-parser   = "nginx_error"           # levels get Laravel's names (warn = warning, crit = critical)
-base_dir = "/var/log/nginx"        # the files are usually readable by root and the group adm only:
-glob     = "error.log*"            # the user that runs the engine must be in that group
-timezone = "UTC"                   # nginx writes the server's local time without a zone: set it
-                                   # here. Compressed rotations are not read by the log viewer
-
-[[sources.nginx_errors.endpoint_rules]]   # the same rules as the access log, so that both agree
-match = "/users/:id"
-
 [sources.app_log]                  # Laravel PHP's own log format
 kind     = "logs"
 parser   = "laravel"
@@ -187,6 +176,25 @@ enabled    = false                 # the engine's own default. Laravel PHP: true
 path       = "/astrolab"
 gate       = "viewAstrolab"        # no token-in-query-string mode exists
 ```
+
+## nginx's error log (not configured by default)
+
+The access log says that a request failed; the error log says why. To read it, add:
+
+```toml
+[sources.nginx_errors]
+kind     = "logs"
+parser   = "nginx_error"           # levels get Laravel's names (warn = warning, crit = critical)
+base_dir = "/var/log/nginx"
+glob     = "error.log*"
+timezone = "UTC"                   # nginx writes the server's local time without a zone: set it here
+
+[[sources.nginx_errors.endpoint_rules]]   # the same rules as the access log, so that both agree
+match = "/users/:id"
+```
+
+The files are usually readable only by root and the group `adm`, so the user that runs the engine must be in that
+group. Compressed rotations are not read by the log viewer. See [`log-entries.md`](log-entries.md).
 
 ## Laravel PHP
 
