@@ -10,7 +10,7 @@ use Astrolab\Support\Doctor;
 use Astrolab\Support\Settings;
 use Illuminate\Console\Scheduling\Schedule;
 
-/** The checks of `astrolab:doctor`, the ones that need attention first. */
+/** What `astrolab:doctor` finds that somebody can do something about. */
 final class Health
 {
     public function __construct(
@@ -19,14 +19,17 @@ final class Health
         private readonly Schedule $schedule,
     ) {}
 
-    /** @return array{FAIL: list<Check>, WARN: list<Check>, PASS: list<Check>} */
+    /** @return array{FAIL: list<Problem>, WARN: list<Problem>} */
     public function groups(): array
     {
-        $groups = [Check::FAIL => [], Check::WARN => [], Check::PASS => []];
+        $checks = [];
         foreach ((new Doctor($this->settings, $this->reports, $this->schedule, public_path()))->run() as $check) {
-            foreach ($check->name === 'engine doctor' ? self::split($check) : [$check] as $one) {
-                $groups[$one->status][] = $one;
-            }
+            array_push($checks, ...($check->name === 'engine doctor' ? self::split($check) : [$check]));
+        }
+
+        $groups = [Check::FAIL => [], Check::WARN => []];
+        foreach ((new Advice($this->settings))->on($checks) as $problem) {
+            $groups[$problem->status][] = $problem;
         }
 
         return $groups;

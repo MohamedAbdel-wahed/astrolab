@@ -9,6 +9,12 @@ fn sandbox() -> Sandbox {
     sb
 }
 
+/// The number in the answers is the one of the release files, which take it from `Cargo.toml`.
+#[test]
+fn the_engine_reports_the_version_of_its_package() {
+    assert_eq!(astrolab_engine::ENGINE_VERSION, env!("CARGO_PKG_VERSION"));
+}
+
 #[test]
 fn version_is_cheap_and_needs_no_configuration() {
     let sb = Sandbox::new(env!("CARGO_BIN_EXE_astrolab"));
@@ -16,11 +22,11 @@ fn version_is_cheap_and_needs_no_configuration() {
     let out = sb.cli_with(&["version", "--format", "json"], b"", &[], None);
     assert_eq!(out.code, 0, "{}", out.stderr);
     let v = out.stdout_json();
-    assert_eq!(v["version"], "0.1.0");
+    assert_eq!(v["version"], "0.3.0");
     assert_eq!(v["protocol_versions"], json!([1]));
     assert!(out.stderr.is_empty());
     let text = sb.cli_with(&["version", "--format", "text"], b"", &[], None);
-    assert_eq!(text.stdout, "astrolab 0.1.0\n");
+    assert_eq!(text.stdout, "astrolab 0.3.0\n");
 }
 
 #[test]

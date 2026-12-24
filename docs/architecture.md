@@ -150,7 +150,7 @@ Every adapter returns a typed object, never a bare array:
       { "name": "city",       "type": "string" },
       { "name": "amount_sum", "type": "money", "currency": "EGP", "scale": 2 }
     ],
-    "engine_version": "0.1.0",
+    "engine_version": "0.3.0",
     "rows_scanned": 1048576,
     "skipped_lines": 3,
     "duration_ms": 412,

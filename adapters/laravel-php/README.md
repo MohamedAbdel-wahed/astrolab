@@ -41,7 +41,7 @@ and put it in place (`x86_64` or `aarch64`):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-install -m 0755 astrolab-0.1.0-linux-x86_64 /path/to/app/storage/astrolab/bin/astrolab
+install -m 0755 astrolab-0.3.0-linux-x86_64 /path/to/app/storage/astrolab/bin/astrolab
 ```
 
 The checksum shows that the file arrived as listed, not who built it; see
@@ -80,7 +80,7 @@ under `storage/astrolab`, and says what to do. It does not stop a running daemon
 run is interrupted, run it again.
 
 0.2.0 and older do not have the command. Run `composer require
-mohamedabdel-wahed/laravel-astrolab:<newer version>` once, then `php artisan astrolab:update`.
+mohamedabdel-wahed/laravel-astrolab:0.3.0` once, then `php artisan astrolab:update`.
 
 ## Configuration and the engine binary
 
@@ -121,7 +121,8 @@ Open `/astrolab` in your browser.
 - **Reports**: every class in `app/Reports` with its result, all on one page, drawn by what its query asks for: columns or
   lines over time, bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
 - **Logs**: read the log sources in `config/astrolab.php`, see [Logs](#logs-pages) below.
-- **Health**: what `astrolab:doctor` finds. It is not in the menu: when something needs fixing, every page says so at
+- **Health**: what is wrong, why it matters, and the line that fixes it. It leaves out what is normal on a Laravel
+  server; `astrolab:doctor` prints every check. It is not in the menu: when something needs fixing, every page says so at
   its top, with a link. You can always open it at `/astrolab/health`.
 
 With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else nobody can, until you
@@ -180,7 +181,7 @@ that something needs fixing need it. With it, the first page also updates itself
 > secrets may remain, and names, addresses and e-mails stay. Set `ASTROLAB_LOGS_ENABLED=false` to remove
 > the pages. A source's `queryable` list limits which fields are shown.
 
-Reading entries needs an engine newer than 0.1.0. With an older one the page says so. From code:
+Reading entries needs engine 0.3.0 or newer. With an older one the page says so. From code:
 
 ```php
 $answer = Astrolab::entries('app_log')->levels('error')->search('payment')->since(now()->subDay())->get();

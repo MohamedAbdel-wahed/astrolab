@@ -325,18 +325,14 @@ main.wide .warning { margin: 24px 28px 0; }
 .verdict { max-width: none; margin-bottom: 18px; padding: 16px 20px; border-radius: 14px; background: var(--wash); font-size: 16px; font-weight: 600; }
 .verdict.good { background: color-mix(in srgb, var(--good) 13%, var(--surface)); }
 .verdict.good::before { content: "✓"; margin-right: 10px; color: var(--good); font-weight: 700; }
-.verdict.bad { background: var(--bad-wash); color: var(--bad); }
-.group summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; }
-.group summary h2 { margin: 0; }
-.group summary::after { content: "Show"; margin-left: auto; color: var(--accent); font-size: 13px; }
-.group[open] summary::after { content: "Hide"; }
-.group summary span { color: var(--soft); font-size: 13px; }
-.checks { margin-top: 10px; }
-.checks li { display: grid; grid-template-columns: 20px minmax(130px, 220px) 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.checks li:last-child { border: 0; }
-.checks .message { color: var(--soft); overflow-wrap: anywhere; }
-.mark { font-weight: 700; text-align: center; }
-.mark.good { color: var(--good); } .mark.warn { color: var(--warn); } .mark.bad { color: var(--bad); }
+.fixes { margin: 0 0 28px; }
+.fixes li { border-left: 3px solid var(--line); }
+.fixes .bad { border-left-color: var(--bad); }
+.fixes .warn { border-left-color: var(--warn); }
+.fixes h3 { margin: 0 0 4px; font-size: 16px; }
+.fixes p { margin: 0; color: var(--soft); }
+.fixes .step { margin: 14px 0 6px; color: var(--ink); }
+.fixes pre { margin: 0; user-select: all; }
 
 @media (min-width: 1500px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 2100px) { .reports { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -389,6 +385,4 @@ main.wide .warning { margin: 24px 28px 0; }
   .fields div { grid-template-columns: 1fr; gap: 0; }
   /* A path is one long word: without this the number stands alone on its line. */
   .trace div { word-break: break-all; }
-  .checks li { grid-template-columns: 20px 1fr; }
-  .checks .message { grid-column: 2; }
 }

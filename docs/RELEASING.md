@@ -9,8 +9,8 @@ A release is four things, all from one commit on `main` and one version number:
 | Rust crates `laravel-astrolab-core`, `laravel-astrolab-macros`, `laravel-astrolab` | crates.io | **No.** A version can only be yanked; the name and number are used for good. |
 | Go adapter | A tag in this repository, served by the Go module proxy | **No.** The proxy keeps what it has served. |
 
-GitHub Actions is locked for this account, so the steps below build and upload by hand. Nothing
-here has been published yet.
+GitHub Actions is locked for this account, so the steps below build and upload by hand. The
+first release was 0.1.0, on 2026-12-24.
 
 ## What you need
 
@@ -35,9 +35,15 @@ The examples use `0.1.0`.
 
 ### 1. Prepare the commit
 
-For a new version, set it in `engine/Cargo.toml`. The same number is in `core/Cargo.toml`,
+**For the engine and PHP alone**, as for 0.3.0, set the number in `engine/Cargo.toml`, `ENGINE_VERSION` in
+`core/src/lib.rs`, `Cargo.lock`, the PHP and demo `config/astrolab.php`, `src/Support/EngineConfig.php`, and `VERSION` and
+`PHP_VERSION` in `install.sh`; the tests in `engine/tests` name it too. Skip the Go tag and step 7. Do not push the tag by
+hand: Packagist shows a tag at once, and the engine has to be there first. Make the draft of step 5 with the tag's name and
+the commit as its target; publishing it makes the tag and the files public together.
+
+**For all of them**, set it in `engine/Cargo.toml`. The same number is in `core/Cargo.toml`, `core/src/lib.rs`,
 `adapters/laravel-rust/Cargo.toml` (its own version and the two `version = "=…"` of its
-dependencies), `adapters/laravel-rust/macros/Cargo.toml`, `core/src/config.rs`,
+dependencies), `adapters/laravel-rust/macros/Cargo.toml`,
 `adapters/laravel-php/config/astrolab.php`, `adapters/laravel-php/src/Support/EngineConfig.php`,
 `examples/laravel-demo/config/astrolab.php`, `adapters/go/settings.go` and `install.sh`. Then regenerate
 `Cargo.lock`, `adapters/laravel-rust/Cargo.lock` and `scripts/cross_adapter/rust/Cargo.lock`.

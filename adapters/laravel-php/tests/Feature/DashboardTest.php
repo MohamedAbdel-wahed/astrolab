@@ -248,7 +248,8 @@ it('shows the log sources that are configured, and no others', function () {
 it('shows what doctor finds, the problems first', function () {
     local();
 
-    $this->get('/astrolab/health')->assertOk()->assertSee('need')->assertSeeInOrder(['Needs fixing', 'Engine binary', 'Good to know', 'Working']);
+    $this->get('/astrolab/health')->assertOk()->assertSeeInOrder(['Fix this', 'The engine is missing', 'Download it:', 'php artisan astrolab:update'])
+        ->assertDontSee('Working')->assertDontSee('signature');
 });
 
 it('has Health out of the menu, and tells the other pages how much needs fixing', function () {
@@ -263,7 +264,7 @@ it('has Health out of the menu, and tells the other pages how much needs fixing'
     $page = (string) $this->get('/astrolab/health')->assertOk()->assertDontSee('data-health', false)->getContent();
 
     $answer = $this->get('/astrolab/health', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
-    expect($answer->json())->toBe(['failing' => substr_count($page, 'class="mark bad"')])
+    expect($answer->json())->toBe(['failing' => substr_count($page, 'class="panel bad"')])
         ->and($answer->json('failing'))->toBeGreaterThan(0);
 });
 

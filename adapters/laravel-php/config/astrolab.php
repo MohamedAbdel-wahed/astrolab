@@ -18,7 +18,7 @@ return [
     // ─── Engine binary ──────────────────────────────────────────────────────────────────────
     'engine' => [
         'binary' => env('ASTROLAB_BINARY', 'storage/astrolab/bin/astrolab'),
-        'version' => env('ASTROLAB_ENGINE_VERSION', '0.1.0'),   // pinned; never "latest"
+        'version' => env('ASTROLAB_ENGINE_VERSION', '0.3.0'),   // pinned; never "latest"
         'sha256' => env('ASTROLAB_BINARY_SHA256'),              // verified by `astrolab:doctor`
         'signature' => env('ASTROLAB_BINARY_SIGNATURE'),        // cosign or minisign
         // auto   = daemon if reachable, else the CLI (the fallback is reported in meta)

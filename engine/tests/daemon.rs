@@ -71,7 +71,7 @@ fn ping_version_ingest_and_query_over_the_socket() {
     assert_eq!(pong["protocol_version"], 1);
     assert_eq!(pong["result"]["pong"], true);
     let version = call(&d.socket, "version", &json!({}));
-    assert_eq!(version["result"]["version"], "0.1.0");
+    assert_eq!(version["result"]["version"], "0.3.0");
 
     let ingest = call(&d.socket, "ingest", &json!({"events": sample_events()}));
     assert_eq!(ingest["ok"], true, "{ingest}");

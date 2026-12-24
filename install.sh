@@ -4,7 +4,7 @@
 #   curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
 #
 # It finds out whether the application is Laravel (PHP), Laravel Rust or Laravel Go, shows what it
-# will do, asks once, and does it: the package of this script's version, the engine binary for PHP
+# will do, asks once, and does it: the newest package, the engine binary for PHP
 # and Go, the registration line for Rust and Go, and the adapter's own install and doctor commands.
 # It never uses sudo and writes only inside the project (your package manager keeps its own caches).
 # It edits code only where it recognises the standard skeleton, checks that the project still builds,
@@ -15,10 +15,12 @@
 #
 # Everything is inside functions and main is called on the last line, so a cut download runs nothing.
 
-VERSION=0.1.0
+VERSION=0.3.0
 # The PHP package can have a newer patch release than the engine.
-PHP_VERSION=0.2.0
-RELEASE_URL=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download/v$VERSION
+PHP_VERSION=0.3.0
+# The newest Laravel Rust and Laravel Go packages, and the engine that the Go one expects.
+RUST_GO_VERSION=0.1.0
+RELEASES=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download
 PHP_PACKAGE=mohamedabdel-wahed/laravel-astrolab
 GO_MODULE=github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go
 RUST_CRATE=laravel-astrolab
@@ -184,7 +186,7 @@ detect_rust() {
             count=$((count + 1))
         fi
     done
-    [ "$count" = 1 ] || fail "this Cargo workspace has $count packages that use laravel-rust:$members. Run the installer where one package is, or: cargo add -p <name> $RUST_CRATE@=$VERSION. Nothing was changed."
+    [ "$count" = 1 ] || fail "this Cargo workspace has $count packages that use laravel-rust:$members. Run the installer where one package is, or: cargo add -p <name> $RUST_CRATE@=$RUST_GO_VERSION. Nothing was changed."
     RUST=1
 }
 
@@ -229,7 +231,7 @@ fetch_engine() {
     keep_out_of_git
     TMP=$(mktemp -d "$dir/.download.XXXXXX") || fail "could not create a temporary directory in $dir"
     for file in "$name" SHA256SUMS; do
-        curl -fsSL --retry 2 -o "$TMP/$file" "$RELEASE_URL/$file" </dev/null || fail "could not download $RELEASE_URL/$file"
+        curl -fsSL --retry 2 -o "$TMP/$file" "$RELEASES/v$VERSION/$file" </dev/null || fail "could not download $RELEASES/v$VERSION/$file"
     done
     want=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "$TMP/SHA256SUMS")
     got=$(sha_of "$TMP/$name")
@@ -370,7 +372,7 @@ summary() {
     fi
     if [ -n "$GO" ]; then
         say "  Found Laravel Go. This will:"
-        say "    add $GO_MODULE v$VERSION   (go.mod, go.sum)"
+        say "    add $GO_MODULE v$RUST_GO_VERSION   (go.mod, go.sum)"
         case $GO_EDIT in
             edit)
                 say "    register the package in bootstrap/app.go:"
@@ -385,7 +387,7 @@ summary() {
     fi
     if [ -n "$RUST" ]; then
         say "  Found Laravel Rust. This will:"
-        say "    add $RUST_CRATE $VERSION   ($RUST_MANIFEST, Cargo.lock)"
+        say "    add $RUST_CRATE $RUST_GO_VERSION   ($RUST_MANIFEST, Cargo.lock)"
         case $RUST_EDIT in
             edit)
                 say "    register the provider in $RUST_APP:"
@@ -470,7 +472,7 @@ install_php() {
 }
 
 install_go() {
-    step "go get the Astrolab module v$VERSION" go get "$GO_MODULE@v$VERSION" || exit 1
+    step "go get the Astrolab module v$RUST_GO_VERSION" go get "$GO_MODULE@v$RUST_GO_VERSION" || exit 1
     if [ "$GO_EDIT" = edit ]; then
         keep bootstrap/app.go go.mod go.sum
         # A file that was gofmt-formatted stays so; another is not reformatted.
@@ -503,7 +505,7 @@ $(go_manual)"
 }
 
 install_rust() {
-    step "cargo add $RUST_CRATE $VERSION" cargo add --manifest-path "$RUST_MANIFEST" "$RUST_CRATE@=$VERSION" || exit 1
+    step "cargo add $RUST_CRATE $RUST_GO_VERSION" cargo add --manifest-path "$RUST_MANIFEST" "$RUST_CRATE@=$RUST_GO_VERSION" || exit 1
     if [ "$RUST_EDIT" = edit ]; then
         keep "$RUST_APP" Cargo.lock
         say "  checking that the project still builds; the first build takes a while"
@@ -560,6 +562,8 @@ main() {
     detect_go
     detect_rust
     [ -n "$PHP$GO$RUST" ] || fail "no Laravel application found in $PWD. Looked for: laravel/framework in the \"require\" of composer.json, go.laravel.com required in go.mod, and laravel-rust among the dependencies in Cargo.toml. Nothing was changed."
+
+    [ -n "$PHP" ] || VERSION=$RUST_GO_VERSION
 
     # Everything that can refuse does so before anything changes.
     if [ -n "$PHP" ]; then need composer; fi

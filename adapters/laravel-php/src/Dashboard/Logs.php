@@ -60,7 +60,7 @@ final class Logs
     }
 
     /** The names the package gives its own sources say little to a reader; others keep theirs. */
-    public function label(string $source): string
+    public static function label(string $source): string
     {
         return ['app_log' => 'Laravel log', 'nginx_error' => 'Nginx errors', 'nginx_errors' => 'Nginx errors'][$source] ?? Format::label($source);
     }

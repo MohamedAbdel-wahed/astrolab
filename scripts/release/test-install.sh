@@ -7,14 +7,16 @@ SH=$(command -v dash || command -v sh)
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 FAILS=0
-V=0.1.0
+V=$(sed -n 's/^VERSION=//p' "$ROOT/install.sh")
+O=$(sed -n 's/^RUST_GO_VERSION=//p' "$ROOT/install.sh")
 P=$(sed -n 's/^PHP_VERSION=//p' "$ROOT/install.sh")
 BIN=$TMP/bin
 REL=$TMP/release
 mkdir -p "$BIN" "$REL"
-printf 'engine\n' >"$REL/astrolab-$V-linux-x86_64"
-(cd "$REL" && sha256sum "astrolab-$V-linux-x86_64" >SHA256SUMS)
-SUM=$(cut -d' ' -f1 <"$REL/SHA256SUMS")
+for v in "$V" "$O"; do printf 'engine\n' >"$REL/astrolab-$v-linux-x86_64"; done
+sums() { (cd "$REL" && sha256sum astrolab-*-linux-x86_64 >SHA256SUMS); }
+sums
+SUM=$(head -n1 "$REL/SHA256SUMS" | cut -d' ' -f1)
 # Stand-ins log what they were asked to do.
 for tool in composer go cargo; do
   # shellcheck disable=SC2016 # expanded by the stub
@@ -63,13 +65,14 @@ ran_nothing() { [ ! -s "$TMP/log" ]; }
 snapshot() { (cd "$TMP/p" && find . -type f -exec sha256sum {} + | sort && find . | sort); }
 unchanged() { [ "$(snapshot)" = "$BEFORE" ]; }
 
-check "its version is the engine's" test "$(sed -n 's/^VERSION=//p' "$ROOT/install.sh")" = \
+check "its version is the engine's" test "$V" = \
   "$(awk -F'"' '/^\[/ { p = ($0 == "[package]") } p && /^version/ { print $2; exit }' "$ROOT/engine/Cargo.toml")"
 
 if [ -n "$REAL_PHP" ]; then
   project && php_project
   install
   check "PHP: succeeds" status 0
+  check "PHP: takes the newest engine" ran "releases/download/v$V/astrolab-$V-linux-x86_64"
   check "PHP: requires this version" ran "composer require mohamedabdel-wahed/laravel-astrolab:$P"
   check "PHP: install and doctor" ran "php artisan astrolab:doctor"
   check "PHP: the engine is executable" test -x "$TMP/p/storage/astrolab/bin/astrolab"
@@ -116,7 +119,7 @@ if [ -n "$REAL_PHP" ]; then
   check "and nothing is run" test "$(grep -vc '^curl ' "$TMP/log")" = 0
   check "and no binary or download stays" test -z "$(find "$TMP/p/storage" -type f ! -name .gitignore)"
   check "and .env is as it was" test "$(cat "$TMP/p/.env")" = APP_NAME=x
-  (cd "$REL" && sha256sum "astrolab-$V-linux-x86_64" >SHA256SUMS)
+  sums
 
   project && php_project
   echo 'ASTROLAB_BINARY=/usr/local/bin/astrolab' >"$TMP/p/.env"
@@ -181,7 +184,8 @@ go_sums() { cat "$TMP/p/bootstrap/app.go" "$TMP/p/go.mod" "$TMP/p/go.sum" | sha2
 project && go_skeleton
 install
 check "Go: succeeds" status 0
-check "Go: gets the module at this version" ran "go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v$V"
+check "Go: gets the module at this version" ran "go get github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go@v$O"
+check "Go: takes the engine of that version" ran "releases/download/v$O/astrolab-$O-linux-x86_64"
 check "Go: registers the package" test "$(line 'Packages: []laravel.Package{astrolab.NewPackage()},' bootstrap/app.go)" = 1
 check "Go: imports it" test "$(line 'astrolab "github.com/MohamedAbdel-wahed/laravel-astrolab/adapters/go"' bootstrap/app.go)" = 1
 check "Go: the file stays gofmt-formatted" formatted
@@ -219,7 +223,7 @@ check "Go: unrecognised, edits no code" test "$(cat "$TMP/p/main.go")" = "packag
 project && rust_skeleton
 FAKE_OS=Darwin install
 check "Rust: needs no engine, on any system" status 0
-check "Rust: adds the crate" ran "cargo add --manifest-path Cargo.toml laravel-astrolab@=$V"
+check "Rust: adds the crate" ran "cargo add --manifest-path Cargo.toml laravel-astrolab@=$O"
 check "Rust: registers the provider" test "$(line 'providers.add(astrolab_laravel::AstrolabServiceProvider::default());' src/app.rs)" = 1
 check "Rust: runs the doctor" ran "cargo run --manifest-path Cargo.toml -- astrolab:doctor"
 check "Rust: downloads nothing" test "$(grep -c '^curl ' "$TMP/log")" = 0

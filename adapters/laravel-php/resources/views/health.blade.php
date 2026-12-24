@@ -1,27 +1,28 @@
 <x-astrolab::layout title="Health">
     <x-astrolab::head title="Health" />
 
-    <p @class(['verdict', 'bad' => $groups['FAIL'] !== [], 'good' => $groups['FAIL'] === []])>
-        @if ($groups['FAIL'] !== [])
-            {{ count($groups['FAIL']) }} {{ count($groups['FAIL']) === 1 ? 'thing needs' : 'things need' }} fixing.
-        @elseif ($groups['WARN'] !== [])
-            Everything works. {{ count($groups['WARN']) }} {{ count($groups['WARN']) === 1 ? 'note' : 'notes' }} to read when you have time.
-        @else
-            Everything works.
-        @endif
-    </p>
+    @if ($groups['FAIL'] === [])
+        <p class="verdict good">Everything works.{{ $groups['WARN'] === [] ? '' : ' What is below can wait.' }}</p>
+    @endif
 
-    @foreach (['FAIL' => ['Needs fixing', 'bad', '×'], 'WARN' => ['Good to know', 'warn', '!'], 'PASS' => ['Working', 'good', '✓']] as $status => [$title, $class, $mark])
+    @foreach (['FAIL' => ['Fix this', 'bad'], 'WARN' => ['Worth doing', 'warn']] as $status => [$title, $class])
         @if ($groups[$status] !== [])
-            <details class="panel group" @if ($status !== 'PASS') open @endif>
-                <summary><h2>{{ $title }}</h2><span>{{ count($groups[$status]) }}</span></summary>
-                <ul class="checks">
-                    @foreach ($groups[$status] as $check)
-                        <li><span class="mark {{ $class }}" aria-hidden="true">{{ $mark }}</span><span class="what">{{ ucfirst($check->name) }}</span><span class="message">{{ $check->message }}</span></li>
-                    @endforeach
-                </ul>
-            </details>
+            <h2>{{ $title }}</h2>
+            <ul class="fixes">
+                @foreach ($groups[$status] as $problem)
+                    <li class="panel {{ $class }}">
+                        <h3>{{ $problem->title }}</h3>
+                        <p>{{ $problem->why }}</p>
+                        @foreach ($problem->steps as [$what, $line])
+                            <p class="step">{{ $what }}</p>
+                            @if ($line !== null)
+                                <pre class="wrapped">{{ $line }}</pre>
+                            @endif
+                        @endforeach
+                    </li>
+                @endforeach
+            </ul>
         @endif
     @endforeach
-    <p class="note">The same checks as php artisan astrolab:doctor.</p>
+    <p class="note">Run commands in your application’s folder. If your configuration is cached, run php artisan config:cache after a change to .env or config/astrolab.php. Every check, also those that pass: php artisan astrolab:doctor.</p>
 </x-astrolab::layout>

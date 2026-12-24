@@ -184,7 +184,7 @@ it('does not put back a source the application took out', function () {
 it('moves only a shipped engine version default', function () {
     $mine = upToDate();
 
-    expect(ConfigUpdate::pin(packageConfig()))->toBe('0.1.0')
+    expect(ConfigUpdate::pin(packageConfig()))->toBe('0.3.0')
         ->and(planFor($mine, '0.4.0')->code)->toBe(edited($mine, "'ASTROLAB_ENGINE_VERSION', '0.1.0'", "'ASTROLAB_ENGINE_VERSION', '0.4.0'"))
         ->and(planFor($mine, null)->code)->toBeNull();
 

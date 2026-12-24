@@ -40,7 +40,7 @@ if (($code = getenv('FAKE_ENGINE_ERROR')) !== false && $code !== '') {
 
 switch ($args[0] ?? '') {
     case 'version':
-        echo json_encode(['version' => getenv('FAKE_ENGINE_VERSION') ?: '0.1.0']);
+        echo json_encode(['version' => getenv('FAKE_ENGINE_VERSION') ?: '0.3.0']);
         break;
     case 'query':
         echo json_encode([

@@ -117,7 +117,7 @@ impl Default for Engine {
     fn default() -> Self {
         Self {
             binary: "storage/astrolab/bin/astrolab".into(),
-            version: "0.1.0".into(),
+            version: crate::ENGINE_VERSION.into(),
             sha256: None,
             signature: None,
             mode: EngineMode::Auto,

@@ -15,7 +15,7 @@ config file — see `docs/upstream-versions.md`), and for Laravel Go the environ
 # ─── Engine binary ──────────────────────────────────────────────────────────────
 [engine]
 binary          = "storage/astrolab/bin/astrolab"
-version         = "0.1.0"          # pinned; never "latest"
+version         = "0.3.0"          # pinned; never "latest"
 sha256          = "…"              # checked by install and doctor; unset = unverified
 signature       = "…"              # cosign or minisign. NOT verified by the engine or the PHP
                                    # adapter; doctor only reports whether it is set

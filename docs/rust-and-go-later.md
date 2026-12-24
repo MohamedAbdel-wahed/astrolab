@@ -10,7 +10,7 @@ The engine (`core`, `engine`) was not frozen, as PHP runs on it.
 
 | | Laravel PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| Published | 0.2.0 | 0.1.0, no dashboard | 0.1.0, no dashboard |
+| Published | 0.2.0; 0.3.0 is ready | 0.1.0, no dashboard | 0.1.0, no dashboard |
 | Events, reports, export, doctor, prune | yes | yes | yes |
 | Dashboard, switches in the environment, `astrolab:update` | yes | written, not published | written, not published |
 | Log pages | today's design | the design of commit `a97ebca` | the design of commit `a97ebca` |
@@ -18,6 +18,17 @@ The engine (`core`, `engine`) was not frozen, as PHP runs on it.
 
 With step 1 applied in a temporary copy, all three gave the same results and errors in `scripts/cross_adapter.sh`
 (2026-12-24). So the reports are level; what is missing is in the pages and the defaults.
+
+## Version numbers until then
+
+The engine and the PHP package are 0.3.0. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
+
+- `install.sh` gives Rust and Go projects `RUST_GO_VERSION`, and Go the engine of that release. Raise it when they are
+  published.
+- `core/Cargo.toml` stays at 0.1.0 because `adapters/laravel-rust` asks for exactly that. Its code is no longer that of the
+  published 0.1.0, so the crate needs a new number before Laravel Rust is published. The engine's own number is
+  `ENGINE_VERSION` in `core/src/lib.rs`.
+- Go pins engine 0.1.0 in `adapters/go/update_engine.go`.
 
 ## Checks that fail until then
 
@@ -86,7 +97,8 @@ Copy the styles and the script unchanged, then make the pages produce the HTML t
   `LOG_DAILY_DAYS=14` was agreed for PHP after 0.3.0. Rust and Go need their own framework's words for it.
 - Examples and defaults suit any application: no shop, no currency.
 - Switches are environment variables, and the code follows the framework's own provider structure.
-- Health is not in the menu. The pages warn at the top, with a link to it, only when a check fails; notes do not count.
+- Health says each problem once, in plain words, with the line that fixes it (`src/Dashboard/Advice.php`). It lists
+  nothing that passes and nothing that is normal. Health is not in the menu. The pages warn at the top, with a link to it, only when a check fails; notes do not count.
   The script asks after the page is shown, because the checks run the engine, and keeps the answer for a minute.
 - Only the official Laravels. No native Go package, no Goravel (decision D18).
 

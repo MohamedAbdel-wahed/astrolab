@@ -29,8 +29,8 @@ function publishRelease(string $release, string $version, ?string $sum = null): 
 function packageWanting(string $dir, string $engine): string
 {
     $file = $dir.'/package-config.php';
-    file_put_contents($file, str_replace(
-        "'ASTROLAB_ENGINE_VERSION', '0.1.0'",
+    file_put_contents($file, preg_replace(
+        "/'ASTROLAB_ENGINE_VERSION', '[^']+'/",
         "'ASTROLAB_ENGINE_VERSION', '$engine'",
         (string) file_get_contents(dirname(__DIR__, 2).'/config/astrolab.php'),
     ));
@@ -58,7 +58,7 @@ beforeEach(function () {
     file_put_contents($this->root.'/composer.lock', 'lock');
 
     $this->release = $this->root.'/release';
-    $this->host = new FakeHost($this->release, dirname(__DIR__, 2).'/config/astrolab.php');
+    $this->host = new FakeHost($this->release, packageWanting(Dirs::dir(), '0.1.0'));
     $this->app->instance(Host::class, $this->host);
 
     // As `astrolab:install` of 0.2.0 leaves it.

@@ -248,7 +248,7 @@ it('doctor FAILS on a version mismatch, a bad hash key setup, and inconsistent l
     app()->forgetInstance(\Astrolab\Support\Settings::class);
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain('binary is 9.9.9 but astrolab.engine.version pins 0.1.0')
+        ->expectsOutputToContain('binary is 9.9.9 but astrolab.engine.version pins 0.3.0')
         ->expectsOutputToContain('ASTROLAB_HASH_KEY is not set')
         ->expectsOutputToContain('max_result_rows exceeds max_rows_scanned')
         ->assertFailed();

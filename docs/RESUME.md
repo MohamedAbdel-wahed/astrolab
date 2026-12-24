@@ -10,7 +10,7 @@
 | 4: Laravel Rust adapter | done |
 | 5: Laravel Go adapter | done; run against the real engine |
 | 6: installer, release tooling, measured benchmarks, demo app | done; 0.1 is published (PHP 0.1.1) |
-| 7: dashboard and log pages | Laravel PHP: dashboard from 0.2.0; log pages, new design and `astrolab:update` written, not yet published. Laravel Rust and Go: an earlier design is written, not published, and **frozen** until PHP is stable: [`rust-and-go-later.md`](rust-and-go-later.md) |
+| 7: dashboard and log pages | Laravel PHP: dashboard from 0.2.0; log pages, new design and `astrolab:update` are 0.3.0, not yet published. Laravel Rust and Go: an earlier design is written, not published, and **frozen** until PHP is stable: [`rust-and-go-later.md`](rust-and-go-later.md) |
 
 The three adapters give the same answers (`scripts/cross_adapter.sh`), once Laravel Rust has the two-line repair of
 [`rust-and-go-later.md`](rust-and-go-later.md); without it that crate does not compile with today's engine.

@@ -78,7 +78,7 @@ final class EngineConfig
     {
         return [
             'binary' => $settings->binary(),
-            'version' => (string) $settings->get('engine.version', '0.1.0'),
+            'version' => (string) $settings->get('engine.version', '0.3.0'),
             'sha256' => self::optional($settings->get('engine.sha256')),
             'signature' => self::optional($settings->get('engine.signature')),
             'mode' => $settings->engineMode(),

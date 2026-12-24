@@ -22,4 +22,8 @@ pub mod spec;
 pub mod timestamp;
 pub mod window;
 
+/// The engine release that answers name in `engine_version`. It is `engine/Cargo.toml`'s number and
+/// not this crate's, which moves only when the crate is published for Laravel Rust.
+pub const ENGINE_VERSION: &str = "0.3.0";
+
 pub use error::Error;

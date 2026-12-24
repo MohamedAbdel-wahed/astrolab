@@ -172,7 +172,7 @@ fn run_as(
     let meta = Meta {
         spec_version: plan.spec.spec_version,
         columns,
-        engine_version: env!("CARGO_PKG_VERSION").into(),
+        engine_version: crate::ENGINE_VERSION.into(),
         rows_scanned: stats.rows_scanned,
         skipped_lines: stats.skipped_lines,
         duration_ms: b.elapsed_ms(),

@@ -1,6 +1,6 @@
 exit 0
 [PASS] 0   configuration: --config (astrolab.toml)
-[PASS] 1   engine version 0.1.0 matches engine.version
+[PASS] 1   engine version 0.3.0 matches engine.version
 [WARN] 1   engine.sha256 is not set; integrity is unverified
 [WARN] 1   engine.signature is not set; the signature cannot be checked
 [PASS] 2   storage.root exists with mode 0750

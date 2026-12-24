@@ -22,4 +22,4 @@ pub mod testkit;
 pub use error::EngineError;
 
 /// The engine release, reported by `version` and compared with `engine.version` by `doctor`.
-pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use astrolab_core::ENGINE_VERSION;
