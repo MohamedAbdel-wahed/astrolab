@@ -187,6 +187,18 @@ fn returns_after_the_window_are_read_to_the_end_of_the_last_offset_day() {
     );
 }
 
+/// One group per cohort and offset: the fixture's one cohort and two offsets make two.
+#[test]
+fn a_retention_is_refused_past_the_group_limit_and_allowed_at_it() {
+    let store = fixture();
+    let mut query = query("user_id");
+    query["limits"] = json!({"max_group_cardinality": 2});
+    assert_eq!(store.rows(&query), cohort(2, 1));
+    query["limits"] = json!({"max_group_cardinality": 1});
+    let error = store.result(&query).unwrap_err();
+    assert_eq!(error.code(), "limit_exceeded", "{error:?}");
+}
+
 #[test]
 fn an_empty_store_has_no_cohorts() {
     assert_eq!(Store::new().rows(&query("user_id")), json!([]));

@@ -218,4 +218,25 @@ mod tests {
             assert_eq!(budget.ahead_mattered, mattered, "{more}");
         }
     }
+
+    #[test]
+    fn ending_a_watch_stops_every_clone_of_it() {
+        let watch = budget(1).watch();
+        let other = watch.clone();
+        assert!(!other.stopped());
+        watch.end();
+        assert!(other.stopped());
+    }
+
+    #[test]
+    fn the_timeout_and_the_duration_are_counted_from_the_start_given_to_since() {
+        let mut budget = budget(1);
+        budget.limits.timeout_ms = 60_000;
+        let early = budget.start - std::time::Duration::from_secs(120);
+        assert_eq!(budget.check(), Ok(()));
+        budget.since(early);
+        assert_eq!(budget.check(), Err(Error::Timeout));
+        assert!(budget.watch().stopped());
+        assert!((120_000..180_000).contains(&budget.elapsed_ms()));
+    }
 }
