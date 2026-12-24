@@ -126,7 +126,7 @@ return [
             'kind' => 'logs',
             'parser' => 'laravel',
             'base_dir' => 'storage/logs',
-            'glob' => 'laravel*.log',
+            'glob' => 'laravel*.log*',        // the live file, daily and rotated ones; not .gz
             // 'timezone' => 'Africa/Cairo',  // of the times in the file; app.timezone if not set
         ],
     ],

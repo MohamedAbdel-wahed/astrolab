@@ -19,7 +19,8 @@ use Closure;
  */
 final class Logs
 {
-    private const PAGE = 50;
+    /** Entries counted after a page, for the numbers of the pages: 100 pages. */
+    private const COUNTED = 5000;
 
     /** The colour of each level in the chart, the most severe first. Other spellings share one. */
     public const LEVEL_SLOTS = [
@@ -124,7 +125,7 @@ final class Logs
     {
         return Panel::of(function () use ($source, $filter): array {
             $timed = $this->timed($source);
-            $query = $filter->applyTo($this->client->astrolab->entries($source), $timed)->limit(self::PAGE);
+            $query = $filter->applyTo($this->client->astrolab->entries($source), $timed)->limit(LogFilter::PAGE)->counting(self::COUNTED);
             if ($filter->grouped) {
                 return $this->entries->groups($query->groups(), $source, $filter, $this->timezone);
             }
@@ -139,7 +140,7 @@ final class Logs
                 // A cursor from an old or edited address: the newest page instead.
                 $first = $filter->withoutCursor();
 
-                return $this->entries->list($first->applyTo($this->client->astrolab->entries($source), $timed)->limit(self::PAGE)->get(), $source, $first, $this->timezone);
+                return $this->entries->list($first->applyTo($this->client->astrolab->entries($source), $timed)->limit(LogFilter::PAGE)->counting(self::COUNTED)->get(), $source, $first, $this->timezone);
             }
         });
     }

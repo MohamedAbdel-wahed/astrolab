@@ -305,7 +305,7 @@ it('doctor FAILS when a log file cannot be read, names it and says what to run',
     }
     $dir = $this->storage.'/closed';
     mkdir($dir);
-    foreach (['error.log', 'error.log.1', 'other.txt'] as $name) {
+    foreach (['error.log', 'error.log.1', 'error.log.2.gz', 'other.txt'] as $name) {
         file_put_contents($dir.'/'.$name, 'x');
         chmod($dir.'/'.$name, 0);
     }

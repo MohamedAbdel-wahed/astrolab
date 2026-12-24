@@ -22,6 +22,8 @@ closed object; an unknown member, a wrong type or a value out of range is `spec_
 | `min_seconds` | number, 0 or more | `nginx` only: `request_time` at least this |
 | `search` | string, 1 to 200 bytes | Part of what the entry shows, ASCII letters in either case |
 | `limit` | 1 to 200, default 50 | Entries, or groups |
+| `offset` | 0 to 100000 | Modes `list` and `groups`: pass over this many first. With a `cursor`, counted from there |
+| `count` | 1 to 10000 | Modes `list` and `groups`: also say how many follow, counting at most this many |
 | `cursor` | string | Mode `list` only: `next` of an earlier answer to the same question |
 
 A filter that the source's parser has no field for is `spec_invalid`.
@@ -35,8 +37,12 @@ A filter that the source's parser has no field for is `spec_invalid`.
   "next": "…" ,              // list: how to go on, or null when there is nothing older
   "complete": true,          // false: stopped after reading its share of bytes, not at the end
   "reached": "2026-12-24T09:00:00Z",  // the oldest time looked at, or null
-  "unreadable_lines": 0 }    // lines that belong to no entry
+  "unreadable_lines": 0,     // lines that belong to no entry
+  "remaining": 120,          // only with `count`: how many entries, or groups, follow these
+  "remaining_exact": true }  // only with `count`: false when there may be more than that
 ```
+
+Pages by number: the first page's `next` with `offset` 0, 50, 100 is page 2, 3, 4. What is logged meanwhile does not move them.
 
 A Laravel or JSON entry: `id`, `ts`, `level`, `channel`, `message`, `truncated` (the message was cut to 500 characters, or
 the entry has details). An nginx entry: `id`, `ts`, `method`, `path`, `endpoint`, `status`, `bytes`, `seconds`, `ip`.
@@ -86,7 +92,8 @@ Fields that a non-empty `queryable` of the source leaves out are absent, and `se
 
 - Backwards from the end in blocks, one reader per file, merged by time, newest first. A file whose last change is older
   than what is still wanted is not opened. Compressed files (`.gz`, `.bz2`, `.xz`, `.zst`) are left out.
-- One request looks at no more than 64 MiB (list) or 256 MiB (groups), and stops reading after three quarters of
+- One request looks at no more than 64 MiB (list) or 256 MiB (groups, or a list with an `offset`), of which counting
+  what follows takes at most 64 MiB, and stops reading after three quarters of
   `timeout_ms`. If it stops there, `complete` is false; a list then has a `next`, even with no entries.
 - With `to` and no cursor, the place in a file is found by bisection.
 - Laravel and `nginx_error`: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
@@ -115,14 +122,16 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
   first, with its count, its count in the last 24 hours and the nearest line of the application's own code.
 - `GET /logs/{source?}`: the time, the search and the level above; then a button for each of the last 7 days,
   a folded chart and the list; on a wide screen the entry that was clicked opens at the right. Query string:
-  `range` (24h, 7d, 30d, 90d), `from`+`to` (a day, or a column of the chart), `level[]`, `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
+  `range` (24h, 7d, 30d, 90d), `from`+`to` (a day, or a column of the chart), `level[]`, `q`, `view=list|groups`, `page` with `cursor` (where page 2 begins). A bad value is ignored, a bad source is 404.
 - `GET /logs/{source}/{id}`: one entry, full, with the message, the request, the trace. Below it, what every log said from
   ten minutes before to half a minute after, in order. That goes by time alone, so other visitors' requests are among it.
   Unknown id: a page that says that it is no longer in the log, with status 404.
 - nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
   read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.
-- The list is first; "Repeated" (groups) is one click away. "Older" follows `next`. When `complete` is false and nothing was
-  found: "Nothing found back to <reached>. Keep looking", which follows `next`.
+- The list is first; "Repeated" (groups) is one click away. Both have 50 to a page and numbered pages: the first, those
+  around the current one and the last of those counted (5000 entries ahead), and "1 to 50 of 3,012", or "of more than
+  5,050" when there are more. When `complete` is false: "Nothing found (or: Looked) back to <reached>. Keep looking",
+  which follows `next`; the pages from there have numbers, but not which entries they are.
 - It works without JavaScript (a GET form and links). With it: updates itself every 10 s on the first page of the list
   unless paused, and a click on a chart column goes to its time.
 - Everything is escaped. The page says that secrets are hidden by pattern and that some may remain.

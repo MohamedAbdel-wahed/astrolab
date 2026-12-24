@@ -17,7 +17,19 @@ final class LogFilter
 {
     public const LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 
-    /** @param  list<string>  $levels */
+    /** Entries, or groups, on a page. */
+    public const PAGE = 50;
+
+    /** What the engine passes over at most to reach a page. */
+    private const FURTHEST = 100_000;
+
+    /**
+     * @param  list<string>  $levels
+     * @param  int  $page  From 1. Past the first page of a list, `$cursor` is where the second page
+     *                     begins, so what is logged meanwhile does not move the pages.
+     * @param  ?int  $start  The page that begins at `$cursor` instead, where the engine had stopped
+     *                       early: how many entries are before it is then not known.
+     */
     private function __construct(
         public readonly Range $range,
         public readonly ?string $from,
@@ -27,6 +39,8 @@ final class LogFilter
         public readonly bool $grouped,
         public readonly ?string $cursor,
         private readonly ?int $at,
+        public readonly int $page = 1,
+        public readonly ?int $start = null,
     ) {}
 
     public static function from(Request $request): self
@@ -54,6 +68,14 @@ final class LogFilter
         }
 
         $at = $text('at', 11);
+        $grouped = $request->query('view') === 'groups';
+        // The engine's own ceiling: a cursor names a place in every file it has open.
+        $cursor = $grouped ? null : $text('cursor', 16_384);
+        $number = static fn (string $name, int $least): int => max($least, (int) (ctype_digit($text($name, 6) ?? '') ? $text($name, 6) : 0));
+        $start = $cursor === null || $text('start', 6) === null ? null : $number('start', 2);
+        $first = $cursor === null ? 1 : ($start ?? 2);
+        // Without a cursor only groups have a second page: the list's begins where its first ends.
+        $page = $cursor === null && ! $grouped ? 1 : min($number('page', $first), $first + intdiv(self::FURTHEST, self::PAGE));
 
         return new self(
             Range::from($request->query('range')),
@@ -61,10 +83,11 @@ final class LogFilter
             $to,
             array_slice(array_map('strval', array_keys($levels)), 0, 16),
             $text('q', 200),
-            $request->query('view') === 'groups',
-            // The engine's own ceiling: a cursor names a place in every file it has open.
-            $text('cursor', 16_384),
+            $grouped,
+            $cursor,
             $at !== null && ctype_digit($at) && (int) $at > 0 && (int) $at <= CarbonImmutable::now()->getTimestamp() ? (int) $at : null,
+            $page,
+            $start,
         );
     }
 
@@ -99,6 +122,11 @@ final class LogFilter
             $query = $query->search($this->search);
         }
 
+        $offset = ($this->page - ($this->cursor === null ? 1 : $this->start ?? 2)) * self::PAGE;
+        if ($offset > 0) {
+            $query = $query->offset($offset);
+        }
+
         return $this->cursor === null ? $query : $query->after($this->cursor);
     }
 
@@ -120,18 +148,33 @@ final class LogFilter
     }
 
     /**
-     * The same, at a place in the list.
+     * The query string of another page.
      *
+     * @param  ?string  $cursor  Where the list's second page begins, or page `$start`; none for groups.
      * @return array<string, mixed>
      */
-    public function older(string $cursor): array
+    public function at(int $page, ?string $cursor, ?int $start = null): array
     {
-        return $this->params() + ['cursor' => $cursor] + ($this->from === null ? ['at' => $this->at ?? CarbonImmutable::now()->getTimestamp()] : []);
+        if ($page <= 1) {
+            return $this->params();
+        }
+        $place = $cursor === null ? [] : ['cursor' => $cursor] + ($start === null ? [] : ['start' => $start]);
+
+        return $this->params() + ['page' => $page] + $place
+            + ($this->from === null ? ['at' => $this->at ?? CarbonImmutable::now()->getTimestamp()] : []);
+    }
+
+    /** Whether this page can be asked for: the first, and those the engine can go to from the cursor. */
+    public function reaches(int $page): bool
+    {
+        $first = $this->grouped ? 1 : ($this->start ?? 2);
+
+        return $page === 1 || ($page >= $first && ($page - $first) * self::PAGE <= self::FURTHEST);
     }
 
     /** @return array<string, mixed>  Where this page is, for the way back from an entry. */
     public function here(): array
     {
-        return $this->cursor === null ? $this->params() : $this->older($this->cursor);
+        return $this->at($this->page, $this->cursor, $this->start);
     }
 }

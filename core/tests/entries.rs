@@ -1443,6 +1443,8 @@ fn a_query_counts_errors_by_level() {
     use astrolab::{clock::FixedClock, exec, plan, spec};
     let logs = Logs::new();
     logs.write("error.log", samples());
+    // Compressed files are not read, here as in the list: this one's text would count.
+    logs.write("error.log.2.gz", samples());
     let ask = |query: Value| {
         let wire = json!({"spec_version":"1.0","source":{"kind":"logs","name":"errors"},
             "time":{"from":"2026-03-01T00:00:00Z","to":"2026-03-02T00:00:00Z","bucket":"hour"},
@@ -1485,4 +1487,189 @@ fn a_query_counts_errors_by_level() {
     let error =
         ask(json!({"kind":"aggregate","select":[{"fn":"sum","field":"ip","as":"n"}]})).unwrap_err();
     assert_eq!(error.code(), "numeric_field_required");
+}
+
+/// Pages by number give what following `next` gives, and the count is what is left.
+#[test]
+fn a_page_is_reached_by_its_number_and_the_rest_is_counted() {
+    let logs = Logs::new();
+    mixed(&logs);
+    for filter in [
+        json!({}),
+        json!({"levels":["error"]}),
+        json!({"search":"n1"}),
+        json!({"from":clock(20).1,"to":clock(50).1}),
+    ] {
+        let mut request = filter;
+        request["source"] = "app".into();
+        let all = logs.pages(&request, 200, None);
+        assert!(all.len() > 5, "{request}");
+        for limit in [1, 4, 7] {
+            request["limit"] = limit.into();
+            request["count"] = 10_000.into();
+            let first = logs.answer(request.clone());
+            let rest = all.len().saturating_sub(limit);
+            assert_eq!(first["entries"], json!(all[..limit]), "{request}");
+            assert_eq!(first["remaining"], rest, "{request}");
+            assert_eq!(first["remaining_exact"], true);
+            // Counting changes nothing else of the answer.
+            let mut plain = request.clone();
+            plain.as_object_mut().unwrap().remove("count");
+            let mut uncounted = first.clone();
+            for member in ["remaining", "remaining_exact"] {
+                uncounted.as_object_mut().unwrap().remove(member);
+            }
+            assert_eq!(logs.answer(plain), uncounted, "{request}");
+
+            for offset in 0..=rest {
+                let mut page = request.clone();
+                page["cursor"] = first["next"].clone();
+                page["offset"] = offset.into();
+                let got = logs.answer(page);
+                let start = limit + offset;
+                let end = (start + limit).min(all.len());
+                assert_eq!(got["entries"], json!(all[start..end]), "{request} {offset}");
+                assert_eq!(got["remaining"], all.len() - end, "{request} {offset}");
+                assert_eq!(got["remaining_exact"], true);
+            }
+            request.as_object_mut().unwrap().remove("count");
+        }
+    }
+}
+
+#[test]
+fn numbered_pages_do_not_move_when_something_is_logged() {
+    let logs = Logs::new();
+    let text: String = (0..10).map(|i| line(i, "INFO", &format!("m{i}"))).collect();
+    logs.write("laravel.log", text);
+    let first = logs.answer(json!({"source":"app","limit":2,"count":100}));
+    assert_eq!(first["remaining"], 8);
+    logs.append("laravel.log", &line(60, "INFO", "later"));
+    logs.write("laravel-new.log", line(61, "INFO", "later still"));
+    let third = json!({"source":"app","limit":2,"count":100,"offset":2,"cursor":first["next"]});
+    let answer = logs.answer(third);
+    assert_eq!(answer["remaining"], 4);
+    assert_eq!(
+        texts(answer["entries"].as_array().unwrap(), "message"),
+        ["m5", "m4"]
+    );
+}
+
+#[test]
+fn a_count_stops_where_it_is_told_to_and_says_so() {
+    let logs = Logs::new();
+    let text: String = (0..10).map(|i| line(i, "INFO", &format!("m{i}"))).collect();
+    logs.write("laravel.log", text);
+    let ask = |count: u64| {
+        let answer = logs.answer(json!({"source":"app","limit":2,"count":count}));
+        (
+            answer["remaining"].as_u64().unwrap(),
+            answer["remaining_exact"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(ask(3), (3, false));
+    assert_eq!(ask(9), (8, true));
+    // A page that is not full has nothing after it.
+    let last = logs.answer(json!({"source":"app","limit":20,"count":5}));
+    assert_eq!(
+        (&last["remaining"], &last["remaining_exact"]),
+        (&json!(0), &json!(true))
+    );
+    // Past the end: nothing, and it is the end.
+    let past = logs.answer(json!({"source":"app","limit":2,"offset":50,"count":5}));
+    assert_eq!(past["entries"], json!([]));
+    assert_eq!(past["next"], Value::Null);
+    assert_eq!(past["complete"], true);
+}
+
+#[test]
+fn a_count_or_an_offset_that_runs_out_of_its_share_says_so() {
+    let logs = Logs::new();
+    let text: String = (0..3000)
+        .map(|i| line(i, "INFO", &format!("m{i} {}", "x".repeat(200))))
+        .collect();
+    logs.write("laravel.log", text);
+    let ask = |request: Value| {
+        let answer = run_sharing(
+            request.to_string().as_bytes(),
+            &logs.config,
+            &CancellationToken::default(),
+            Some(200_000),
+        );
+        serde_json::to_value(answer.unwrap()).unwrap()
+    };
+    let counted = ask(json!({"source":"app","limit":2,"count":10000}));
+    assert_eq!(counted["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(counted["complete"], true);
+    assert_eq!(counted["remaining_exact"], false);
+    let least = counted["remaining"].as_u64().unwrap();
+    assert!((100..2998).contains(&least), "{least}");
+    // The next page starts where this one ends, not where counting stopped.
+    let next = ask(json!({"source":"app","limit":1,"cursor":counted["next"]}));
+    assert!(
+        next["entries"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("m2997 ")
+    );
+
+    let far = ask(json!({"source":"app","limit":2,"offset":2900}));
+    assert_eq!(far["entries"], json!([]));
+    assert_eq!(far["complete"], false);
+    assert!(far["next"].is_string());
+}
+
+#[test]
+fn groups_have_pages_too() {
+    let logs = Logs::new();
+    let names = ["ant", "bee", "cat", "dog", "eel"];
+    let text: String = (0..10)
+        .map(|i| line(i, "INFO", names[i as usize % 5]))
+        .collect();
+    logs.write("laravel.log", text);
+    let page = |offset: u64, count: u64| {
+        let answer = logs.answer(
+            json!({"source":"app","mode":"groups","limit":2,"offset":offset,"count":count}),
+        );
+        (
+            texts(answer["groups"].as_array().unwrap(), "message"),
+            answer["remaining"].as_u64().unwrap(),
+            answer["remaining_exact"].as_bool().unwrap(),
+        )
+    };
+    let named = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    assert_eq!(page(0, 9), (named(&["eel", "dog"]), 3, true));
+    assert_eq!(page(0, 2), (named(&["eel", "dog"]), 2, false));
+    assert_eq!(page(4, 9), (named(&["ant"]), 0, true));
+    assert_eq!(page(9, 9), (named(&[]), 0, true));
+}
+
+#[test]
+fn an_offset_and_a_count_have_bounds() {
+    let logs = Logs::new();
+    logs.write("laravel.log", line(1, "INFO", "one"));
+    for good in [
+        json!({"offset":100_000}),
+        json!({"count":10_000}),
+        json!({"offset":0,"count":1}),
+    ] {
+        let mut request = good;
+        request["source"] = "app".into();
+        logs.answer(request);
+    }
+    for bad in [
+        json!({"offset":100_001}),
+        json!({"offset":-1}),
+        json!({"count":0}),
+        json!({"count":10_001}),
+        json!({"mode":"entry","id":"1-0","offset":0}),
+        json!({"mode":"entry","id":"1-0","count":1}),
+    ] {
+        let mut request = bad;
+        request["source"] = "app".into();
+        assert!(
+            matches!(logs.ask(&request), Err(Error::SpecInvalid { .. })),
+            "{request}"
+        );
+    }
 }

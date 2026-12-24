@@ -16,6 +16,8 @@ final class Entries
      * @param  ?string  $next  For after(), or null when there is nothing older.
      * @param  bool  $complete  False: the engine stopped after its share of bytes, not at the end.
      * @param  ?string  $reached  The oldest time it looked at.
+     * @param  ?int  $remaining  With counting(): how many follow these.
+     * @param  bool  $remainingExact  False: there may be more than that.
      */
     public function __construct(
         public readonly string $source,
@@ -26,6 +28,8 @@ final class Entries
         public readonly bool $complete = true,
         public readonly ?string $reached = null,
         public readonly int $unreadableLines = 0,
+        public readonly ?int $remaining = null,
+        public readonly bool $remainingExact = false,
     ) {}
 
     /** @param  array<mixed>  $answer  The engine's result object. */
@@ -47,6 +51,8 @@ final class Entries
             $answer['complete'],
             $text($answer['reached'] ?? null),
             (int) ($answer['unreadable_lines'] ?? 0),
+            is_int($answer['remaining'] ?? null) ? $answer['remaining'] : null,
+            ($answer['remaining_exact'] ?? null) === true,
         );
     }
 }

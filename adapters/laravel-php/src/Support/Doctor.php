@@ -232,7 +232,7 @@ final class Doctor
                 if ($stat !== false && $stat['nlink'] > 1 && $file->isFile()) {
                     $links++;
                 }
-                if (fnmatch((string) ($source['glob'] ?? '*'), $file->getFilename()) && $file->isFile() && ! $file->isReadable()) {
+                if (fnmatch((string) ($source['glob'] ?? '*'), $file->getFilename()) && ! preg_match('/\.(gz|bz2|xz|zst)$/D', $file->getFilename()) && $file->isFile() && ! $file->isReadable()) {
                     $closed[] = $file->getPathname();
                 }
             }

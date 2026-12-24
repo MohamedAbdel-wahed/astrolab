@@ -83,16 +83,18 @@
                             </ul>
                         @endif
 
-                        @if (! $list->data['complete'] && $rows === [])
-                            <p class="empty">Nothing found back to {{ $list->data['reached'] ?: 'here' }}.
+                        @if (! $list->data['complete'] && ($rows === [] || ! $filter->grouped))
+                            <p class="empty">{{ $rows === [] ? 'Nothing found' : 'Looked' }} back to {{ $list->data['reached'] ?: 'here' }}{{ $rows === [] ? '' : ' only' }}.
                                 @if (! $filter->grouped && $list->data['older'])
                                     <a href="{{ $list->data['older'] }}">Keep looking</a>
                                 @endif
                             </p>
-                        @elseif (! $filter->grouped && $list->data['older'])
-                            <p class="older"><a href="{{ $list->data['older'] }}">Older entries</a></p>
+                        @elseif ($rows === [] && $filter->page > 1)
+                            <p class="empty">Nothing on this page. <a href="{{ $here($filter->params()) }}">Go to the first page</a></p>
                         @elseif ($rows === [])
                             <p class="empty">No entries {{ $filter->narrows() ? 'match these filters' : 'in this time range' }}.</p>
+                        @else
+                            <x-astrolab::pages :pages="$list->data['pages']" />
                         @endif
                         @if ($filter->grouped && ! $list->data['complete'] && $rows !== [])
                             <p class="note">Counted back to {{ $list->data['reached'] }} only. Choose a shorter range to count all of it.</p>

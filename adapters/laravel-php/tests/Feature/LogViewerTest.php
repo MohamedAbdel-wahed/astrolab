@@ -89,6 +89,9 @@ it('asks for entries with exactly what was chosen', function () {
         ->and($answer->entries->first()['message'])->toBe('Payment failed')
         ->and([$answer->next, $answer->complete, $answer->reached, $answer->unreadableLines])->toBe(['abc', false, '2026-12-17T12:00:00Z', 2]);
 
+    Astrolab::entries('app_log')->offset(100)->counting(9)->get();
+    expect(array_pop($spy->sent)['payload'])->toEqual(['source' => 'app_log', 'offset' => 100, 'count' => 9]);
+
     Astrolab::entries('nginx')->status(500, 599)->path('/api')->ip('203.0.113.9')->slowerThan(1.5)->after('c1')->groups();
     expect($spy->sent[1]['payload'])->toEqual(['source' => 'nginx', 'status_min' => 500, 'status_max' => 599, 'path' => '/api', 'ip' => '203.0.113.9', 'min_seconds' => 1.5, 'mode' => 'groups']);
 
@@ -166,7 +169,7 @@ it('turns the address into the question', function () {
 
     $this->get('/astrolab/logs?range=24h&level[]=Error&level[]=warning&q=card')->assertOk();
 
-    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-23T12:00:00Z', 'levels' => ['error', 'warning'], 'search' => 'card', 'limit' => 50]);
+    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-23T12:00:00Z', 'levels' => ['error', 'warning'], 'search' => 'card', 'limit' => 50, 'count' => 5000]);
 });
 
 it('leaves nginx’s access log out: it lists requests, not problems', function (string $parser) {
@@ -186,7 +189,7 @@ it('ignores what is not a value', function (string $query) {
     $transport = logEngine();
 
     $this->get('/astrolab/logs/app_log?'.$query)->assertOk();
-    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'limit' => 50]);
+    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'limit' => 50, 'count' => 5000]);
 })->with([
     'range=1y', 'range[]=24h', 'level=%3Cb%3E', 'level[]=a%20b', 'level[][]=x', 'q[]=x', 'q=', 'q=%ff', 'cursor[]=x',
     'from=2026-12-01T00:00:00Z', 'from=yesterday&to=2026-12-02T00:00:00Z', 'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z',
@@ -198,7 +201,7 @@ it('takes a column of the chart as the time, and offers each column as one', fun
 
     $response = $this->get('/astrolab/logs?from=2026-12-22T00:00:00Z&to=2026-12-23T00:00:00Z&q=x')->assertOk();
 
-    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-22T00:00:00Z', 'to' => '2026-12-23T00:00:00Z', 'search' => 'x', 'limit' => 50]);
+    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-22T00:00:00Z', 'to' => '2026-12-23T00:00:00Z', 'search' => 'x', 'limit' => 50, 'count' => 5000]);
     // The chart keeps the whole range: only time applies to it, and it has no search.
     $chart = array_values(array_filter($transport->queries, static fn (array $p): bool => isset($p['spec_version'])))[0];
     expect($chart['time']['last'])->toBe(['days' => 7])->and($chart['time']['timezone'])->toBe('UTC')->and(json_encode($chart))->not->toContain('"x"');
@@ -218,18 +221,118 @@ it('starts a day of the chart where the dashboard’s days start', function () {
         ->assertSee('from=2026-12-21T22%3A00%3A00Z&amp;to=2026-12-22T22%3A00%3A00Z', false);
 });
 
-it('goes to older entries with the same filters and the same start', function () {
-    $transport = logEngine(['next' => 'n/1+2']);
+/** The buttons of the pages: number => address, '…' for a gap, and the addresses of the arrows. */
+function pageButtons(string $html): array
+{
+    if (preg_match('~<nav class="pages".*?</nav>~s', $html, $nav) !== 1) {
+        return [];
+    }
+    preg_match_all('~<li(?: class="gap"[^>]*>(…)|[^>]*><a href="([^"]+)"[^>]*aria-label="([^"]+)"(\s+aria-current="page")?)~', $nav[0], $found, PREG_SET_ORDER);
 
-    $page = $this->get('/astrolab/logs?level[]=error&q=a%26b')->assertOk()->assertSee('Older entries');
-    preg_match('/class="older"><a href="([^"]+)"/', $page->getContent(), $found);
-    $older = html_entity_decode($found[1]);
+    return array_map(static fn (array $one): array => $one[1] !== '' ? ['…', ''] : [str_replace('Page ', '', $one[3]).(isset($one[4]) ? '*' : ''), html_entity_decode($one[2])], $found);
+}
+
+function pageNames(string $html): string
+{
+    return implode(' ', array_column(pageButtons($html), 0));
+}
+
+it('goes to a page by its number, with the same filters and the same start', function () {
+    $transport = logEngine(['entries' => array_fill(0, 50, logEntry()), 'next' => 'n/1+2', 'remaining' => 2962, 'remaining_exact' => true]);
+
+    $page = (string) $this->get('/astrolab/logs?level[]=error&q=a%26b')->assertOk()->assertSee('1 to 50 of 3,012')->getContent();
+    expect(pageNames($page))->toBe('1* 2 3 … 61 Next page');
+    $url = array_column(pageButtons($page), 1, 0);
 
     $this->travel(2)->hours();
-    $this->get($older)->assertOk();
+    $this->get($url['2'])->assertOk();
+    $this->get($url['Next page'])->assertOk();
+    $third = (string) $this->get($url['3'])->assertOk()->assertSee('101 to 150 of 3,112')->getContent();
+    // From another page the same place counts, not the answer's own.
+    $this->get(array_column(pageButtons($third), 1, 0)['5'])->assertOk();
+    $this->get(array_column(pageButtons($third), 1, 0)['Previous page'])->assertOk();
+    $this->get(array_column(pageButtons($third), 1, 0)['1'])->assertOk();
 
-    [$first, $second] = asked($transport);
-    expect($second)->toEqual($first + ['cursor' => 'n/1+2']);
+    $asked = asked($transport);
+    expect($asked[0])->toMatchArray(['limit' => 50, 'count' => 5000, 'from' => '2026-12-17T12:00:00Z'])->not->toHaveKeys(['cursor', 'offset'])
+        ->and($asked[1])->toEqual($asked[0] + ['cursor' => 'n/1+2'])
+        ->and($asked[2])->toEqual($asked[1])
+        ->and($asked[3])->toEqual($asked[0] + ['cursor' => 'n/1+2', 'offset' => 50])
+        ->and($asked[4])->toEqual($asked[0] + ['cursor' => 'n/1+2', 'offset' => 150])
+        ->and($asked[5])->toEqual($asked[1])
+        // The first page is the newest again.
+        ->and($asked[6])->not->toHaveKeys(['cursor', 'offset'])->toMatchArray(['from' => '2026-12-17T14:00:00Z']);
+});
+
+it('shows the first page, those around this one and the last', function (int $page, int $remaining, bool $exact, string $buttons) {
+    logEngine(['entries' => array_fill(0, 50, logEntry()), 'next' => $remaining > 0 ? 'n' : null, 'remaining' => $remaining, 'remaining_exact' => $exact]);
+
+    expect(pageNames((string) $this->get('/astrolab/logs'.($page > 1 ? "?cursor=c&page=$page" : ''))->assertOk()->getContent()))->toBe($buttons);
+})->with([
+    'one page' => [1, 0, true, ''],
+    'two pages' => [1, 1, true, '1* 2 Next page'],
+    'exactly two' => [1, 50, true, '1* 2 Next page'],
+    'one more' => [1, 51, true, '1* 2 3 Next page'],
+    'in the middle' => [6, 250, true, 'Previous page 1 … 4 5 6* 7 8 … 11 Next page'],
+    'near the start' => [4, 50, true, 'Previous page 1 2 3 4* 5 Next page'],
+    'the last' => [6, 0, true, 'Previous page 1 … 4 5 6*'],
+    'more than was counted' => [1, 5000, false, '1* 2 3 … 101 … Next page'],
+]);
+
+it('leaves only numbers beside a gap out on a phone', function (int $page, array $far) {
+    logEngine(['entries' => array_fill(0, 50, logEntry()), 'next' => 'n', 'remaining' => 500, 'remaining_exact' => true]);
+
+    preg_match_all('~<li class="far"><a [^>]*aria-label="Page (\d+)"~', (string) $this->get("/astrolab/logs?cursor=c&page=$page")->getContent(), $found);
+    expect(array_map('intval', $found[1]))->toBe($far);
+})->with([[4, [6]], [8, [6, 10]], [2, [4]]]);
+
+it('says that there are more than were counted', function () {
+    logEngine(['entries' => array_fill(0, 50, logEntry()), 'next' => 'n', 'remaining' => 5000, 'remaining_exact' => false]);
+
+    $this->get('/astrolab/logs')->assertSee('1 to 50 of more than 5,050');
+});
+
+it('has pages for what repeats', function () {
+    $group = ['id' => '81-9', 'level' => 'warning', 'channel' => 'local', 'message' => 'Queue is slow', 'count' => 2, 'first' => '2026-12-20T01:00:00Z', 'last' => '2026-12-24T09:00:00Z'];
+    $transport = logEngine(['entries' => [], 'groups' => array_fill(0, 50, $group), 'remaining' => 60, 'remaining_exact' => true]);
+
+    $page = (string) $this->get('/astrolab/logs?view=groups')->assertOk()->assertSee('1 to 50 of 110')->getContent();
+    expect(pageNames($page))->toBe('1* 2 3 Next page');
+    $this->get(array_column(pageButtons($page), 1, 0)['3'])->assertOk();
+    expect(asked($transport)[1])->toMatchArray(['mode' => 'groups', 'offset' => 100])->not->toHaveKey('cursor');
+});
+
+it('leaves a page number out that makes no sense', function (string $query, array $expected) {
+    $transport = logEngine();
+
+    $this->get('/astrolab/logs?'.$query)->assertOk();
+    expect(array_intersect_key(asked($transport)[0], ['cursor' => 1, 'offset' => 1]))->toBe($expected);
+})->with([
+    // Only the first page's answer says where the second begins.
+    ['page=7', []],
+    ['page=-1&cursor=c', ['cursor' => 'c']],
+    ['page=x&cursor=c', ['cursor' => 'c']],
+    ['page[]=3&cursor=c', ['cursor' => 'c']],
+    ['page=1&cursor=c', ['cursor' => 'c']],
+    ['page=999999&cursor=c', ['cursor' => 'c', 'offset' => 100_000]],
+    ['page=5&start=4&cursor=c', ['cursor' => 'c', 'offset' => 50]],
+    ['view=groups&page=2&cursor=c', ['offset' => 50]],
+]);
+
+it('says so on a page that is past the end', function () {
+    logEngine(['entries' => [], 'remaining' => 0, 'remaining_exact' => true]);
+
+    $this->get('/astrolab/logs?cursor=c&page=9')->assertOk()->assertSee('Nothing on this page')->assertSee('Go to the first page')->assertDontSee('No entries');
+});
+
+it('goes on from where the engine stopped, without numbers it does not know', function () {
+    $transport = logEngine(['complete' => false, 'next' => 'n2', 'remaining' => 0, 'remaining_exact' => false, 'reached' => '2026-12-20T08:00:00Z']);
+
+    $page = (string) $this->get('/astrolab/logs?q=x')->assertOk()->assertSee('Payment failed')->assertSee('Looked back to 20 Dec, 08:00:00 only')->getContent();
+    preg_match('~href="([^"]+)">Keep looking~', $page, $found);
+    logEngine(['entries' => array_fill(0, 50, logEntry()), 'next' => 'n3', 'remaining' => 50, 'remaining_exact' => true]);
+    $second = (string) $this->get(html_entity_decode($found[1]))->assertOk()->assertDontSee('51 to 100')->getContent();
+    expect($found[1])->toContain('cursor=n2')->and(pageNames($second))->toBe('Previous page 1 2* 3 Next page');
 });
 
 it('starts again at the newest entries when the cursor is refused', function () {
@@ -249,7 +352,7 @@ it('keeps looking when the engine stopped early and found nothing', function () 
 it('says when nothing matches, and how many lines belong to no entry', function () {
     logEngine(['entries' => [], 'unreadable_lines' => 1234]);
 
-    $this->get('/astrolab/logs?q=x')->assertOk()->assertSee('No entries match these filters')->assertSee('1,234 lines belong to no entry')->assertDontSee('Older entries');
+    $this->get('/astrolab/logs?q=x')->assertOk()->assertSee('No entries match these filters')->assertSee('1,234 lines belong to no entry')->assertDontSee('class="pages"', false);
     $this->get('/astrolab/logs')->assertSee('No entries in this time range');
 });
 
@@ -259,7 +362,7 @@ it('shows what repeats, one click away', function () {
     $this->get('/astrolab/logs')->assertSee('view=groups', false);
     $this->get('/astrolab/logs?view=groups&level[]=warning')->assertOk()->assertSee('Queue is slow')->assertSee('1,200 times')->assertSee('first 20 Dec, 01:00:00')->assertSee('/astrolab/logs/app_log/81-9?', false);
 
-    expect(asked($transport)[1])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'levels' => ['warning'], 'limit' => 50, 'mode' => 'groups']);
+    expect(asked($transport)[1])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'levels' => ['warning'], 'limit' => 50, 'count' => 5000, 'mode' => 'groups']);
 });
 
 it('updates itself only on the newest page of the list', function () {
@@ -418,7 +521,7 @@ it('names its own logs plainly, says which files they are, and lists them in the
     withNginx();
     logEngine();
 
-    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx errors'])->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log</code>', false);
+    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx errors'])->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log*</code>', false);
 });
 
 it('puts each problem once on the first page, the worst first, and none where the log pages are off', function () {

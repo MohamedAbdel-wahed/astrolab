@@ -178,7 +178,13 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .histogram .chart { min-height: 132px; }
 .histogram .data { margin-top: 2px; }
 .panel.log { padding: 0; overflow: hidden; }
-.log > .empty, .log > .older, .log > .note, .log > .problem { margin: 14px 16px; }
+.log > .empty, .log > .note, .log > .problem { margin: 14px 16px; }
+.pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.pages p { margin: 0; color: var(--soft); font-size: 13px; }
+.pages ul { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.pages a, .pages .gap { display: grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 8px; color: var(--soft); font-weight: 550; font-variant-numeric: tabular-nums; }
+.pages a:hover { background: var(--wash); text-decoration: none; }
+.pages a[aria-current] { background: var(--accent); color: var(--on); font-weight: 650; }
 .entries li + li { border-top: 1px solid var(--line); }
 .entry { display: grid; grid-template-columns: 8.4em 6.2em minmax(0, 1fr) auto; grid-template-areas: "time level text side"; gap: 2px 12px; align-items: baseline; padding: 9px 16px 9px 13px; border-left: 4px solid color-mix(in srgb, var(--k) 65%, transparent); color: var(--ink); }
 .entry.bad, .entry.warn { border-color: var(--k); background: color-mix(in srgb, var(--k) 9%, transparent); }
@@ -350,6 +356,10 @@ tbody th { font-weight: 500; }
   .choice { flex: none; }
   .choice span { min-height: 40px; }
   .middle { padding: 20px 16px 48px; }
+  .pages { justify-content: center; }
+  .pages ul { flex-wrap: nowrap; gap: 1px; }
+  .pages a, .pages .gap { min-width: 32px; height: 40px; padding: 0 4px; }
+  .pages .far { display: none; }
   .days { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .days a { padding: 8px 9px; }
   .entry, .reading .entry, .one .entry { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "level time" "text text" "side side"; }

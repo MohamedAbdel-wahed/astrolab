@@ -317,7 +317,8 @@ fn plan(
         if days.len() as u64 >= max_partitions {
             return Err(too_many());
         }
-        let files = dir.list()?;
+        let mut files = dir.list()?;
+        files.retain(|name| !crate::paths::is_compressed(name));
         days.insert(dt, Some((dir, files)));
         Ok(())
     };

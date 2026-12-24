@@ -29,7 +29,7 @@ match = "/orders/:id/items/:item_id"
 kind     = "logs"
 parser   = "laravel"
 base_dir = "storage/logs"
-glob     = "laravel*.log"
+glob     = "laravel*.log*"
 
 [sources.app_log_json]             # a Laravel Rust (tracing) or Go (slog) app's JSON lines
 kind     = "logs"

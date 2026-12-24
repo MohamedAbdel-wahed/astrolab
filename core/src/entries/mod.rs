@@ -60,8 +60,10 @@ const DETAILS: [&str; 8] = [
 ];
 /// The same, for an entry of nginx's error log, beside [`DETAILS`].
 const ERROR_DETAILS: [&str; 4] = ["endpoint", "server", "host", "upstream"];
-/// Endings of compressed files, which are not read.
-const COMPRESSED: [&str; 4] = [".gz", ".bz2", ".xz", ".zst"];
+
+/// The most entries a request may ask to pass over, and to count after its page.
+const MAX_OFFSET: u64 = 100_000;
+const MAX_COUNT: u64 = 10_000;
 
 /// The answer to one request.
 #[derive(Debug, Serialize)]
@@ -82,6 +84,12 @@ pub struct Answer {
     pub reached: Option<Timestamp>,
     /// Lines that belong to no entry.
     pub unreadable_lines: u64,
+    /// Where `count` was asked: how many more entries, or groups, follow these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<u64>,
+    /// `false` when counting stopped before the end, so that there are at least `remaining`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_exact: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +108,8 @@ struct Request {
     min_seconds: Option<f64>,
     search: Option<String>,
     limit: Option<u64>,
+    offset: Option<u64>,
+    count: Option<u64>,
     cursor: Option<String>,
 }
 
@@ -149,7 +159,10 @@ fn request(bytes: &[u8], config: &Config) -> Result<(Request, Mode), Error> {
         && status(r.status_min)
         && status(r.status_max)
         && r.min_seconds.is_none_or(|s| s.is_finite() && s >= 0.0)
-        && r.limit.is_none_or(|l| (1..=200).contains(&l));
+        && r.limit.is_none_or(|l| (1..=200).contains(&l))
+        && (r.offset.is_none() && r.count.is_none()) | (mode != Mode::Entry)
+        && r.offset.is_none_or(|o| o <= MAX_OFFSET)
+        && r.count.is_none_or(|c| (1..=MAX_COUNT).contains(&c));
     if !ok {
         return Err(invalid(SpecIssue::Shape));
     }
@@ -350,7 +363,7 @@ fn list(dir: &SourceDir, config: &Config, meter: &Meter) -> Result<Vec<Listed>, 
     }
     let mut files = Vec::new();
     for name in names {
-        if COMPRESSED.iter().any(|end| name.ends_with(end)) {
+        if crate::paths::is_compressed(&name) {
             continue;
         }
         meter.budget.check()?;
@@ -601,14 +614,36 @@ struct Filter<'a> {
     search: Option<(String, bool)>,
 }
 impl Filter<'_> {
+    fn level(&self, head: &Head) -> bool {
+        self.request.levels.as_ref().is_none_or(|levels| {
+            head.parsed
+                .level()
+                .is_some_and(|level| levels.iter().any(|l| l.eq_ignore_ascii_case(level)))
+        })
+    }
+
+    /// Whether the entry passes, for one that is only counted: its fields are made only when a
+    /// filter looks at them.
+    fn keeps(&self, head: &Head) -> bool {
+        let r = self.request;
+        let looks = self.search.is_some()
+            || r.status_min.is_some()
+            || r.status_max.is_some()
+            || r.path.is_some()
+            || r.ip.is_some()
+            || r.min_seconds.is_some();
+        if looks {
+            self.pass(head).is_some()
+        } else {
+            self.level(head)
+        }
+    }
+
     /// The entry's fields if it passes, without the time, which the caller checked.
     fn pass(&self, head: &Head) -> Option<Map<String, Value>> {
         let r = self.request;
-        if let Some(levels) = &r.levels {
-            let level = head.parsed.level()?;
-            if !levels.iter().any(|l| l.eq_ignore_ascii_case(level)) {
-                return None;
-            }
+        if !self.level(head) {
+            return None;
         }
         if let Some((needle, true)) = &self.search
             && memchr::memmem::find(&head.data.to_ascii_lowercase(), needle.as_bytes()).is_none()
@@ -758,10 +793,11 @@ impl Groups {
         Ok(())
     }
 
-    fn finish(mut self, limit: usize, timed: bool) -> Vec<Value> {
+    fn finish(mut self, offset: usize, limit: usize, timed: bool) -> Vec<Value> {
         self.all.sort_by_key(|g| std::cmp::Reverse(g.last.micros()));
         self.all
             .into_iter()
+            .skip(offset)
             .take(limit)
             .map(|g| {
                 let mut members = g.members;
@@ -784,6 +820,33 @@ struct Query<'a> {
     mode: Mode,
     limit: usize,
     max_record: u64,
+}
+
+/// The cursor of a list that goes on below `mark`.
+fn save(opened: &[Open], mark: Option<Key>) -> Result<String, Error> {
+    let places = opened
+        .iter()
+        .filter(|f| f.place.at > 0)
+        // Untouched, and wholly older than the mark: it is found again by its time.
+        .filter(|f| {
+            !f.fresh
+                || f.head
+                    .as_ref()
+                    .is_none_or(|h| mark.is_none_or(|m| h.ts.micros().saturating_add(SLACK) >= m.0))
+        })
+        .map(|f| (f.ino, f.saved()))
+        .collect();
+    let cursor = Cursor { mark, places }.write();
+    if let Some(fits) = cursor.get(..MAX_CURSOR_BYTES)
+        && cursor.len() > MAX_CURSOR_BYTES
+    {
+        // Never a cursor cut short: too many files are being written at once.
+        return Err(Error::LimitExceeded {
+            limit: LimitName::MaxPartitionsScanned,
+            value: fits.matches('_').count() as u64 - 1,
+        });
+    }
+    Ok(cursor)
 }
 
 /// Lists, groups or one entry, newest first.
@@ -841,7 +904,11 @@ fn gather(
     let mut reached: Option<Timestamp> = None;
     let mut groups = Groups::default();
     let mut seen = 0u64;
-    let mut full = false;
+    let mut skip = r.offset.unwrap_or(0);
+    // Set once the page is full: where the next one starts, and the lines passed until then.
+    let mut page_end: Option<(String, u64)> = None;
+    let mut remaining = 0u64;
+    let mut capped = false;
     let mut outcome = || -> Result<bool, Trouble> {
         loop {
             meter.budget.check()?;
@@ -929,7 +996,7 @@ fn gather(
             let Some(head) = file.head.as_ref() else {
                 return Ok(true);
             };
-            if reached.is_none_or(|old| ts < old.micros()) {
+            if page_end.is_none() && reached.is_none_or(|old| ts < old.micros()) {
                 reached = Some(head.ts);
             }
             if floor.is_some_and(|f| ts < f) {
@@ -942,13 +1009,28 @@ fn gather(
                 continue;
             }
             let wanted = from.is_none_or(|f| ts >= f) && to.is_none_or(|t| ts < t);
-            if let Some(fields) = wanted.then(|| query.filter.pass(head)).flatten() {
+            let list = query.mode == Mode::List;
+            let page_full = list && answer.entries.len() == query.limit;
+            if list && (skip > 0 || page_full) {
+                if wanted && query.filter.keeps(head) {
+                    if page_full {
+                        // Past the page there is something older; how much, only when asked.
+                        if page_end.is_none() {
+                            page_end = Some((save(&opened, mark)?, answer.unreadable_lines));
+                            meter.share_from_here(LIST_SHARE);
+                        }
+                        remaining += 1;
+                        if r.count.is_none_or(|most| remaining >= most) {
+                            capped = true;
+                            return Ok(true);
+                        }
+                    } else {
+                        skip -= 1;
+                    }
+                }
+            } else if let Some(fields) = wanted.then(|| query.filter.pass(head)).flatten() {
                 if query.mode == Mode::Groups {
                     groups.add(ino, head, fields, meter)?;
-                } else if answer.entries.len() == query.limit {
-                    // One more than the page: there is something older.
-                    full = true;
-                    return Ok(true);
                 } else {
                     let nginx = matches!(format, Format::Nginx(_));
                     let value = entry(ino, head, fields, false, &query.filter.allow, nginx);
@@ -958,7 +1040,7 @@ fn gather(
                     answer.entries.push(value);
                 }
             }
-            if let Some(head) = file.take(meter) {
+            if let Some(head) = opened.get_mut(index).and_then(|f| f.take(meter)) {
                 let key = (ts, ino, head.start);
                 mark = Some(mark.map_or(key, |m| m.min(key)));
             }
@@ -968,31 +1050,15 @@ fn gather(
     answer.reached = reached;
     let filled = query.mode == Mode::List && answer.entries.len() == query.limit;
     answer.complete = ended || filled;
-    if query.mode == Mode::List && (full || !ended) {
-        let places = opened
-            .iter()
-            .filter(|f| f.place.at > 0)
-            // Untouched, and wholly older than the mark: it is found again by its time.
-            .filter(|f| {
-                !f.fresh
-                    || f.head.as_ref().is_none_or(|h| {
-                        mark.is_none_or(|m| h.ts.micros().saturating_add(SLACK) >= m.0)
-                    })
-            })
-            .map(|f| (f.ino, f.saved()))
-            .collect();
-        let cursor = Cursor { mark, places }.write();
-        if let Some(fits) = cursor.get(..MAX_CURSOR_BYTES)
-            && cursor.len() > MAX_CURSOR_BYTES
-        {
-            // Never a cursor cut short: too many files are being written at once.
-            return Err(Error::LimitExceeded {
-                limit: LimitName::MaxPartitionsScanned,
-                value: fits.matches('_').count() as u64 - 1,
-            }
-            .into());
-        }
-        answer.next = Some(cursor);
+    if let Some((next, unreadable)) = page_end {
+        answer.next = Some(next);
+        answer.unreadable_lines = unreadable;
+    } else if query.mode == Mode::List && !ended {
+        answer.next = Some(save(&opened, mark)?);
+    }
+    if query.mode == Mode::List && r.count.is_some() {
+        answer.remaining = Some(remaining);
+        answer.remaining_exact = Some(ended && !capped);
     }
     if query.mode == Mode::Groups {
         let nginx = matches!(format, Format::Nginx(_));
@@ -1000,7 +1066,14 @@ fn gather(
             .filter
             .allow
             .has(if nginx { "time_local" } else { "ts" });
-        answer.groups = groups.finish(query.limit, timed);
+        let offset = usize::try_from(r.offset.unwrap_or(0)).unwrap_or(usize::MAX);
+        if let Some(most) = r.count {
+            let after = groups.all.len().saturating_sub(offset);
+            let after = after.saturating_sub(query.limit) as u64;
+            answer.remaining = Some(after.min(most));
+            answer.remaining_exact = Some(ended && after <= most);
+        }
+        answer.groups = groups.finish(offset, query.limit, timed);
     }
     Ok(())
 }
@@ -1157,7 +1230,8 @@ pub fn run_sharing(
         (needle, raw)
     });
     let limit = r.limit.unwrap_or(50);
-    let share = share.unwrap_or(if mode == Mode::Groups {
+    // A page far back is reached by reading all that is newer.
+    let share = share.unwrap_or(if mode == Mode::Groups || r.offset.is_some_and(|o| o > 0) {
         GROUPS_SHARE
     } else {
         LIST_SHARE
@@ -1191,6 +1265,8 @@ pub fn run_sharing(
             complete: true,
             reached: None,
             unreadable_lines: 0,
+            remaining: None,
+            remaining_exact: None,
         };
         let files = list(&dir, config, &meter)?;
         let done = match mode {

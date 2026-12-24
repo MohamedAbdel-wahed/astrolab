@@ -32,7 +32,9 @@ final class LogPresenter
     {
         return [
             'entries' => $answer->entries->map(fn (array $entry): array => $this->row($entry, $source, $filter, $timezone))->all(),
-            'older' => $answer->next === null ? null : route('astrolab.logs', ['source' => $source] + $filter->older($answer->next), false),
+            // The engine stopped before it came to this page's entries: the same page, from there.
+            'older' => $answer->next === null ? null : route('astrolab.logs', ['source' => $source] + $filter->at(max(2, $filter->page), $answer->next, max(2, $filter->page)), false),
+            'pages' => $this->pages($answer, $answer->entries->count(), $source, $filter),
         ] + $this->reading($answer, $timezone);
     }
 
@@ -46,7 +48,60 @@ final class LogPresenter
                 'first' => $this->time($group['first'] ?? null, $timezone),
                 'last' => $this->time($group['last'] ?? null, $timezone),
             ] + $this->row(['ts' => $group['last'] ?? null] + $group, $source, $filter, $timezone))->all(),
+            'pages' => $this->pages($answer, $answer->groups->count(), $source, $filter),
         ] + $this->reading($answer, $timezone);
+    }
+
+    /**
+     * The numbered pages: the first, those around this one and the last, null where some are left
+     * out. Empty when there is one page.
+     *
+     * @return array{numbers?: list<?array{page: int, url: string, on: bool, far: bool}>, previous?: ?string, next?: ?string, says?: string}
+     */
+    private function pages(Entries $answer, int $shown, string $source, LogFilter $filter): array
+    {
+        $remaining = $answer->remaining ?? ($answer->next === null ? 0 : 1);
+        if ($filter->page === 1 && $remaining === 0) {
+            return [];
+        }
+
+        // Where the list's second page begins: this answer says, or the address does already.
+        $cursor = $filter->grouped ? null : ($filter->cursor ?? $answer->next);
+        $url = static fn (int $page): string => route('astrolab.logs', ['source' => $source] + $filter->at($page, $cursor, $filter->start), false);
+        $last = $filter->page + (int) ceil($remaining / LogFilter::PAGE);
+        $can = static fn (int $page): bool => $page <= $last && $filter->reaches($page);
+        $chosen = array_filter(array_unique([1, ...range(max(1, $filter->page - 2), $filter->page + 2), max(1, $last)]), $can);
+
+        $numbers = [];
+        $before = 0;
+        foreach ($chosen as $page) {
+            if ($page > $before + 1) {
+                $numbers[] = null;
+            }
+            $numbers[] = ['page' => $page, 'url' => $url($page), 'on' => $page === $filter->page, 'far' => false];
+            $before = $page;
+        }
+        if ($before < $last || ! $answer->remainingExact) {
+            $numbers[] = null;
+        }
+
+        // Next to a gap, so a narrow screen can leave it out and no number seems to be missing.
+        foreach ($numbers as $i => $number) {
+            if ($number !== null && abs($number['page'] - $filter->page) === 2 && in_array(null, array_slice($numbers, max(0, $i - 1), 3), true)) {
+                $numbers[$i]['far'] = true;
+            }
+        }
+
+        $from = ($filter->page - 1) * LogFilter::PAGE;
+        $total = Format::number($from + $shown + $remaining);
+
+        return [
+            'numbers' => $numbers,
+            'previous' => $filter->page > 1 && $can($filter->page - 1) ? $url($filter->page - 1) : null,
+            'next' => $filter->page < $last && $can($filter->page + 1) ? $url($filter->page + 1) : null,
+            // Where the engine had stopped early, how many are before this page is not known.
+            'says' => $shown === 0 || $filter->start !== null ? '' : Format::number($from + 1).' to '.Format::number($from + $shown).' of '.($answer->remainingExact ? $total : 'more than '.$total),
+        ];
     }
 
     /**

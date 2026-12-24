@@ -33,7 +33,7 @@ final class LogController
             'choices' => $source === null ? [] : $logs->choices($filter, $chart),
             'list' => $source === null ? null : $logs->list($source, $filter),
             // Only the newest page changes by itself.
-            'live' => $source !== null && $filter->cursor === null && ! $filter->grouped,
+            'live' => $source !== null && $filter->page === 1 && ! $filter->grouped,
         ]);
     }
 

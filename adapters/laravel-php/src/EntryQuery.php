@@ -79,6 +79,18 @@ final class EntryQuery
         return $this->with('cursor', $cursor);
     }
 
+    /** Pass over this many first, 0 to 100,000; after a cursor, counted from there. */
+    public function offset(int $offset): self
+    {
+        return $this->with('offset', $offset);
+    }
+
+    /** Also say how many follow (`remaining`), counting at most this many, 1 to 10,000. */
+    public function counting(int $most): self
+    {
+        return $this->with('count', $most);
+    }
+
     /** The newest entries first. */
     public function get(): Entries
     {

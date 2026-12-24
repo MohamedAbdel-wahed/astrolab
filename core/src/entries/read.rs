@@ -35,6 +35,10 @@ impl Meter {
             source,
         }
     }
+    /// From here on, at most `bytes` more are read, and no more than the share had left.
+    pub fn share_from_here(&mut self, bytes: u64) {
+        self.share = self.share.min(self.used.saturating_add(bytes));
+    }
     pub fn io(&self, error: &std::io::Error) -> Error {
         Error::IoError {
             source: self.source.clone(),

@@ -145,7 +145,9 @@ If you did, replace it yourself with the one in the package's [`config/astrolab.
 
 `/astrolab/logs` reads your Laravel and JSON logs, and nginx's error log:
 
-- The newest entries first, with "Older entries" to go back.
+- The newest entries first, 50 on a page, with numbered pages. What is logged while you read does not
+  move them; the first page shows what is new. Every file of the log is read as one: the
+  live `laravel.log`, daily files and rotated ones such as `laravel.log.1`. Compressed files (`.gz`) are not.
 - Filter by time, level and text, or open one of the last 7 days. A chart shows the whole range.
 - "Repeated" puts entries that differ only in numbers, ids and quoted text into one row, with a count.
 - Click an entry for its message, details, exception and stack trace, and for what every log said

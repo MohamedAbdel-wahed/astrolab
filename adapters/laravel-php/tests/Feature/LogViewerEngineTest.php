@@ -38,6 +38,7 @@ it('reads the application\'s own log', function (string $timezone) {
             : $log->info("Order $n paid\n<script>alert(1)</script>", ['total' => 4.5]);
     }
 
+    $next = static fn (string $page): ?string => preg_match('~href="([^"]+)" rel="next"~', $page, $m) === 1 ? html_entity_decode($m[1]) : null;
     $links = static fn (string $page): array => preg_match_all('~href="(/astrolab/logs/app_log/[^"?]+)~', $page, $m) ? $m[1] : [];
     $seen = [];
     $pages = 0;
@@ -45,9 +46,15 @@ it('reads the application\'s own log', function (string $timezone) {
         $body = (string) $this->get($url)->assertOk()->getContent();
         expect($body)->not->toContain('<script>alert(1)');
         $seen = [...$seen, ...$links($body)];
-        $url = preg_match('~href="([^"]+)"[^>]*>\s*Older entries~', $body, $m) === 1 ? html_entity_decode($m[1]) : null;
+        $url = $next($body);
+        // Logged while somebody reads: the pages stay where they are.
+        $log->info('Meanwhile');
     }
-    expect($seen)->toHaveCount(130)->and(array_unique($seen))->toHaveCount(130)->and($pages)->toBeGreaterThan(1);
+    expect($seen)->toHaveCount(130)->and(array_unique($seen))->toHaveCount(130)->and($pages)->toBe(3);
+    // 130, and one for each page read.
+    $first = (string) $this->get('/astrolab/logs/app_log')->assertSee('1 to 50 of 133')->getContent();
+    preg_match('~href="([^"]+)" aria-label="Page 3"~', $first, $m);
+    expect($links((string) $this->get(html_entity_decode($m[1]))->assertSee('101 to 133 of 133')->getContent()))->toHaveCount(33);
 
     $errors = $links((string) $this->get('/astrolab/logs/app_log?level[]=error')->getContent());
     expect($errors)->toHaveCount(10);
@@ -63,6 +70,41 @@ it('reads the application\'s own log', function (string $timezone) {
     $until = gmdate('Y-m-d\TH:i:s\Z', time() + 60);
     expect($links((string) $this->get("/astrolab/logs/app_log?from=$since&to=$until")->getContent()))->toHaveCount(50);
 })->with(['UTC', 'Africa/Cairo', 'America/New_York']);
+
+it('reads every file of the log, the newest entries first', function () {
+    $binary = getenv('ASTROLAB_ENGINE_BIN');
+    if ($binary === false || ! is_executable($binary)) {
+        $this->markTestSkipped('ASTROLAB_ENGINE_BIN does not name an engine binary');
+    }
+    $dir = Dirs::dir();
+    mkdir($dir.'/logs');
+    mkdir($dir.'/data', 0750);
+    config([
+        'app.key' => 'base64:'.base64_encode(random_bytes(32)),
+        'app.env' => 'local',
+        'astrolab.engine.binary' => $binary,
+        'astrolab.engine.mode' => 'cli',
+        'astrolab.engine.config' => $dir.'/astrolab.toml',
+        'astrolab.storage.root' => $dir.'/data',
+        'astrolab.storage.export_dir' => $dir.'/data/exports',
+        'astrolab.sources.app_log.base_dir' => $dir.'/logs',
+    ]);
+    $this->app['env'] = 'local';
+    file_put_contents($dir.'/astrolab.toml', EngineConfig::render($this->app->make(Settings::class)));
+
+    // Daily files, rotated ones and the live file, by the age of what they hold in hours.
+    $files = ['laravel.log' => 1, 'laravel-'.gmdate('Y-m-d').'.log' => 2, 'laravel-2026-01-01.log' => 50, 'laravel.log.1' => 30, 'laravel.log.2' => 70];
+    foreach ($files as $name => $age) {
+        file_put_contents("$dir/logs/$name", '['.gmdate('Y-m-d H:i:s', time() - $age * 3600)."] production.ERROR: written $age hours ago\n");
+    }
+    // A backup or a copy changes a file's time, not that of its entries.
+    touch($dir.'/logs/laravel.log.2', time() + 5);
+    file_put_contents($dir.'/logs/laravel.log.3.gz', gzencode('['.gmdate('Y-m-d H:i:s', time() - 7200)."] production.ERROR: packed\n"));
+
+    $this->get('/astrolab/logs/app_log')->assertOk()
+        ->assertSeeInOrder(['written 1 hours ago', 'written 2 hours ago', 'written 30 hours ago', 'written 50 hours ago', 'written 70 hours ago'])
+        ->assertDontSee('packed');
+});
 
 it('reads nginx\'s errors, whatever the zone of the server, and not its access log', function () {
     $binary = getenv('ASTROLAB_ENGINE_BIN');

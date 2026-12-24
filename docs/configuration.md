@@ -121,7 +121,8 @@ match = "/orders/:id/items/:item_id"
 kind     = "logs"
 parser   = "laravel"
 base_dir = "storage/logs"
-glob     = "laravel*.log"          # single-component glob: only * and ?, and a leading * does
+glob     = "laravel*.log*"         # daily and rotated files too; compressed ones are not read.
+                                   # single-component glob: only * and ?, and a leading * does
                                    # not match a dotfile
 timezone = "UTC"                   # Laravel writes its log's times without a zone. In
                                    # config/astrolab.php the default is the application's app.timezone

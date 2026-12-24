@@ -132,6 +132,14 @@ impl fmt::Display for Containment {
     }
 }
 
+/// Whether a log file is a compressed one, by its name. Those are not read: a rotation leaves them
+/// beside the others, and a glob such as `laravel*.log*` matches them all.
+pub(crate) fn is_compressed(name: &str) -> bool {
+    [".gz", ".bz2", ".xz", ".zst"]
+        .iter()
+        .any(|end| name.ends_with(end))
+}
+
 /// A single-component glob: `*` matches any run of bytes, `?` any one byte. No `/`, no classes,
 /// no `**`. A leading `*` or `?` does not match a leading `.` (shell behaviour), so editor
 /// swap files and dotfiles are not picked up by `*`.
