@@ -91,12 +91,13 @@ final class LogPresenter
             if (! is_scalar($line)) {
                 continue;
             }
-            $line = (string) $line;
-            $vendor = preg_match('#[/\\\\]vendor[/\\\\]|\{main\}|\[internal function\]#', $line) === 1;
+            // Shortened first: the application itself may live below a directory named vendor.
+            $line = $this->inApplication((string) $line);
+            $vendor = preg_match('#(?:^|[\s/\\\\])vendor[/\\\\]|\{main\}|\[internal function\]#', $line) === 1;
             if ($runs === [] || $runs[array_key_last($runs)]['vendor'] !== $vendor) {
                 $runs[] = ['vendor' => $vendor, 'lines' => []];
             }
-            $runs[array_key_last($runs)]['lines'][] = $this->inApplication($line);
+            $runs[array_key_last($runs)]['lines'][] = $line;
         }
 
         return $runs;
