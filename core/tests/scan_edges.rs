@@ -146,6 +146,10 @@ fn mixed() -> Vec<Value> {
             if i % 23 == 0 {
                 row["amount"] = json!(1.5);
             }
+            // Some rows are outside the window.
+            if i % 29 == 0 {
+                row["ts"] = json!("2026-03-09T00:00:00Z");
+            }
             row
         })
         .collect()
@@ -309,6 +313,12 @@ fn a_line_of_exactly_max_record_bytes_is_read_and_one_byte_more_is_not() {
                 let got = answer(&config, &count(), workers, chunk);
                 assert_eq!(got["rows"][0]["n"], rows, "{chunk} {workers}: {got}");
                 assert_eq!(got["meta"]["skipped_lines"], long, "{chunk} {workers}");
+                let warnings = if long == 0 {
+                    json!([])
+                } else {
+                    json!(["records skipped for max_record_bytes: 1"])
+                };
+                assert_eq!(got["meta"]["warnings"], warnings, "{chunk} {workers}");
             }
         }
     }
@@ -368,6 +378,40 @@ fn a_query_uses_threads_of_its_own_accord() {
         .unwrap()
         .1;
     assert!(chosen >= charged(&dir.config(), &count(), 2), "{chosen}");
+}
+
+/// A run of raw lines of up to 512 KiB is covered by its thread's reservation; a longer one is
+/// reserved before it is handed on, for itself and what is built from it.
+#[test]
+fn a_long_run_of_lines_is_reserved_for_and_a_short_one_is_not() {
+    const SHORT: usize = 512 * 1024;
+    let line = |len: usize| {
+        let head = r#"{"ts":"2026-03-01T00:00:00Z","event":"x","p":""#;
+        format!("{head}{}\"}}\n", "a".repeat(len - head.len() - 3))
+    };
+    for (len, reserved) in [(SHORT, false), (SHORT + 1, true), (900_000, true)] {
+        let dir = Dir::new();
+        dir.raw(&line(len));
+        let held = charged(&dir.config(), &count(), 1);
+        if reserved {
+            assert!(held >= 2 * len as u64, "{len}: {held}");
+        } else {
+            assert!(held < len as u64, "{len}: {held}");
+        }
+    }
+}
+
+/// A part is reserved for before it is read: its file, and a record for each of its rows.
+#[test]
+fn a_part_is_reserved_for_by_its_rows() {
+    const ROWS: u64 = 3000;
+    let dir = Dir::events(&vec![
+        json!({"ts":"2026-03-01T00:00:00Z","event":"x"});
+        ROWS as usize
+    ]);
+    compact(&dir.config());
+    let held = charged(&dir.config(), &count(), 1);
+    assert!(held >= ROWS * 1024, "{held}");
 }
 
 #[test]
