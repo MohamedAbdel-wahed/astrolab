@@ -113,15 +113,14 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
 
 - `GET /` (the overview) starts with what goes wrong in the logs that have levels: each problem once, the worst level
   first, with its count, its count in the last 24 hours and the nearest line of the application's own code.
-- `GET /logs/{source?}`: the time, the search and the level or status above; then a button for each of the last 7 days,
+- `GET /logs/{source?}`: the time, the search and the level above; then a button for each of the last 7 days,
   a folded chart and the list; on a wide screen the entry that was clicked opens at the right. Query string:
-  `range` (24h, 7d, 30d, 90d), `from`+`to` (a day, or a column of the chart), `level[]`, `status` (`2xx`…`5xx`), `path`,
-  `slow` (seconds), `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
+  `range` (24h, 7d, 30d, 90d), `from`+`to` (a day, or a column of the chart), `level[]`, `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
 - `GET /logs/{source}/{id}`: one entry, full, with the message, the request, the trace. Below it, what every log said from
   ten minutes before to half a minute after, in order. That goes by time alone, so other visitors' requests are among it.
   Unknown id: a page that says that it is no longer in the log, with status 404.
-- A request with a status of 500 or more also shows why: the lines of nginx's error log with the same address and path
-  while it ran (when a source has the parser `nginx_error`), and the warnings and errors the application logged then.
+- nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
+  read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.
 - The list is first; "Repeated" (groups) is one click away. "Older" follows `next`. When `complete` is false and nothing was
   found: "Nothing found back to <reached>. Keep looking", which follows `next`.
 - It works without JavaScript (a GET form and links). With it: updates itself every 10 s on the first page of the list

@@ -17,24 +17,19 @@ final class LogFilter
 {
     public const LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 
-    public const STATUSES = ['2xx', '3xx', '4xx', '5xx'];
-
     /** @param  list<string>  $levels */
     private function __construct(
         public readonly Range $range,
         public readonly ?string $from,
         public readonly ?string $to,
         public readonly array $levels,
-        public readonly ?string $status,
-        public readonly ?string $path,
-        public readonly ?string $slow,
         public readonly ?string $search,
         public readonly bool $grouped,
         public readonly ?string $cursor,
         private readonly ?int $at,
     ) {}
 
-    public static function from(Request $request, bool $nginx): self
+    public static function from(Request $request): self
     {
         $text = static function (string $name, int $bytes) use ($request): ?string {
             $value = $request->query($name);
@@ -52,14 +47,12 @@ final class LogFilter
         }
 
         $levels = [];
-        foreach ($nginx ? [] : (array) $request->query('level', []) as $level) {
+        foreach ((array) $request->query('level', []) as $level) {
             if (is_string($level) && preg_match('/^[A-Za-z0-9_-]{1,32}$/D', $level) === 1) {
                 $levels[strtolower($level)] = true;
             }
         }
 
-        $status = $nginx && in_array($request->query('status'), self::STATUSES, true) ? (string) $request->query('status') : null;
-        $slow = $nginx ? $text('slow', 12) : null;
         $at = $text('at', 11);
 
         return new self(
@@ -67,9 +60,6 @@ final class LogFilter
             $from,
             $to,
             array_slice(array_map('strval', array_keys($levels)), 0, 16),
-            $status,
-            $nginx ? $text('path', 512) : null,
-            $slow !== null && preg_match('/^\d{1,6}(\.\d{1,3})?$/D', $slow) === 1 ? $slow : null,
             $text('q', 200),
             $request->query('view') === 'groups',
             // The engine's own ceiling: a cursor names a place in every file it has open.
@@ -81,12 +71,12 @@ final class LogFilter
     /** True when something besides the range narrows the list. */
     public function narrows(): bool
     {
-        return $this->from !== null || $this->levels !== [] || $this->status !== null || $this->path !== null || $this->slow !== null || $this->search !== null;
+        return $this->from !== null || $this->levels !== [] || $this->search !== null;
     }
 
     public function withoutCursor(): self
     {
-        return new self($this->range, $this->from, $this->to, $this->levels, $this->status, $this->path, $this->slow, $this->search, $this->grouped, null, null);
+        return new self($this->range, $this->from, $this->to, $this->levels, $this->search, $this->grouped, null, null);
     }
 
     /** @param  bool  $timed  False where the source does not let its time out: the engine would refuse. */
@@ -104,15 +94,6 @@ final class LogFilter
         }
         if ($this->levels !== []) {
             $query = $query->levels(...$this->levels);
-        }
-        if ($this->status !== null) {
-            $query = $query->status((int) $this->status[0] * 100, (int) $this->status[0] * 100 + 99);
-        }
-        if ($this->path !== null) {
-            $query = $query->path($this->path);
-        }
-        if ($this->slow !== null) {
-            $query = $query->slowerThan($this->slow + 0);
         }
         if ($this->search !== null) {
             $query = $query->search($this->search);
@@ -133,9 +114,6 @@ final class LogFilter
             'from' => $this->from,
             'to' => $this->to,
             'level' => $this->levels,
-            'status' => $this->status,
-            'path' => $this->path,
-            'slow' => $this->slow,
             'q' => $this->search,
             'view' => $this->grouped ? 'groups' : null,
         ], static fn (mixed $value): bool => $value !== null && $value !== []);

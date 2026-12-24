@@ -96,7 +96,7 @@ return [
             ],
         ],
 
-        // nginx's access log: remove the // where this application can read it. It is off because the
+        // nginx's access log, for reports; the log pages do not list it. Remove the // where this application can read it. It is off because the
         // directory is not the application's, and astrolab:doctor fails on a source it cannot read.
         // 'nginx' => [
         //     'kind' => 'logs',
@@ -113,7 +113,7 @@ return [
         //     ],
         // ],
 
-        // nginx's error log: why a request failed. The log pages show its lines beside a 502.
+        // nginx's error log: why a request failed.
         // 'nginx_error' => [
         //     'kind' => 'logs',
         //     'parser' => 'nginx_error',

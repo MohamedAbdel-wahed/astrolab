@@ -143,13 +143,20 @@ If you did, replace it yourself with the one in the package's [`config/astrolab.
 
 ### Logs pages
 
-`/astrolab/logs` reads your Laravel, JSON and nginx logs:
+`/astrolab/logs` reads your Laravel and JSON logs, and nginx's error log:
 
 - The newest entries first, with "Older entries" to go back.
-- Filter by time, level and text; for nginx by status, path and how slow.
-- A chart of the whole range. Click a column to see that hour or day.
+- Filter by time, level and text, or open one of the last 7 days. A chart shows the whole range.
 - "Repeated" puts entries that differ only in numbers, ids and quoted text into one row, with a count.
-- Click an entry for its message, details, exception and stack trace.
+- Click an entry for its message, details, exception and stack trace, and for what every log said
+  in the minutes before it.
+
+The first page of the dashboard shows each problem once, with its count and its place in your code.
+
+nginx's error log says why a request failed before it reached Laravel, such as a 502. To read it,
+remove the `//` before `nginx_error` in `config/astrolab.php`, set `timezone` to the server's, let the
+application's user read the file (often the group `adm`), and run
+`php artisan astrolab:install --engine-config`. nginx's access log is for reports; these pages do not list it.
 
 The pages work without JavaScript. With it, the first page updates itself every 10 seconds.
 

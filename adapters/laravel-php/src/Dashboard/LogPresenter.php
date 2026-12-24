@@ -13,16 +13,15 @@ use Carbon\CarbonImmutable;
  */
 final class LogPresenter
 {
-    /** What a status usually means, for somebody who has only the access log. */
+    /** What nginx's own words usually mean. The first that is in the message counts. */
     private const MEANINGS = [
-        500 => 'The application failed while it answered. Laravel usually logs the exception.',
-        502 => 'nginx got no valid answer from PHP. PHP may have been stopped, restarting or crashed.',
-        503 => 'The application was not available. It may have been in maintenance mode or overloaded.',
-        504 => 'PHP took longer to answer than nginx waits.',
-        499 => 'The visitor left before the answer was ready.',
-        429 => 'Too many requests from one visitor in a short time.',
-        419 => 'The form or the session had expired.',
-        413 => 'The upload was larger than nginx accepts.',
+        'Connection refused' => 'Nothing was listening where nginx sends requests. PHP was probably stopped or restarting.',
+        'prematurely closed connection' => 'PHP stopped before it had answered. It may have crashed, run out of memory or been restarted.',
+        'Connection reset by peer' => 'PHP stopped before it had answered. It may have crashed, run out of memory or been restarted.',
+        'timed out' => 'PHP took longer to answer than nginx waits.',
+        'too large body' => 'The upload was larger than nginx accepts (client_max_body_size).',
+        'too big header' => 'The headers of the answer, cookies among them, were larger than nginx accepts from PHP.',
+        'no live upstreams' => 'nginx had stopped sending requests to PHP because the ones before had failed.',
     ];
 
     /** @return array<string, mixed> */
@@ -51,7 +50,7 @@ final class LogPresenter
      * @param  array<string, mixed>  $entry
      * @return array<string, mixed>
      */
-    public function entry(array $entry, bool $nginx, string $timezone): array
+    public function entry(array $entry, bool $nginxErrors, string $timezone): array
     {
         $head = [
             'at' => is_string($entry['ts'] ?? null) ? $entry['ts'] : null,
@@ -61,17 +60,6 @@ final class LogPresenter
             'slot' => $this->slot($entry),
         ];
 
-        if ($nginx) {
-            $fields = $this->request($entry, ['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'protocol' => 'Protocol', 'status' => 'Status', 'bytes' => 'Bytes', 'seconds' => 'Seconds', 'ip' => 'Address', 'user' => 'User', 'referer' => 'Referrer', 'user_agent' => 'User agent']);
-
-            return $head + [
-                'message' => $this->text($entry),
-                'fields' => $fields,
-                'meaning' => self::MEANINGS[(int) ($entry['status'] ?? 0)] ?? null,
-                'moment' => $this->moment($entry),
-            ];
-        }
-
         // nginx's error log names the request; an application's log has none of these.
         $fields = $this->request($entry, ['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'upstream' => 'Sent on to', 'ip' => 'Address', 'host' => 'Host', 'server' => 'Server', 'referer' => 'Referrer']);
         $exception = is_array($entry['exception'] ?? null) ? $entry['exception'] : [];
@@ -80,6 +68,7 @@ final class LogPresenter
 
         return $head + [
             'message' => $this->text($entry),
+            'meaning' => $nginxErrors ? $this->meaning($entry) : null,
             'fields' => $fields,
             'channel' => isset($entry['channel']) ? (string) $entry['channel'] : '',
             'exception' => $exception === [] ? null : [
@@ -171,26 +160,17 @@ final class LogPresenter
         return $answer->entries->map(fn (array $entry): array => $this->row($entry, $source, null, $timezone))->values()->all();
     }
 
-    /**
-     * While a request that failed was running: nginx writes its line at the end, to the second.
-     *
-     * @param  array<string, mixed>  $entry
-     * @return ?array{from: string, to: string, ip: string, path: string}
-     */
-    private function moment(array $entry): ?array
+    /** @param  array<string, mixed>  $entry */
+    private function meaning(array $entry): ?string
     {
-        if ((int) ($entry['status'] ?? 0) < 500 || ! is_string($entry['ts'] ?? null)) {
-            return null;
+        foreach (self::MEANINGS as $words => $meaning) {
+            // "timed out" of a client is the visitor's connection, not PHP.
+            if (str_contains($this->text($entry), $words) && ($words !== 'timed out' || str_contains($this->text($entry), 'upstream'))) {
+                return $meaning;
+            }
         }
-        try {
-            $end = CarbonImmutable::parse($entry['ts'])->utc();
-        } catch (\Carbon\Exceptions\InvalidFormatException) {
-            return null;
-        }
-        $took = min(3600, max(0, (int) ceil((float) ($entry['seconds'] ?? 0))));
 
-        return ['from' => $end->subSeconds($took + 2)->format('Y-m-d\TH:i:s\Z'), 'to' => $end->addSeconds(3)->format('Y-m-d\TH:i:s\Z'),
-            'ip' => is_string($entry['ip'] ?? null) ? $entry['ip'] : '', 'path' => is_string($entry['path'] ?? null) ? $entry['path'] : ''];
+        return null;
     }
 
     /**
@@ -232,9 +212,6 @@ final class LogPresenter
     {
         $id = isset($entry['id']) && is_scalar($entry['id']) ? (string) $entry['id'] : '';
         $details = [];
-        if (isset($entry['seconds'])) {
-            $details[] = Format::number((float) $entry['seconds']).' s';
-        }
         if (isset($entry['message'], $entry['method'], $entry['path'])) {
             $details[] = $entry['method'].' '.$entry['path'];
         }
@@ -258,25 +235,15 @@ final class LogPresenter
         ];
     }
 
-    /** @param  array<string, mixed>  $entry  An access log's status stands where a level does. */
+    /** @param  array<string, mixed>  $entry */
     private function level(array $entry): string
     {
-        $level = $entry['level'] ?? $entry['status'] ?? '';
-
-        return is_scalar($level) ? (string) $level : '';
+        return is_scalar($entry['level'] ?? null) ? (string) $entry['level'] : '';
     }
 
     /** @param  array<string, mixed>  $entry */
     private function tone(array $entry): string
     {
-        if (isset($entry['status'])) {
-            return match (true) {
-                (int) $entry['status'] >= 500 => 'bad',
-                (int) $entry['status'] >= 400 => 'warn',
-                default => '',
-            };
-        }
-
         return match (strtolower($this->level($entry))) {
             'error', 'critical', 'alert', 'emergency' => 'bad',
             'warning' => 'warn',
@@ -284,22 +251,16 @@ final class LogPresenter
         };
     }
 
-    /** @param  array<string, mixed>  $entry  Its colour, the one its level or status has in the chart. */
+    /** @param  array<string, mixed>  $entry  Its colour, the one its level has in the chart. */
     private function slot(array $entry): string
     {
-        return isset($entry['status'])
-            ? Logs::STATUS_SLOTS[substr($this->level($entry), 0, 1).'xx'] ?? 'other'
-            : Logs::LEVEL_SLOTS[strtolower($this->level($entry))] ?? 'other';
+        return Logs::LEVEL_SLOTS[strtolower($this->level($entry))] ?? 'other';
     }
 
     /** @param  array<string, mixed>  $entry */
     private function text(array $entry): string
     {
-        if (isset($entry['message'])) {
-            return (string) $entry['message'];
-        }
-
-        return trim(($entry['method'] ?? '').' '.($entry['path'] ?? $entry['endpoint'] ?? ''));
+        return is_scalar($entry['message'] ?? null) ? (string) $entry['message'] : '';
     }
 
     /** @return array<string, mixed>  How far the engine read, and what it could not. */

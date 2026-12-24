@@ -33,9 +33,9 @@ function logEntry(array $with = []): array
     return $with + ['id' => '81-4096', 'ts' => '2026-12-24T09:00:05Z', 'level' => 'ERROR', 'channel' => 'production', 'message' => 'Payment failed', 'truncated' => false];
 }
 
-function nginxEntry(array $with = []): array
+function nginxError(array $with = []): array
 {
-    return $with + ['id' => '7-12', 'ts' => '2026-12-24T09:00:05Z', 'method' => 'GET', 'path' => '/orders/9', 'endpoint' => '/orders/:id', 'status' => 502, 'bytes' => 12, 'seconds' => 1.5, 'ip' => '203.0.113.9'];
+    return $with + ['id' => '9-1', 'ts' => '2026-12-24T09:00:04Z', 'level' => 'error', 'channel' => 'nginx', 'message' => 'connect() failed (111: Connection refused) while connecting to upstream', 'truncated' => true, 'method' => 'GET', 'path' => '/orders/9', 'ip' => '203.0.113.9'];
 }
 
 function logAnswer(array $with = []): array
@@ -50,7 +50,7 @@ function logEngine(array|Closure $entries = [], string $day = '2026-12-22T00:00:
         if (isset($payload['spec_version'])) {
             return isset($payload['time']['bucket'])
                 ? ScriptedTransport::result(['bucket' => 'timestamp', 'level' => 'string', 'entries' => 'i64'], [[$day, 'ERROR', 3]])
-                : ScriptedTransport::result(['endpoint' => 'string', 'seconds' => 'f64'], [['/slow', 2.5]]);
+                : throw new LogicException('the log pages rank nothing');
         }
 
         return $entries instanceof Closure ? $entries($payload) : logAnswer($entries);
@@ -69,7 +69,7 @@ function asked(ScriptedTransport $transport): array
 
 function withNginx(): void
 {
-    config(['astrolab.sources.nginx' => ['kind' => 'logs', 'parser' => 'nginx_combined', 'base_dir' => sys_get_temp_dir(), 'glob' => 'access.log*']]);
+    config(['astrolab.sources.nginx_error' => ['kind' => 'logs', 'parser' => 'nginx_error', 'base_dir' => sys_get_temp_dir(), 'glob' => 'error.log*']]);
     app()->forgetInstance(Settings::class);
 }
 
@@ -169,30 +169,28 @@ it('turns the address into the question', function () {
     expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-23T12:00:00Z', 'levels' => ['error', 'warning'], 'search' => 'card', 'limit' => 50]);
 });
 
-it('asks an access log with its own filters, and no other source', function () {
-    withNginx();
-    $transport = logEngine(['entries' => [nginxEntry()], 'parser' => 'nginx']);
-
-    $this->get('/astrolab/logs/nginx?status=5xx&path=/orders&slow=1.5&level[]=error')->assertOk()
-        ->assertSee('GET /orders/9')->assertSee('502')->assertSee('1.5 s')->assertSee('203.0.113.9')->assertSee('Slowest pages');
-    expect(asked($transport)[0])->toEqual(['source' => 'nginx', 'from' => '2026-12-17T12:00:00Z', 'status_min' => 500, 'status_max' => 599, 'path' => '/orders', 'min_seconds' => 1.5, 'limit' => 50]);
-
+it('leaves nginx’s access log out: it lists requests, not problems', function (string $parser) {
+    config(['astrolab.sources.nginx' => ['kind' => 'logs', 'parser' => $parser, 'base_dir' => sys_get_temp_dir(), 'glob' => 'access.log*']]);
+    app()->forgetInstance(Settings::class);
     $transport = logEngine();
-    $this->get('/astrolab/logs/app_log?status=5xx&path=/x&slow=1')->assertOk()->assertDontSee('Slowest pages');
-    expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'limit' => 50]);
-});
+
+    foreach (['/astrolab', '/astrolab/logs', '/astrolab/logs/app_log/81-4096', '/astrolab/health'] as $url) {
+        $this->get($url)->assertDontSee('/astrolab/logs/nginx', false);
+    }
+    $this->get('/astrolab/logs/nginx')->assertNotFound();
+    $this->get('/astrolab/logs/nginx/7-12')->assertNotFound();
+    expect(array_unique(array_column(asked($transport), 'source')))->toBe(['app_log']);
+})->with(['nginx_combined', 'nginx_combined_request_time']);
 
 it('ignores what is not a value', function (string $query) {
-    withNginx();
     $transport = logEngine();
 
     $this->get('/astrolab/logs/app_log?'.$query)->assertOk();
     expect(asked($transport)[0])->toEqual(['source' => 'app_log', 'from' => '2026-12-17T12:00:00Z', 'limit' => 50]);
-    $this->get('/astrolab/logs/nginx?'.$query)->assertOk();
 })->with([
     'range=1y', 'range[]=24h', 'level=%3Cb%3E', 'level[]=a%20b', 'level[][]=x', 'q[]=x', 'q=', 'q=%ff', 'cursor[]=x',
     'from=2026-12-01T00:00:00Z', 'from=yesterday&to=2026-12-02T00:00:00Z', 'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z',
-    'status=9xx&slow=-1&path[]=x', 'slow=abc', 'at=-5', 'view=pie', 'q='.str_repeat('a', 201),
+    'status=5xx&slow=1&path=/x', 'at=-5', 'view=pie', 'q='.str_repeat('a', 201),
 ]);
 
 it('takes a column of the chart as the time, and offers each column as one', function () {
@@ -361,106 +359,45 @@ it('says an exception once and names files from the application', function () {
     expect(substr_count((string) $page->getContent(), 'Order 9 could not be charged'))->toBe(1);
 });
 
-it('shows the fields of a request', function () {
+it('lists nginx’s errors calmly, and says what one means and which request it was', function () {
     withNginx();
-    logEngine(['parser' => 'nginx', 'entries' => [nginxEntry(['target' => '/orders/9?page=2', 'protocol' => 'HTTP/1.1', 'referer' => 'https://shop.example/', 'user_agent' => 'curl/8', 'user' => 'sam'])]]);
+    logEngine(['parser' => 'nginx_error', 'entries' => [nginxError(['upstream' => 'fastcgi://127.0.0.1:9000', 'target' => '/orders/9?page=2', 'endpoint' => '(other)', 'referer' => '-'])]]);
 
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertSeeInOrder(['Target', '/orders/9?page=2', 'HTTP/1.1', 'Referrer', 'User agent', 'curl/8']);
+    $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('<h1>Nginx errors</h1>', false)->assertSee('name="level[]"', false)
+        ->assertSee('GET /orders/9 · 203.0.113.9')->assertSee('class="entries calm"', false);
+    $this->get('/astrolab/logs')->assertOk()->assertSee('class="entries"', false);
+    $this->get('/astrolab/logs/nginx_error/9-1')->assertOk()
+        ->assertSeeInOrder(['connect() failed', 'PHP was probably stopped', 'Request', '/orders/9?page=2', 'Sent on to', 'fastcgi://127.0.0.1:9000', '203.0.113.9'])
+        ->assertDontSee('Endpoint')->assertDontSee('Referrer');
 });
 
-it('explains a request that failed, with what the application logged while it ran', function () {
+it('explains only what it knows, and only in nginx’s own log', function (string $message, ?string $meaning) {
     withNginx();
-    $transport = logEngine(static fn (array $payload): array => $payload['source'] === 'nginx'
-        ? logAnswer(['parser' => 'nginx', 'entries' => [nginxEntry(['endpoint' => '(other)', 'user' => '-', 'referer' => '-'])]])
-        : logAnswer());
+    logEngine(['entries' => [nginxError(['message' => $message])]]);
 
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()
-        ->assertSeeInOrder(['502', 'nginx got no valid answer from PHP', 'What Laravel logged around this moment', 'Payment failed', 'Found by time only', 'add that log under sources'])
-        ->assertDontSee('What nginx says')
-        ->assertSee('/astrolab/logs/app_log/81-4096', false)
-        ->assertDontSee('Endpoint')->assertDontSee('<dt>User</dt>', false)->assertDontSee('Referrer');
+    $page = $this->get('/astrolab/logs/nginx_error/9-1')->assertOk();
+    $meaning === null ? $page->assertDontSee('class="meaning"', false) : $page->assertSee($meaning);
+    $this->get('/astrolab/logs/app_log/9-1')->assertOk()->assertDontSee('class="meaning"', false);
+})->with([
+    ['upstream prematurely closed connection while reading response header from upstream', 'PHP stopped before it had answered'],
+    ['upstream timed out (110: Connection timed out) while reading response header from upstream', 'longer to answer than nginx waits'],
+    ['client timed out (110: Connection timed out) while waiting for request', null],
+    ['client intended to send too large body: 9000000 bytes', 'client_max_body_size'],
+    ['something new', null],
+]);
 
-    // It ended at 09:00:05 after 1.5 seconds.
-    expect(asked($transport)[1])->toEqual(['source' => 'app_log', 'from' => '2026-12-24T09:00:01Z', 'to' => '2026-12-24T09:00:08Z',
-        'levels' => ['warning', 'error', 'critical', 'alert', 'emergency'], 'limit' => 5]);
+it('leaves the other logs out of an entry’s page when they cannot be read', function () {
+    withNginx();
+    logEngine(static fn (array $payload): array => $payload['source'] === 'nginx_error' ? throw new \Astrolab\Exceptions\IoError('x', 'io_error') : logAnswer());
+
+    $this->get('/astrolab/logs/app_log/81-4096')->assertOk()->assertSee('Payment failed')->assertDontSee('What led up to it');
 });
-
-it('shows nginx’s own reason for a request that failed, found by time, address and path', function () {
-    withNginx();
-    config(['astrolab.sources.nginx_error' => ['kind' => 'logs', 'parser' => 'nginx_error', 'base_dir' => sys_get_temp_dir(), 'glob' => 'error.log*']]);
-    app()->forgetInstance(Settings::class);
-    $line = ['id' => '9-1', 'ts' => '2026-12-24T09:00:04Z', 'level' => 'error', 'channel' => 'nginx', 'message' => 'connect() failed (111: Connection refused) while connecting to upstream', 'truncated' => true, 'method' => 'GET', 'path' => '/orders/9', 'ip' => '203.0.113.9'];
-    $script = static fn (array $lines): Closure => static fn (array $payload): array => match ($payload['source']) {
-        'nginx' => logAnswer(['parser' => 'nginx', 'entries' => [nginxEntry()]]),
-        'nginx_error' => logAnswer(['parser' => 'nginx_error', 'entries' => $lines]),
-        default => logAnswer(['entries' => []]),
-    };
-
-    $transport = logEngine($script([$line]));
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()
-        ->assertSeeInOrder(['What nginx says went wrong', 'connect() failed (111: Connection refused)', 'Found by time, address and path', 'What Laravel logged', 'No warnings or errors.'])
-        ->assertSee('/astrolab/logs/nginx_error/9-1', false)->assertDontSee('add that log under sources');
-    $asked = array_values(array_filter(asked($transport), static fn (array $question): bool => $question['source'] === 'nginx_error'));
-    expect($asked)->toHaveCount(1)
-        ->and($asked[0])->toEqual(['source' => 'nginx_error', 'from' => '2026-12-24T09:00:01Z', 'to' => '2026-12-24T09:00:08Z', 'ip' => '203.0.113.9', 'path' => '/orders/9', 'limit' => 5]);
-
-    logEngine($script([]));
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertSee('error log about this request');
-
-    // As a log of its own: levels to choose, and the request on the page of an entry.
-    logEngine($script([$line + ['upstream' => 'fastcgi://127.0.0.1:9000', 'target' => '/orders/9?page=2']]));
-    $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('<h1>Nginx errors</h1>', false)->assertSee('name="level[]"', false)->assertDontSee('name="status"', false)->assertSee('GET /orders/9 · 203.0.113.9')->assertSee('class="entries calm"', false);
-    $this->get('/astrolab/logs/nginx')->assertOk()->assertSee('class="entries"', false);
-    $this->get('/astrolab/logs/nginx_error/9-1')->assertOk()->assertSeeInOrder(['connect() failed', 'Request', '/orders/9?page=2', 'Sent on to', 'fastcgi://127.0.0.1:9000', '203.0.113.9']);
-});
-
-it('asks for no reason where a request did not fail', function () {
-    withNginx();
-    $transport = logEngine(['parser' => 'nginx', 'entries' => [nginxEntry(['status' => 200])]]);
-
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertDontSee('What Laravel logged');
-    foreach (array_slice(asked($transport), 1) as $question) {
-        expect($question)->not->toHaveKey('levels');
-    }
-});
-
-it('says when the application logged nothing, and when its log cannot be read', function () {
-    withNginx();
-    $nginx = logAnswer(['parser' => 'nginx', 'entries' => [nginxEntry()]]);
-    logEngine(static fn (array $payload): array => $payload['source'] === 'nginx' ? $nginx : logAnswer(['entries' => []]));
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertSee('No warnings or errors.');
-
-    logEngine(static fn (array $payload): array => $payload['source'] === 'nginx' ? $nginx : throw new \Astrolab\Exceptions\IoError('x', 'io_error'));
-    $this->get('/astrolab/logs/nginx/7-12')->assertOk()->assertSee('/orders/9')->assertSee('The engine cannot read this data');
-});
-
-it('counts requests by the class of their status', function (array $queryable, bool $classes) {
-    withNginx();
-    config(['astrolab.sources.nginx.queryable' => $queryable]);
-    app()->forgetInstance(Settings::class);
-    $day = '2026-12-22T00:00:00Z';
-    $transport = new ScriptedTransport(static fn (array $payload): array => match (true) {
-        ! isset($payload['spec_version']) => logAnswer(['parser' => 'nginx', 'entries' => [nginxEntry()]]),
-        isset($payload['query']['group_by']) && isset($payload['time']['bucket']) => ScriptedTransport::result(['bucket' => 'timestamp', 'status' => 'i64', 'requests' => 'i64'], [[$day, 200, 1500], [$day, 502, 3], [$day, 504, 4]]),
-        isset($payload['time']['bucket']) => ScriptedTransport::result(['bucket' => 'timestamp', 'requests' => 'i64'], [[$day, 9]]),
-        default => ScriptedTransport::result(['endpoint' => 'string', 'seconds' => 'f64'], [['/slow', 2.5]]),
-    });
-    app()->instance(Transport::class, $transport);
-    app()->forgetInstance('astrolab');
-
-    $page = (string) $this->get('/astrolab/logs/nginx')->assertOk()->getContent();
-    preg_match('/data-chart="([^"]+)"/', $page, $found);
-    $series = json_decode(html_entity_decode($found[1], ENT_QUOTES), true)['series'];
-    expect(array_column($series, 'name'))->toBe($classes ? ['5xx', '2xx'] : ['Requests'])
-        ->and(str_contains($page, '<b data-count="5xx">7</b>'))->toBe($classes)
-        ->and(str_contains($page, '<b data-count="2xx">1,500</b>'))->toBe($classes);
-})->with(['every field' => [[], true], 'status hidden' => [['time_local', 'method', 'path', 'endpoint', 'request_time'], false]]);
 
 it('names its own logs plainly, says which files they are, and lists them in the menu', function () {
     withNginx();
     logEngine();
 
-    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx requests'])->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log</code>', false);
+    $this->get('/astrolab/logs')->assertOk()->assertSeeInOrder(['Laravel log', 'Nginx errors'])->assertSee('<h1>Laravel log</h1>', false)->assertSee('/laravel*.log</code>', false);
 });
 
 it('puts each problem once on the first page, the worst first, and none where the log pages are off', function () {
@@ -507,15 +444,15 @@ it('puts what every log said around an entry in order, the entry itself marked',
 
         return match (true) {
             ($payload['mode'] ?? '') === 'entry' => logAnswer(['entries' => [logEntry()]]),
-            $payload['source'] === 'nginx' => logAnswer(['parser' => 'nginx', 'entries' => $later ? [nginxEntry(['id' => '7-13', 'ts' => '2026-12-24T09:00:07Z'])] : [nginxEntry(['status' => 200, 'path' => '/cart', 'ts' => '2026-12-24T08:59:00Z'])]]),
+            $payload['source'] === 'nginx_error' => logAnswer(['parser' => 'nginx_error', 'entries' => $later ? [nginxError(['id' => '7-13', 'message' => 'PHP went away', 'ts' => '2026-12-24T09:00:07Z'])] : [nginxError(['message' => 'PHP was slow', 'ts' => '2026-12-24T08:59:00Z'])]]),
             // Newest first, as the engine answers; two of them in one second.
             default => logAnswer(['entries' => $later ? [] : [logEntry(), logEntry(['id' => '81-2', 'message' => 'Card checked', 'ts' => '2026-12-24T09:00:05Z']), logEntry(['id' => '81-1', 'message' => 'Order made', 'ts' => '2026-12-24T09:00:01Z'])]]),
         };
     });
 
     $page = (string) $this->get('/astrolab/logs/app_log/81-4096')->assertOk()
-        ->assertSeeInOrder(['What led up to it', 'GET /cart', 'Order made', 'Card checked', '<b>Payment failed</b>', 'GET /orders/9'], false)
-        ->assertSee('/astrolab/logs/nginx/7-13', false)->getContent();
+        ->assertSeeInOrder(['What led up to it', 'PHP was slow', 'Order made', 'Card checked', '<b>Payment failed</b>', 'PHP went away'], false)
+        ->assertSee('/astrolab/logs/nginx_error/7-13', false)->getContent();
     expect(substr_count($page, 'aria-current="true"'))->toBe(1);
 });
 
@@ -525,22 +462,22 @@ it('has the pages in the menu, with each log under Logs, and the filters above t
     $menu = static fn (string $url): string => (string) strstr((string) strstr((string) test()->get($url)->assertOk()->getContent(), '<nav id="pages"'), '</nav>', true);
 
     // On every page, without a log marked where none is open.
-    expect($menu('/astrolab/health'))->toContain('Overview', 'Reports', '/astrolab/logs/app_log"', '/astrolab/logs/nginx"')
+    expect($menu('/astrolab/health'))->toContain('Overview', 'Reports', '/astrolab/logs/app_log"', '/astrolab/logs/nginx_error"')
         ->and(substr_count($menu('/astrolab/health'), 'aria-current="page"'))->toBe(1);
     // The one that is open is marked, not Logs as well, and the next one keeps the time.
-    foreach (['/astrolab/logs/nginx?range=30d', '/astrolab/logs/nginx/7-12'] as $url) {
-        expect($menu($url))->toMatch('~logs/nginx[^>]*aria-current="page"~')
+    foreach (['/astrolab/logs/nginx_error?range=30d', '/astrolab/logs/nginx_error/7-12'] as $url) {
+        expect($menu($url))->toMatch('~logs/nginx_error[^>]*aria-current="page"~')
             ->and(substr_count($menu($url), 'aria-current="page"'))->toBe(1);
     }
-    expect($menu('/astrolab/logs/nginx?range=30d'))->toContain('/astrolab/logs/app_log?range=30d')
-        ->and($menu('/astrolab/logs/nginx?range=x"y'))->toContain('/astrolab/logs/app_log"')
+    expect($menu('/astrolab/logs/nginx_error?range=30d'))->toContain('/astrolab/logs/app_log?range=30d')
+        ->and($menu('/astrolab/logs/nginx_error?range=x"y'))->toContain('/astrolab/logs/app_log"')
         ->and($menu('/astrolab/logs'))->toMatch('~logs/app_log[^>]*aria-current="page"~')
         // No filters in the menu.
         ->and($menu('/astrolab/logs'))->not->toContain('level[]')->not->toContain('Last 24 hours');
     $this->get('/astrolab/logs')->assertSeeInOrder(['Last 24 hours', 'name="q"', 'name="level[]"', 'class="entries"'], false);
 
     // One log needs no list of logs.
-    config(['astrolab.sources.nginx' => null]);
+    config(['astrolab.sources.nginx_error' => null]);
     app()->forgetInstance(Settings::class);
     expect($menu('/astrolab/logs'))->not->toContain('class="under"')->toMatch('~/astrolab/logs"[^>]*aria-current="page"~');
 });
@@ -581,8 +518,8 @@ it('never lets text from a log become HTML', function () {
     }
 
     withNginx();
-    logEngine(['parser' => 'nginx', 'entries' => [nginxEntry(['method' => $evil, 'path' => $evil, 'ip' => $evil, 'target' => $evil, 'referer' => 'javascript:alert(1)', 'user_agent' => $evil])]]);
-    foreach (['/astrolab/logs/nginx?path='.urlencode($evil), '/astrolab/logs/nginx/x'] as $url) {
+    logEngine(['parser' => 'nginx_error', 'entries' => [nginxError(['message' => $evil, 'method' => $evil, 'path' => $evil, 'ip' => $evil, 'target' => $evil, 'referer' => 'javascript:alert(1)', 'upstream' => $evil])]]);
+    foreach (['/astrolab/logs/nginx_error?q='.urlencode($evil), '/astrolab/logs/nginx_error/x'] as $url) {
         expect($this->get($url)->assertOk()->getContent())->not->toContain('<script>alert')->not->toContain('href="javascript:');
     }
 });

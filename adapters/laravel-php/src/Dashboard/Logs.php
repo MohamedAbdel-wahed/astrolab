@@ -10,9 +10,11 @@ use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Query;
 use Astrolab\Support\Settings;
 use Carbon\CarbonImmutable;
-use Closure;
 
-/** What the log pages ask of a configured log source, by what its parser reads. */
+/**
+ * What the log pages ask of a configured log source. nginx's access log is not among them: it lists
+ * requests, nearly all of them fine. Reports can still count it.
+ */
 final class Logs
 {
     private const PAGE = 50;
@@ -24,12 +26,6 @@ final class Logs
         'warning' => 'warning', 'warn' => 'warning',
         'notice' => 'notice', 'info' => 'info', 'debug' => 'debug', 'trace' => 'debug',
     ];
-
-    /** The same for an access log, by the first digit of its status. */
-    public const STATUS_SLOTS = ['5xx' => 'error', '4xx' => 'warning', '3xx' => 'notice', '2xx' => 'info', '1xx' => 'debug'];
-
-    /** Lines of Laravel's log shown beside a failed request, from each source. */
-    private const RELATED = 5;
 
     private const PROBLEMS = ['warning', 'error', 'critical', 'alert', 'emergency'];
 
@@ -56,13 +52,14 @@ final class Logs
     {
         $sources = (array) $this->settings->get('sources', []);
 
-        return array_values(array_filter(array_map('strval', array_keys($sources)), fn (string $name): bool => $this->settings->sourceKind($name) === 'logs'));
+        return array_values(array_filter(array_map('strval', array_keys($sources)), fn (string $name): bool => $this->settings->sourceKind($name) === 'logs'
+            && (! str_starts_with((string) $this->settings->get('sources.'.$name.'.parser'), 'nginx') || $this->nginxErrors($name))));
     }
 
     /** The names the package gives its own sources say little to a reader; others keep theirs. */
     public function label(string $source): string
     {
-        return ['app_log' => 'Laravel log', 'nginx' => 'Nginx requests', 'nginx_error' => 'Nginx errors', 'nginx_errors' => 'Nginx errors'][$source] ?? Format::label($source);
+        return ['app_log' => 'Laravel log', 'nginx_error' => 'Nginx errors', 'nginx_errors' => 'Nginx errors'][$source] ?? Format::label($source);
     }
 
     /** The files of a source, as the configuration names them. */
@@ -73,12 +70,6 @@ final class Logs
         return rtrim($file($this->settings->get('sources.'.$source.'.base_dir')), '/').'/'.$file($this->settings->get('sources.'.$source.'.glob'));
     }
 
-    /** nginx's access log: requests with a status, not entries with a level. */
-    public function nginx(string $source): bool
-    {
-        return str_starts_with((string) $this->settings->get('sources.'.$source.'.parser'), 'nginx') && ! $this->nginxErrors($source);
-    }
-
     public function nginxErrors(string $source): bool
     {
         return $this->settings->get('sources.'.$source.'.parser') === 'nginx_error';
@@ -87,33 +78,19 @@ final class Logs
     /** Whether a question may name a time: a `queryable` list can leave the time out. */
     private function timed(string $source): bool
     {
-        return $this->shows($source, $this->nginx($source) ? 'time_local' : 'ts');
-    }
-
-    private function shows(string $source, string $field): bool
-    {
         $queryable = (array) $this->settings->get('sources.'.$source.'.queryable', []);
 
-        return $queryable === [] || in_array($field, $queryable, true);
+        return $queryable === [] || in_array('ts', $queryable, true);
     }
 
     /** The chart over the whole range: of the filters only time applies, and a column sets it. */
     public function chart(string $source, LogFilter $filter): Panel
     {
-        return Panel::of(function () use ($source, $filter): array {
-            $logs = $this->client->astrolab->logs($source);
-            $nginx = $this->nginx($source);
-            if ($nginx && ! $this->shows($source, 'status')) {
-                return $this->linked($this->present($logs->count('requests')->bucket($filter->range->bucket()), $filter->range), $source, $filter);
-            }
-            $data = $this->present(
-                $logs->count($nginx ? 'requests' : 'entries')->groupBy($nginx ? 'status' : 'level')->bucket($filter->range->bucket()),
-                $filter->range,
-                $nginx ? self::STATUS_SLOTS : self::LEVEL_SLOTS,
-            );
-
-            return $this->linked($nginx ? $this->byClass($data) : $data, $source, $filter);
-        });
+        return Panel::of(fn (): array => $this->linked($this->present(
+            $this->client->astrolab->logs($source)->count('entries')->groupBy('level')->bucket($filter->range->bucket()),
+            $filter->range,
+            self::LEVEL_SLOTS,
+        ), $source, $filter));
     }
 
     /**
@@ -121,70 +98,23 @@ final class Logs
      *
      * @return list<array{name: string, slot: string, count: ?string, on: bool}>
      */
-    public function choices(string $source, LogFilter $filter, Panel $chart): array
+    public function choices(LogFilter $filter, Panel $chart): array
     {
         $counts = [];
         foreach ($chart->data['charts'][0]['data']['series'] ?? [] as $series) {
             $counts[strtolower($series['name'])] = array_sum($series['values']);
         }
-        $nginx = $this->nginx($source);
-        $slots = $nginx ? self::STATUS_SLOTS : self::LEVEL_SLOTS;
-        $chosen = $nginx ? array_filter([$filter->status]) : $filter->levels;
         // What the log has, what is chosen, and the usual ones, so that the row does not jump about.
-        $usual = $nginx ? array_reverse(LogFilter::STATUSES) : ['error', 'warning', 'info', 'debug'];
-        if ($nginx && ! $this->shows($source, 'status')) {
-            return [];
-        }
-        $names = array_unique([...array_map('strval', array_keys($counts)), ...$chosen, ...$usual]);
-        if ($nginx) {
-            $names = array_intersect($names, LogFilter::STATUSES);
-        }
-        $rank = array_flip(array_keys($slots));
+        $names = array_unique([...array_map('strval', array_keys($counts)), ...$filter->levels, 'error', 'warning', 'info', 'debug']);
+        $rank = array_flip(array_keys(self::LEVEL_SLOTS));
         usort($names, static fn (string $a, string $b): int => ($rank[$a] ?? count($rank)) <=> ($rank[$b] ?? count($rank)));
 
         return array_map(static fn (string $name): array => [
             'name' => $name,
-            'slot' => $slots[$name] ?? 'other',
+            'slot' => self::LEVEL_SLOTS[$name] ?? 'other',
             'count' => $chart->status === 'error' ? null : Format::number((int) ($counts[$name] ?? 0)),
-            'on' => in_array($name, $chosen, true),
+            'on' => in_array($name, $filter->levels, true),
         ], $names);
-    }
-
-    /**
-     * One series for each class of status: 502 and 504 are both 5xx.
-     *
-     * @param  array<string, mixed>  $data
-     * @return array<string, mixed>
-     */
-    private function byClass(array $data): array
-    {
-        foreach ($data['charts'] ?? [] as $i => $chart) {
-            $classes = [];
-            foreach ($chart['data']['series'] ?? [] as $series) {
-                $class = preg_match('/^[1-5]\d\d$/D', $series['name']) === 1 ? $series['name'][0].'xx' : 'other';
-                foreach ($series['values'] as $n => $value) {
-                    $classes[$class][$n] = ($classes[$class][$n] ?? 0) + (int) $value;
-                }
-            }
-            krsort($classes);
-            $data['charts'][$i]['data']['series'] = array_map(static fn (string $class, array $values): array => [
-                'name' => $class,
-                'values' => $values,
-                'texts' => array_map(Format::number(...), $values),
-                'slot' => self::STATUS_SLOTS[$class] ?? 'other',
-            ], array_keys($classes), array_values($classes));
-            $data['charts'][$i]['shown'] = $data['charts'][$i]['total'] = count($classes);
-        }
-
-        return $data;
-    }
-
-    /** @return ?Panel  Only an access log has pages to rank. */
-    public function slowest(string $source, LogFilter $filter): ?Panel
-    {
-        return $this->nginx($source)
-            ? Panel::of(fn (): array => $this->present($this->client->astrolab->logs($source)->slowestEndpoints(10), $filter->range))
-            : null;
     }
 
     /** The list, or the groups of what repeats. */
@@ -225,48 +155,7 @@ final class Logs
                 return []; // the engine never made this id
             }
 
-            return $entry === null ? [] : $this->entries->entry($entry, $this->nginx($source), $this->timezone);
-        });
-    }
-
-    /**
-     * Why a request failed: nginx's own error lines about it, and what the application logged while
-     * it ran. The logs share no id, so nginx's go by time, address and path, the application's by
-     * time alone.
-     *
-     * @param  array<string, mixed>  $entry  What LogPresenter made of the request.
-     * @return ?array{nginx: ?Panel, own: ?Panel}  Null: it did not fail.
-     */
-    public function reasons(array $entry): ?array
-    {
-        $moment = $entry['moment'] ?? null;
-        if ($moment === null) {
-            return null;
-        }
-        $during = fn (string $source): EntryQuery => $this->client->astrolab->entries($source)->since($moment['from'])->until($moment['to'])->limit(self::RELATED);
-        // Without both, it would be a guess at another visitor's request.
-        $errors = $moment['ip'] === '' || $moment['path'] === '' ? [] : array_filter($this->sources(), fn (string $source): bool => $this->nginxErrors($source)
-            && $this->timed($source) && $this->shows($source, 'ip') && $this->shows($source, 'path'));
-
-        return [
-            'nginx' => $this->found($errors, static fn (string $source): EntryQuery => $during($source)->ip($moment['ip'])->path($moment['path'])),
-            'own' => $this->found(array_filter($this->own(), fn (string $source): bool => ! $this->nginxErrors($source)), static fn (string $source): EntryQuery => $during($source)->levels(...self::PROBLEMS)),
-        ];
-    }
-
-    /**
-     * @param  array<string>  $sources
-     * @param  Closure(string): EntryQuery  $ask
-     */
-    private function found(array $sources, Closure $ask): ?Panel
-    {
-        return $sources === [] ? null : Panel::of(function () use ($sources, $ask): array {
-            $rows = [];
-            foreach ($sources as $source) {
-                array_push($rows, ...$this->entries->related($ask($source)->get(), $source, $this->timezone));
-            }
-
-            return $rows === [] ? [] : ['entries' => $rows];
+            return $entry === null ? [] : $this->entries->entry($entry, $this->nginxErrors($source), $this->timezone);
         });
     }
 
@@ -392,10 +281,10 @@ final class Logs
         return $days;
     }
 
-    /** @return list<string>  The logs of things that went wrong, not of requests, that can be asked about a time. */
+    /** @return list<string>  The logs that can be asked about a time. */
     private function own(): array
     {
-        return array_slice(array_values(array_filter($this->sources(), fn (string $source): bool => ! $this->nginx($source) && $this->timed($source))), 0, 3);
+        return array_slice(array_values(array_filter($this->sources(), $this->timed(...))), 0, 3);
     }
 
     /**

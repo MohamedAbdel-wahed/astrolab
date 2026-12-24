@@ -26,21 +26,14 @@
                     @endif
                 </x-astrolab::head>
                 <div class="filters">
-                    <label class="search"><span class="hidden">Search</span><x-astrolab::icon name="search" /><input type="search" name="q" value="{{ $filter->search }}" maxlength="200" placeholder="{{ $nginx ? 'Search requests' : 'Search messages and details' }}"></label>
-                    @if ($nginx)
-                        <label class="field">Path contains <input type="text" name="path" value="{{ $filter->path }}" maxlength="512"></label>
-                        <label class="field short">Slower than, seconds <input type="number" name="slow" value="{{ $filter->slow }}" min="0" step="0.001"></label>
-                    @endif
+                    <label class="search"><span class="hidden">Search</span><x-astrolab::icon name="search" /><input type="search" name="q" value="{{ $filter->search }}" maxlength="200" placeholder="Search messages and details"></label>
                     <button type="submit">Search</button>
                 </div>
                 <div class="filters">
                     <fieldset class="choices">
-                        <legend class="hidden">{{ $nginx ? 'Status' : 'Level' }}</legend>
-                        @if ($nginx && $choices !== [])
-                            <label class="choice"><input type="radio" name="status" value="" @checked($filter->status === null)><span>Any status</span></label>
-                        @endif
+                        <legend class="hidden">Level</legend>
                         @foreach ($choices as $choice)
-                            <label class="choice k-{{ $choice['slot'] }}"><input type="{{ $nginx ? 'radio' : 'checkbox' }}" name="{{ $nginx ? 'status' : 'level[]' }}" value="{{ $choice['name'] }}" @checked($choice['on'])><span><i aria-hidden="true"></i>{{ $nginx ? $choice['name'] : ucfirst($choice['name']) }}@if ($choice['count'] !== null) <b data-count="{{ $choice['name'] }}">{{ $choice['count'] }}</b>@endif</span></label>
+                            <label class="choice k-{{ $choice['slot'] }}"><input type="checkbox" name="level[]" value="{{ $choice['name'] }}" @checked($choice['on'])><span><i aria-hidden="true"></i>{{ ucfirst($choice['name']) }}@if ($choice['count'] !== null) <b data-count="{{ $choice['name'] }}">{{ $choice['count'] }}</b>@endif</span></label>
                         @endforeach
                     </fieldset>
                 </div>
@@ -57,7 +50,7 @@
                 @if ($days !== [])
                     <nav class="days" aria-label="Days">
                         @foreach ($days as $day)
-                            <a href="{{ $day['url'] }}" title="{{ $day['total'] }} {{ $nginx ? 'requests' : 'entries' }}" @if ($day['on']) aria-current="true" @endif><b>{{ $day['day'] }}</b> <span>{{ $day['date'] }}</span><small @class(['bad' => $day['problems'] > 0])>{{ \Astrolab\Dashboard\Format::number($day['problems']) }} {{ $nginx ? 'failed' : ($day['problems'] === 1 ? 'error' : 'errors') }}</small></a>
+                            <a href="{{ $day['url'] }}" title="{{ $day['total'] }} entries" @if ($day['on']) aria-current="true" @endif><b>{{ $day['day'] }}</b> <span>{{ $day['date'] }}</span><small @class(['bad' => $day['problems'] > 0])>{{ \Astrolab\Dashboard\Format::number($day['problems']) }} {{ $day['problems'] === 1 ? 'error' : 'errors' }}</small></a>
                         @endforeach
                     </nav>
                 @endif
@@ -65,7 +58,7 @@
                     <details class="fold" data-fold>
                         <summary>Chart</summary>
                 @endif
-                <x-astrolab::panel :panel="$chart" class="histogram" :title="$nginx ? 'Requests by status' : 'Entries by level'">
+                <x-astrolab::panel :panel="$chart" class="histogram" title="Entries by level">
                     <x-astrolab::result :data="$chart->data" quiet />
                 </x-astrolab::panel>
                 @if ($days !== [])
@@ -110,11 +103,6 @@
                     @endif
                 </x-astrolab::panel>
 
-                @if ($slowest)
-                    <x-astrolab::panel :panel="$slowest" title="Slowest pages">
-                        <x-astrolab::result :data="$slowest->data" />
-                    </x-astrolab::panel>
-                @endif
                 <p class="note">Times are in {{ $timezone }}. Secrets are hidden by pattern matching; some may remain.</p>
             </div>
             </div>

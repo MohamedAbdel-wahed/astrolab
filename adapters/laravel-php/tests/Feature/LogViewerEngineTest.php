@@ -64,7 +64,7 @@ it('reads the application\'s own log', function (string $timezone) {
     expect($links((string) $this->get("/astrolab/logs/app_log?from=$since&to=$until")->getContent()))->toHaveCount(50);
 })->with(['UTC', 'Africa/Cairo', 'America/New_York']);
 
-it('finds nginx\'s own reason for a failed request, whatever the zone of the server', function () {
+it('reads nginx\'s errors, whatever the zone of the server, and not its access log', function () {
     $binary = getenv('ASTROLAB_ENGINE_BIN');
     if ($binary === false || ! is_executable($binary)) {
         $this->markTestSkipped('ASTROLAB_ENGINE_BIN does not name an engine binary');
@@ -93,14 +93,13 @@ it('finds nginx\'s own reason for a failed request, whatever the zone of the ser
     file_put_contents($dir.'/logs/access.log', '203.0.113.9 - - ['.$end->format('d/M/Y:H:i:s O').'] "POST /checkout HTTP/1.1" 502 157 "-" "Mozilla/5.0" 2.500'."\n");
     file_put_contents($dir.'/logs/error.log', $line('its own reason', '203.0.113.9', '/checkout').$line('of another visitor', '203.0.113.8', '/checkout').$line('of another page', '203.0.113.9', '/cart'));
 
-    $list = (string) $this->get('/astrolab/logs/nginx')->assertOk()->getContent();
-    expect(preg_match('~href="(/astrolab/logs/nginx/[^"?]+)~', $list, $m))->toBe(1);
-    $page = (string) $this->get($m[1])->assertOk()->getContent();
-    // Only its own among the reasons.
-    $reasons = strstr((string) strstr($page, 'What nginx says went wrong'), 'Found by time, address and path', true);
-    expect($reasons)->toContain('its own reason')->not->toContain('of another');
-
-    $this->get('/astrolab/logs/nginx_error?level[]=error')->assertOk()->assertSee('its own reason')->assertSee('of another visitor')->assertSee('POST /cart');
+    $this->get('/astrolab/logs/nginx')->assertNotFound();
+    // The last two hours, so a zone read wrongly finds nothing.
+    $since = gmdate('Y-m-d\TH:i:s\Z', time() - 7200);
+    $until = gmdate('Y-m-d\TH:i:s\Z', time() + 60);
+    $list = (string) $this->get("/astrolab/logs/nginx_error?level[]=error&from=$since&to=$until")->assertOk()->assertSee('its own reason')->assertSee('of another visitor')->assertSee('POST /cart')->getContent();
+    expect(preg_match_all('~href="(/astrolab/logs/nginx_error/[^"?]+)~', $list, $m))->toBe(3);
+    $this->get($m[1][2])->assertOk()->assertSeeInOrder(['its own reason', 'Request', '/checkout', 'fastcgi://127.0.0.1:9000', '203.0.113.9', 'What led up to it']);
 });
 
 afterEach(fn () => date_default_timezone_set('UTC'));

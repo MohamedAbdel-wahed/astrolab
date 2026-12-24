@@ -154,9 +154,7 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .choice:hover span { background: var(--wash); }
 .choice input:checked + span { background: color-mix(in srgb, var(--k) 17%, var(--surface)); font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 55%, transparent); }
 .choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
-.field { display: grid; flex: 0 1 200px; gap: 3px; color: var(--soft); font-size: 13px; }
-.field.short { flex-basis: 140px; }
-.field input, .search input, .filters button { width: 100%; height: 42px; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+.search input, .filters button { width: 100%; height: 42px; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
 .middle { min-width: 0; padding: 24px 28px 64px; }
 .middle .head { margin-bottom: 16px; }
 .search { position: relative; flex: 1 1 240px; min-width: 0; }
@@ -347,8 +345,6 @@ tbody th { font-weight: 500; }
   .ranges .short { display: inline; }
   .workbench, .workbench.reading { display: block; min-height: 0; }
   .filters button { flex: none; }
-  .field ~ button { flex: 1 0 100%; }
-  .field { flex: 1 1 130px; }
   /* One row, moved sideways, so that the log itself is near the top. */
   .choices { flex: 1 0 100%; flex-wrap: nowrap; margin: 0 -16px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; box-sizing: content-box; }
   .choice { flex: none; }
