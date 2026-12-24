@@ -1988,6 +1988,9 @@ dependencies = [
 name = "laravel-astrolab"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "chrono-tz",
+ "form_urlencoded",
  "laravel-astrolab-core",
  "laravel-astrolab-macros",
  "laravel-rust",

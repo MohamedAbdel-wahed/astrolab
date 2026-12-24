@@ -4,8 +4,12 @@
 all-features = true
 
 [advisories]
-# Only advisories with no patched release belong here; this tree needs none today.
-ignore = []
+# Only advisories with no patched release belong here. Both are the core's own dependencies (see
+# ../../deny.toml); the dashboard uses them for the same times and zones.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained and has no patched release; replacing it needs a design decision" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained and has no patched release; replacing it needs a design decision" },
+]
 
 [licenses]
 allow = [
