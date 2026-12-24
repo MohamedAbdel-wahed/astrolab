@@ -12,6 +12,7 @@
 package astrolabtest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,6 +53,8 @@ type Fake struct {
 	queries  []map[string]any
 	reports  map[string][]astrolab.Row
 	fallback []astrolab.Row
+	logs     []map[string]any
+	asked    []map[string]any
 }
 
 // New installs a [Fake] on the application that client tests, a *laraveltest.Client, and returns
@@ -86,6 +89,39 @@ func (f *Fake) Result(rows ...astrolab.Row) {
 	f.fallback = append([]astrolab.Row{}, rows...)
 }
 
+// LogEntries stubs the entries of every question about a log, newest first. Each is an entry as
+// docs/log-entries.md writes it, such as {"id": "1-0", "level": "ERROR", "message": "boom"}.
+func (f *Fake) LogEntries(entries ...map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logs = append([]map[string]any{}, entries...)
+}
+
+// AskedEntries returns the questions that were asked about log entries.
+func (f *Fake) AskedEntries() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
+// logAnswer is the stubbed entries as the engine writes them.
+func (f *Fake) logAnswer(source any) (map[string]any, error) {
+	if f.logs == nil {
+		return nil, errors.New("astrolabtest: no log entries for this question: stub them with LogEntries")
+	}
+	body, err := json.Marshal(map[string]any{
+		"source": source, "parser": "", "entries": f.logs, "groups": []any{}, "next": nil,
+		"complete": true, "reached": nil, "unreadable_lines": 0,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("astrolabtest: a log entry cannot be written as JSON: %w", err)
+	}
+	var result map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	return result, decoder.Decode(&result)
+}
+
 // Send implements [astrolab.Transport].
 func (f *Fake) Send(op string, payload map[string]any) (*astrolab.Response, error) {
 	f.mu.Lock()
@@ -111,6 +147,12 @@ func (f *Fake) Send(op string, payload map[string]any) (*astrolab.Response, erro
 		}
 		var err error
 		if result, err = encodeResult(rows); err != nil {
+			return nil, err
+		}
+	case "entries":
+		f.asked = append(f.asked, payload)
+		var err error
+		if result, err = f.logAnswer(payload["source"]); err != nil {
 			return nil, err
 		}
 	case "export":

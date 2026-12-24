@@ -55,6 +55,7 @@ type chartView struct {
 	Title        string
 	Shown, Total int
 	Data         *chartData
+	Starts       []string // where each column of Data begins
 	Bars         []bar
 }
 
@@ -64,6 +65,9 @@ type chartData struct {
 	X      []string `json:"x"`
 	When   []string `json:"when"`
 	Series []series `json:"series"`
+	// Where each column leads, and how tall the chart is, on the log pages.
+	Links  []string `json:"links,omitempty"`
+	Height int      `json:"height,omitempty"`
 }
 
 // JSON is Data for the chart's data attribute.
@@ -76,7 +80,12 @@ type series struct {
 	Name   string     `json:"name"`
 	Values []*float64 `json:"values"`
 	Texts  []string   `json:"texts"`
+	// Slot names a colour that means something; without one a series takes its colour in turn.
+	Slot string `json:"slot,omitempty"`
 }
+
+// A slotName is a series name, in lower case, and its colour slot.
+type slotName struct{ name, slot string }
 
 type bar struct {
 	Name, Text, Last, Href string
@@ -111,6 +120,16 @@ type tableView struct {
 	Columns []tableColumn
 	Rows    [][]tableCell
 	Total   int
+	Starts  []string // the bucket of each row
+	Links   []string // where each row leads
+}
+
+// Link is where row i leads, or empty.
+func (t tableView) Link(i int) string {
+	if i < len(t.Links) {
+		return t.Links[i]
+	}
+	return ""
 }
 
 type tableColumn struct {
@@ -129,7 +148,12 @@ type column struct {
 	money                                 bool
 }
 
-type presenter struct{ sources map[string]Source }
+type presenter struct {
+	sources map[string]Source
+	// slots gives series a colour of their own, in the order to list them. A name that is not
+	// there is "other", listed last.
+	slots []slotName
+}
 
 // present runs the query and describes its answer. No rows give nil.
 func (p presenter) present(ctx context.Context, client *Client, q Query) (*presentation, error) {
@@ -165,7 +189,7 @@ func (p presenter) present(ctx context.Context, client *Client, q Query) (*prese
 		view.retention(result.Rows, zone)
 	case "aggregate":
 		if bucket != "" && bucket != "none" && slices.ContainsFunc(columns, func(c column) bool { return c.name == "bucket" }) {
-			view.Charts = overTime(result, columns, bucket, zone)
+			view.Charts = overTime(result, columns, bucket, zone, p.slots)
 		} else {
 			view.summary(result.Rows, columns)
 		}
@@ -298,7 +322,7 @@ func joined(row Row, columns []column, bucket string, zone *time.Location) strin
 }
 
 // overTime is one chart for each measure: two measures never share an axis.
-func overTime(result *Result, columns []column, bucket string, zone *time.Location) []chartView {
+func overTime(result *Result, columns []column, bucket string, zone *time.Location, slots []slotName) []chartView {
 	var present []string
 	for _, row := range result.Rows {
 		present = append(present, text(row["bucket"]))
@@ -350,7 +374,32 @@ func overTime(result *Result, columns []column, bucket string, zone *time.Locati
 		}
 		slices.SortStableFunc(all, func(a, b series) int { return cmp.Compare(sum(b.Values), sum(a.Values)) })
 
-		data := &chartData{Type: "lines", X: []string{}, When: []string{}, Series: all[:min(len(all), maxSeries)]}
+		// Series with colours of their own keep one order, and none is left out: the rare one is
+		// often the one that matters.
+		most := maxSeries
+		if len(slots) > 0 {
+			rank := func(one series) int {
+				name := strings.ToLower(one.Name)
+				if i := slices.IndexFunc(slots, func(s slotName) bool { return s.name == name }); i >= 0 {
+					return i
+				}
+				return len(slots)
+			}
+			slices.SortStableFunc(all, func(a, b series) int { return cmp.Compare(rank(a), rank(b)) })
+			for i := range all {
+				all[i].Slot = "other"
+				if at := rank(all[i]); at < len(slots) {
+					all[i].Slot = slots[at].slot
+				}
+			}
+			most = len(all)
+		}
+
+		var starts []string
+		for _, at := range points {
+			starts = append(starts, at.UTC().Format(time.RFC3339))
+		}
+		data := &chartData{Type: "lines", X: []string{}, When: []string{}, Series: all[:min(len(all), most)]}
 		if len(all) == 1 && additive {
 			data.Type = "columns"
 		}
@@ -362,7 +411,7 @@ func overTime(result *Result, columns []column, bucket string, zone *time.Locati
 		if c.money {
 			title += " (" + c.currency + ")"
 		}
-		charts = append(charts, chartView{Title: title, Shown: len(data.Series), Total: len(all), Data: data})
+		charts = append(charts, chartView{Title: title, Shown: len(data.Series), Total: len(all), Data: data, Starts: starts})
 	}
 	return charts
 }
@@ -504,6 +553,7 @@ func table(rows []Row, columns []column, bucket string, zone *time.Location) tab
 			cells[i] = tableCell{cellText(row[c.name], c, bucket, zone), c.role == "measure"}
 		}
 		view.Rows = append(view.Rows, cells)
+		view.Starts = append(view.Starts, text(row["bucket"]))
 	}
 	return view
 }

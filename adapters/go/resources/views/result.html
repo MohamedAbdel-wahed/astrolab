@@ -72,8 +72,8 @@
                 {{range .Table.Columns}}<th scope="col"{{if .Number}} class="number"{{end}}>{{.Label}}</th>{{end}}
             </tr></thead>
             <tbody>
-                {{range .Table.Rows}}
-                    <tr>{{range .}}<td{{if .Number}} class="number"{{end}}>{{.Text}}</td>{{end}}</tr>
+                {{range $r, $row := .Table.Rows}}
+                    <tr>{{range $i, $cell := $row}}<td{{if $cell.Number}} class="number"{{end}}>{{if and (eq $i 0) ($.Table.Link $r)}}<a href="{{$.Table.Link $r}}">{{$cell.Text}}</a>{{else}}{{$cell.Text}}{{end}}</td>{{end}}</tr>
                 {{end}}
             </tbody>
         </table>

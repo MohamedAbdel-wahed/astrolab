@@ -125,3 +125,25 @@ func TestAQueryWithoutAStubFailsAndAnyResultAnswersTheRest(t *testing.T) {
 		t.Fatalf("got %v %v", result, err)
 	}
 }
+
+func TestTheFakeStubsLogEntries(t *testing.T) {
+	client := newApp(t)
+	fake := astrolabtest.New(t, client)
+	ask := func() (*astrolab.LogEntries, error) {
+		return astrolab.From(client.Context()).Entries(client.Context(), astrolab.EntriesRequest{Source: "app_log", Levels: []string{"error"}})
+	}
+	if _, err := ask(); err == nil || !strings.Contains(err.Error(), "LogEntries") {
+		t.Fatalf("an unstubbed question: %v", err)
+	}
+	fake.LogEntries(map[string]any{"id": "1-0", "message": "boom", "status": 500})
+	answer, err := ask()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(answer.Entries) != 1 || answer.Entries[0]["message"] != "boom" || !answer.Complete || answer.Source != "app_log" {
+		t.Errorf("answer %+v", answer)
+	}
+	if asked := fake.AskedEntries(); len(asked) != 2 || asked[1]["source"] != "app_log" {
+		t.Errorf("asked %v", asked)
+	}
+}

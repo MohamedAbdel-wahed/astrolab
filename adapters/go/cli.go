@@ -157,6 +157,12 @@ func (t *CLITransport) commandFor(op string, payload map[string]any) ([]string, 
 			return nil, "", &ProtocolError{Message: "cannot encode the spec as JSON: " + err.Error()}
 		}
 		args, stdin = []string{"query", "--format", "json"}, string(body)
+	case "entries":
+		body, err := encodeJSON(payload)
+		if err != nil {
+			return nil, "", &ProtocolError{Message: "cannot encode the question as JSON: " + err.Error()}
+		}
+		args, stdin = []string{op}, string(body)
 	case "ingest":
 		lines, err := ndjson(payload)
 		if err != nil {

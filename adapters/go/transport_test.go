@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 func fakeEngine() {
 	args := os.Args[1:]
 	stdin := ""
-	if len(args) > 0 && (args[0] == "query" || args[0] == "ingest") {
+	if len(args) > 0 && (args[0] == "query" || args[0] == "ingest" || args[0] == "entries") {
 		raw, _ := io.ReadAll(os.Stdin)
 		stdin = string(raw)
 	}

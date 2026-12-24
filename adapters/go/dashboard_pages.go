@@ -133,6 +133,10 @@ func explain(code string) (string, string) {
 		return "There is too much data for this", "Choose a shorter range, or raise the limit in the package's settings."
 	case CodeFirstSeenUnavailable:
 		return "Retention needs compacted data", "Run laravel astrolab:compact, then open this page again."
+	case CodeNewerEngineRequired:
+		return "This needs a newer engine", "Update the engine binary, and restart laravel astrolab:daemon if it runs. laravel astrolab:doctor shows the version in use."
+	case CodeFieldNotAllowed:
+		return "This source does not let that field out", "Its Queryable list in the package's settings leaves it out. Clear that filter."
 	case CodeTooBusy:
 		return "The engine is busy", "Wait a moment and reload."
 	}
@@ -202,7 +206,7 @@ func (d *dashboard) overview(r *web.Request) *web.Response {
 		return &totals{formatInt(count), formatInt(users)}, nil
 	})
 	data.Activity = panelOf(d, func() (*presentation, error) {
-		return presenter{d.settings.Sources}.present(r, d.quiet, chosen.apply(events().Count("events").Bucket(chosen.bucket())))
+		return presenter{sources: d.settings.Sources}.present(r, d.quiet, chosen.apply(events().Count("events").Bucket(chosen.bucket())))
 	})
 	data.Common = panelOf(d, func() (*barList, error) {
 		return d.common(r, chosen, events())
@@ -323,7 +327,7 @@ func (d *dashboard) report(r *web.Request) *web.Response {
 	heading := cmp.Or(label(name), name)
 	data := reportPage{page: d.page(heading, "Reports"), Heading: heading, Back: d.url("/reports"), Ranges: ranges(chosen, nil)}
 	data.Panel = panelOf(d, func() (*presentation, error) {
-		view, err := presenter{d.settings.Sources}.present(r, d.quiet, chosen.apply(q))
+		view, err := presenter{sources: d.settings.Sources}.present(r, d.quiet, chosen.apply(q))
 		if view != nil {
 			data.Timezone, view.Open = view.Timezone, true
 		}

@@ -118,6 +118,11 @@ func (d *dashboard) routes(route *routing.Router) {
 	route.Get("/", d.overview).Name("overview")
 	route.Get("/reports", d.reports).Name("reports.index")
 	route.Get("/reports/{report}", d.report).Name("reports.show")
+	if d.settings.LogsEnabled {
+		route.Get("/logs", d.logs).Name("logs")
+		route.Get("/logs/{source}", d.logs).Name("logs.source")
+		route.Get("/logs/{source}/{id}", d.entry).Name("logs.entry")
+	}
 	route.Get("/health", d.checks).Name("health")
 	route.Get("/assets/{file}", d.asset).Name("asset")
 }
@@ -192,11 +197,11 @@ func (d *dashboard) page(title, current string) page {
 }
 
 func (d *dashboard) links() []navLink {
-	return []navLink{
-		{Label: "Overview", Href: d.url("")},
-		{Label: "Reports", Href: d.url("/reports")},
-		{Label: "Health", Href: d.url("/health")},
+	links := []navLink{{Label: "Overview", Href: d.url("")}, {Label: "Reports", Href: d.url("/reports")}}
+	if d.settings.LogsEnabled {
+		links = append(links, navLink{Label: "Logs", Href: d.url("/logs")})
 	}
+	return append(links, navLink{Label: "Health", Href: d.url("/health")})
 }
 
 // url is an address under the pages, without a host.
