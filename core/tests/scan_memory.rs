@@ -33,6 +33,11 @@ fn status(field: &str) -> u64 {
         * 1024
 }
 
+/// Stacks, allocator arenas and the decoder's scratch are not the query's.
+fn far_more_than_charged(held: u64, charged: u64) -> bool {
+    held > charged + 48
+}
+
 /// Parts of long rows, every one of which reaches the analysis.
 fn store(root: &Path) {
     let mut seed = 1_u64;
@@ -81,9 +86,14 @@ fn report(config: &Config, wire: &Value, workers: usize, rows: u64) {
     println!("HELD {held} CHARGED {charged}");
 }
 
-/// Runs `test` in a process of its own for each number of threads, and returns those in which far
-/// more was held than charged.
-fn children(test: &str, variable: &str, root: &Path) -> Vec<(usize, u64, u64)> {
+/// Runs `test` in a process of its own for each number of threads, and returns those for which
+/// `too_much` says of the megabytes held and charged that it was.
+fn children(
+    test: &str,
+    variable: &str,
+    root: &Path,
+    too_much: fn(u64, u64) -> bool,
+) -> Vec<(usize, u64, u64)> {
     let mut failures = Vec::new();
     for workers in [1, 2, 4] {
         let out = Command::new(std::env::current_exe().unwrap())
@@ -105,8 +115,7 @@ fn children(test: &str, variable: &str, root: &Path) -> Vec<(usize, u64, u64)> {
             held >> 20,
             charged >> 20
         );
-        // Stacks, allocator arenas and the decoder's scratch are not the query's.
-        if held > charged + (48 << 20) {
+        if too_much(held >> 20, charged >> 20) {
             failures.push((workers, held >> 20, charged >> 20));
         }
     }
@@ -132,7 +141,12 @@ fn a_scan_charges_what_it_holds() {
     let dir = std::env::temp_dir().join(format!("astrolab-memory-{}", std::process::id()));
     let root = dir.join("root");
     store(&root);
-    let failures = children("a_scan_charges_what_it_holds", CHILD, &root);
+    let failures = children(
+        "a_scan_charges_what_it_holds",
+        CHILD,
+        &root,
+        far_more_than_charged,
+    );
     fs::remove_dir_all(dir).unwrap();
     assert!(
         failures.is_empty(),
@@ -220,10 +234,65 @@ fn long_lines_ahead_of_the_query_are_charged() {
         "long_lines_ahead_of_the_query_are_charged",
         CHILD_LONG,
         &dir,
+        far_more_than_charged,
     );
     fs::remove_dir_all(dir).unwrap();
     assert!(
         failures.is_empty(),
         "held far more than charged: {failures:?}"
+    );
+}
+
+/// A task's rows are handed on in pieces: a part of many rows is never all held as records at
+/// once. What it is charged is no guide here: a part is reserved for generously before it is read.
+#[test]
+fn a_part_of_many_rows_is_taken_piece_by_piece() {
+    const CHILD_WIDE: &str = "ASTROLAB_MEMORY_WIDE";
+    const WIDE: u64 = 200_000;
+    let fields = || (0..8).map(|i| format!("f{i}"));
+    if let Ok(case) = std::env::var(CHILD_WIDE) {
+        let (workers, root) = case.split_once(' ').unwrap();
+        let filters: Vec<Value> = fields()
+            .map(|field| json!({"field":field,"op":"ne","value":""}))
+            .collect();
+        let wire = json!({"spec_version":"1.0","source":{"kind":"events"},
+            "time":{"from":"2026-03-01T00:00:00Z","to":"2026-04-01T00:00:00Z"},
+            "query":{"kind":"aggregate","select":[{"fn":"count","as":"n"}],
+                "filter":{"all":filters}}});
+        report(
+            &config(Path::new(root)),
+            &wire,
+            workers.parse().unwrap(),
+            WIDE,
+        );
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("astrolab-wide-{}", std::process::id()));
+    let path = dir.join("events/raw/dt=2026-03-01/events-a.ndjson");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let props: String = fields()
+        .map(|field| format!(r#","{field}":"abcdefgh""#))
+        .collect();
+    let mut text = String::new();
+    for i in 0..WIDE {
+        writeln!(
+            text,
+            r#"{{"ts":"2026-03-01T00:00:00Z","event":"x","writer_id":"a","ingest_seq":{i}{props}}}"#
+        )
+        .unwrap();
+    }
+    fs::write(path, text).unwrap();
+    run::run(&config(&dir), &CancellationToken::default()).unwrap();
+    // Pieces of rows come to about 25 MB here, all of the rows at once to well over 100 MB.
+    let failures = children(
+        "a_part_of_many_rows_is_taken_piece_by_piece",
+        CHILD_WIDE,
+        &dir,
+        |held, _| held > 80,
+    );
+    fs::remove_dir_all(dir).unwrap();
+    assert!(
+        failures.is_empty(),
+        "held the rows all at once: {failures:?}"
     );
 }
