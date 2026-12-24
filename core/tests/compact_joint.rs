@@ -96,15 +96,17 @@ fn compact_failing(store: &Store, part_rows: usize, fail: usize) -> bool {
     reached
 }
 
-/// What prune does: removes the raw files the manifest has consumed to their last byte.
+/// What prune does: removes the raw files the manifest has consumed to their last byte. The content
+/// decides, not the length: a file made anew after a prune can be as long as the one removed.
 fn prune(store: &Store) -> usize {
     let manifest = store.manifest();
     let mut removed = 0;
     for (dt, writer, path) in store.raw_files() {
-        let length = fs::metadata(&path).unwrap().len();
+        let mut file = fs::File::open(&path).unwrap();
+        let length = file.metadata().unwrap().len();
         if manifest
             .checkpoint(&writer, &dt)
-            .is_some_and(|c| c.offset == length)
+            .is_some_and(|c| c.offset == length && c.matches(&mut file).unwrap())
         {
             fs::remove_file(path).unwrap();
             removed += 1;
@@ -320,6 +322,41 @@ fn any_op() -> impl Strategy<Value = Op> {
     ]
 }
 
+/// A case the random test below met once in many runs: after a prune, a writer's new file is as long
+/// as the one that was removed, and has never been compacted.
+#[test]
+fn a_new_file_as_long_as_the_pruned_one_is_kept() {
+    let pair = Pair::new(&|_| {});
+    let event = batch(0, 1);
+    pair.ingest(WRITERS[0], &event);
+    run(&pair.real.config, &CancellationToken::default()).unwrap();
+    assert_eq!(prune(&pair.real), 1);
+    pair.ingest(WRITERS[0], &event);
+    assert_eq!(prune(&pair.real), 0);
+    pair.check("a new file of the same length");
+}
+
+/// The bytes of a pruned file, put back, are the events already counted, and not new ones.
+#[test]
+fn a_pruned_file_that_is_restored_is_not_counted_twice() {
+    let pair = Pair::new(&|_| {});
+    pair.ingest(WRITERS[0], &batch(0, 5));
+    let files: Vec<_> = pair
+        .real
+        .raw_files()
+        .into_iter()
+        .map(|(_, _, path)| (fs::read(&path).unwrap(), path))
+        .collect();
+    run(&pair.real.config, &CancellationToken::default()).unwrap();
+    assert_eq!(prune(&pair.real), files.len());
+    for (bytes, path) in &files {
+        fs::write(path, bytes).unwrap();
+    }
+    pair.check("restored");
+    run(&pair.real.config, &CancellationToken::default()).unwrap();
+    pair.check("restored and compacted");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
@@ -332,6 +369,13 @@ proptest! {
             match op {
                 Op::Append(lines, torn) => {
                     for (day, writer, text) in lines {
+                        // A file that is not there starts with a line of its own: one that repeats a
+                        // pruned file is that file restored, see the test above. Ingest cannot repeat
+                        // one, for `ingest_seq` is never used twice.
+                        let dt = format!("2026-01-{day:02}");
+                        if !pair.real.raw(&dt, WRITERS[*writer]).exists() {
+                            pair.append(&dt, WRITERS[*writer], &format!("[\"op {i}\"]\n"));
+                        }
                         pair.append(&format!("2026-01-{day:02}"), WRITERS[*writer], &format!("{text}\n"));
                     }
                     if *torn {
