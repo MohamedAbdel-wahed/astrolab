@@ -13,6 +13,18 @@ use Carbon\CarbonImmutable;
  */
 final class LogPresenter
 {
+    /** What a status usually means, for somebody who has only the access log. */
+    private const MEANINGS = [
+        500 => 'The application failed while it answered. Laravel usually logs the exception.',
+        502 => 'nginx got no valid answer from PHP. PHP may have been stopped, restarting or crashed.',
+        503 => 'The application was not available. It may have been in maintenance mode or overloaded.',
+        504 => 'PHP took longer to answer than nginx waits.',
+        499 => 'The visitor left before the answer was ready.',
+        429 => 'Too many requests from one visitor in a short time.',
+        419 => 'The form or the session had expired.',
+        413 => 'The upload was larger than nginx accepts.',
+    ];
+
     /** @return array<string, mixed> */
     public function list(Entries $answer, string $source, LogFilter $filter, string $timezone): array
     {
@@ -49,13 +61,20 @@ final class LogPresenter
 
         if ($nginx) {
             $fields = [];
-            foreach (['method' => 'Method', 'target' => 'Target', 'path' => 'Path', 'endpoint' => 'Endpoint', 'protocol' => 'Protocol', 'status' => 'Status', 'bytes' => 'Bytes', 'seconds' => 'Seconds', 'ip' => 'Address', 'user' => 'User', 'referer' => 'Referrer', 'user_agent' => 'User agent'] as $key => $label) {
-                if (isset($entry[$key]) && is_scalar($entry[$key]) && $entry[$key] !== '') {
+            // The path is in the target, and the endpoint says something only when it is a template.
+            foreach (['method' => 'Method', 'target' => 'Target', 'endpoint' => 'Endpoint', 'protocol' => 'Protocol', 'status' => 'Status', 'bytes' => 'Bytes', 'seconds' => 'Seconds', 'ip' => 'Address', 'user' => 'User', 'referer' => 'Referrer', 'user_agent' => 'User agent'] as $key => $label) {
+                if (isset($entry[$key]) && is_scalar($entry[$key]) && ! in_array($entry[$key], ['', '-'], true)
+                    && ! ($key === 'endpoint' && in_array($entry[$key], ['(other)', $entry['path'] ?? null], true))) {
                     $fields[$label] = (string) $entry[$key];
                 }
             }
 
-            return $head + ['message' => $this->text($entry), 'fields' => $fields];
+            return $head + [
+                'message' => $this->text($entry),
+                'fields' => $fields,
+                'meaning' => self::MEANINGS[(int) ($entry['status'] ?? 0)] ?? null,
+                'moment' => $this->moment($entry),
+            ];
         }
 
         $exception = is_array($entry['exception'] ?? null) ? $entry['exception'] : [];
@@ -76,6 +95,33 @@ final class LogPresenter
                 : (string) json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
             'trace' => $this->trace(is_array($entry['trace'] ?? null) ? $entry['trace'] : []),
         ];
+    }
+
+    /** @return list<array<string, mixed>>  Entries shown on the page of another one. */
+    public function related(Entries $answer, string $source, string $timezone): array
+    {
+        return $answer->entries->map(fn (array $entry): array => $this->row($entry, $source, null, $timezone))->values()->all();
+    }
+
+    /**
+     * While a request that failed was running: nginx writes its line at the end, to the second.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return ?array{from: string, to: string}
+     */
+    private function moment(array $entry): ?array
+    {
+        if ((int) ($entry['status'] ?? 0) < 500 || ! is_string($entry['ts'] ?? null)) {
+            return null;
+        }
+        try {
+            $end = CarbonImmutable::parse($entry['ts'])->utc();
+        } catch (\Carbon\Exceptions\InvalidFormatException) {
+            return null;
+        }
+        $took = min(3600, max(0, (int) ceil((float) ($entry['seconds'] ?? 0))));
+
+        return ['from' => $end->subSeconds($took + 2)->format('Y-m-d\TH:i:s\Z'), 'to' => $end->addSeconds(3)->format('Y-m-d\TH:i:s\Z')];
     }
 
     /**
@@ -113,7 +159,7 @@ final class LogPresenter
      * @param  array<string, mixed>  $entry
      * @return array<string, mixed>
      */
-    private function row(array $entry, string $source, LogFilter $filter, string $timezone): array
+    private function row(array $entry, string $source, ?LogFilter $filter, string $timezone): array
     {
         $id = isset($entry['id']) && is_scalar($entry['id']) ? (string) $entry['id'] : '';
         $details = [];
@@ -125,7 +171,7 @@ final class LogPresenter
         }
 
         return [
-            'url' => $id === '' ? null : route('astrolab.logs.entry', ['source' => $source, 'id' => $id] + $filter->here(), false),
+            'url' => $id === '' ? null : route('astrolab.logs.entry', ['source' => $source, 'id' => $id] + ($filter?->here() ?? []), false),
             'time' => $this->time($entry['ts'] ?? null, $timezone),
             'full' => $this->time($entry['ts'] ?? null, $timezone, 'D j M Y, H:i:s'),
             'level' => $this->level($entry),

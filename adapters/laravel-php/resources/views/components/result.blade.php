@@ -1,5 +1,5 @@
 {{-- What Presenter::present() returns: charts for the shape of the query, then every number. --}}
-@props(['data', 'open' => false])
+@props(['data', 'open' => false, 'quiet' => false])
 {{-- A panel's slot is rendered even when the panel shows a problem instead. --}}
 @if ($data !== [])
 @isset ($data['figures'])
@@ -78,12 +78,12 @@
     <p class="note">* not everyone has reached this day yet.</p>
 @endisset
 
-@foreach ($data['notes'] as $note)
+@foreach ($quiet ? [] : $data['notes'] as $note)
     <p class="note">{{ $note }}</p>
 @endforeach
 
 <details class="data" @if ($open) open @endif>
-    <summary>Table</summary>
+    <summary>{{ $quiet ? 'Numbers' : 'Table' }}</summary>
     <div class="scroll" tabindex="0">
         <table>
             <thead><tr>
@@ -102,5 +102,8 @@
             </tbody>
         </table>
     </div>
+    @foreach ($quiet ? $data['notes'] : [] as $note)
+        <p class="note">{{ $note }}</p>
+    @endforeach
 </details>
 @endif

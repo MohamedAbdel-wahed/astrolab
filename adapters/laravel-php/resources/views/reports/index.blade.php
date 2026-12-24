@@ -9,7 +9,7 @@
             <p>Then open the new file in app/Reports and choose what it counts.</p>
         </section>
     @else
-        <x-astrolab::panel :panel="$reports">
+        <x-astrolab::panel :panel="$reports" class="bare">
             <ul class="list">
                 @foreach ($reports->data['reports'] ?? [] as $name => $class)
                     <li><a href="{{ route('astrolab.reports.show', $name, false) }}"><strong>{{ \Astrolab\Dashboard\Format::label($name) }}</strong><span>{{ $class }}</span></a></li>

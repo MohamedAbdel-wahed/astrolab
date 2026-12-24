@@ -1,6 +1,6 @@
-@props(['title', 'range' => null, 'keep' => []])
+@props(['title', 'range' => null, 'keep' => [], 'sub' => ''])
 <div class="head">
-    <h1>{{ $title }}</h1>
+    <div><h1>{{ $title }}</h1>@if ($sub !== '')<code class="files">{{ $sub }}</code>@endif</div>
     {{ $slot }}
     @if ($range)
         <nav class="ranges" aria-label="Time range">

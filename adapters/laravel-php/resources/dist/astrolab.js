@@ -37,7 +37,7 @@
   };
 
   const draw = (box) => {
-    const { type, x, when, series, links, height: HEIGHT = 240 } = JSON.parse(box.dataset.chart);
+    const { type, x, when, series, links, legend: named = true, height: HEIGHT = 240 } = JSON.parse(box.dataset.chart);
     const width = box.clientWidth;
     if (!width) return;
     const wasAt = box.at;
@@ -46,7 +46,7 @@
     const keyed = series.length > 1 || !!series[0]?.slot;
     box.classList.toggle('keyed', keyed);
 
-    if (keyed) {
+    if (keyed && named) {
       const legend = html('div', 'legend', undefined, box);
       series.forEach((one, i) => {
         const item = html('span', '', undefined, legend);
@@ -55,7 +55,10 @@
       });
     }
 
-    const numbers = series.flatMap((one) => one.values).filter((value) => value !== null);
+    const stacked = type === 'stacked';
+    const numbers = stacked
+      ? x.map((_, i) => series.reduce((sum, one) => sum + (one.values[i] ?? 0), 0))
+      : series.flatMap((one) => one.values).filter((value) => value !== null);
     const scale = ticks(Math.min(0, ...numbers), Math.max(0, ...numbers), numbers.every(Number.isInteger));
     const low = scale[0];
     const high = scale.at(-1);
@@ -91,6 +94,20 @@
           d: `M${from} ${y(0)}v${up * (tall - round)}q0 ${up * round} ${round} ${up * round}h${wide - 2 * round}q${round} 0 ${round} ${-up * round}v${-up * (tall - round)}z`,
         }, root);
       });
+    } else if (stacked) {
+      const wide = Math.max(1, Math.min(40, slot - 3));
+      x.forEach((_, i) => {
+        let under = 0;
+        // Listed most severe first: that one stands at the bottom, where it is seen and compared.
+        const parts = series.map((one, n) => [one, n]).filter(([one]) => one.values[i]);
+        parts.forEach(([one, n], place) => {
+          const from = y(under);
+          under += one.values[i];
+          // Two pixels between the parts, and no part so thin that it is lost.
+          const tall = Math.max(1.5, from - y(under) - (place < parts.length - 1 ? 2 : 0));
+          svg('rect', { class: 'column ' + colour(one, n), x: middle(i) - wide / 2, width: wide, y: from - tall, height: tall, rx: Math.min(2, wide / 4) }, root);
+        });
+      });
     } else {
       const lines = series.map((one, n) => [one, n]);
       // Named colours come most severe first, so draw them backwards: the worst ends up on top.
@@ -117,6 +134,7 @@
       hide();
       box.at = i;
       if (type === 'columns') columns[i]?.classList.add('on');
+      else if (stacked) root.prepend(svg('rect', { class: 'band', x: left + slot * i, width: slot, y: TOP, height: y(low) - TOP }));
       else {
         svg('line', { class: 'cross', x1: middle(i), x2: middle(i), y1: TOP, y2: y(low) }, pointer);
         series.forEach((one, n) => {
@@ -138,6 +156,7 @@
     const hide = () => {
       box.at = undefined;
       pointer.replaceChildren();
+      root.querySelector('.band')?.remove();
       columns.forEach((column) => column.classList.remove('on'));
       tip?.remove();
       tip = null;
@@ -168,6 +187,74 @@
   let resizing;
   addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(drawAll); });
 
+  // A choice above the list acts at once; the button is for the text fields.
+  const filters = document.querySelector('[data-filters]');
+  filters?.addEventListener('change', (event) => { if (event.target.closest('.pill')) filters.requestSubmit(); });
+
+  // An entry opens beside the list where there is room; its own page is the source of it.
+  const split = document.querySelector('[data-split]');
+  const reader = split?.querySelector('[data-reader]');
+  const icon = (d, parent) => svg('path', { d }, svg('svg', { class: 'icon', viewBox: '0 0 20 20', width: 16, height: 16, 'aria-hidden': 'true' }, parent));
+  let opened = null;
+  const mark = () => split?.querySelectorAll('.stream a.entry').forEach((row) => { if (row.getAttribute('href') === opened) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current'); });
+  const shut = () => {
+    const row = split.querySelector('.stream a.entry[aria-current]');
+    opened = null;
+    reader.hidden = true;
+    reader.replaceChildren();
+    split.classList.remove('reading');
+    mark();
+    drawAll();
+    row?.focus({ preventScroll: true });
+  };
+  const open = async (row) => {
+    const address = row.getAttribute('href');
+    opened = address;
+    mark();
+    let entry = null;
+    try {
+      const answer = await fetch(address, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+      if (!answer.redirected) entry = new DOMParser().parseFromString(await answer.text(), 'text/html').querySelector('[data-entry]');
+    } catch { /* the page itself says what is wrong */ }
+    if (opened !== address) return; // another one was opened meanwhile
+    if (!entry) { location.assign(address); return; }
+    const bar = html('div', 'bar-top');
+    const page = html('a', '', undefined, bar);
+    page.href = address;
+    icon('M8 4H4v12h12v-4M11 4h5v5M16 4l-7 7', page);
+    page.append('Open as a page');
+    const close = html('button', '', undefined, bar);
+    close.type = 'button';
+    icon('M5 5l10 10M15 5L5 15', close);
+    close.append('Close');
+    close.onclick = shut;
+    const first = reader.hidden;
+    reader.replaceChildren(bar, entry);
+    reader.hidden = false;
+    reader.scrollTop = 0;
+    split.classList.add('reading');
+    if (first) { drawAll(); row.scrollIntoView({ block: 'nearest' }); }
+  };
+  const roomy = matchMedia('(min-width: 1100px)');
+  split?.addEventListener('click', (event) => {
+    const row = event.target.closest('.stream a.entry');
+    if (!row || !roomy.matches || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (row.getAttribute('href') === opened) shut();
+    else open(row);
+  });
+  split?.addEventListener('keydown', (event) => {
+    if (opened === null) return;
+    if (event.key === 'Escape') { shut(); return; }
+    const row = document.activeElement?.closest('.stream a.entry');
+    const next = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[event.key];
+    const other = next && row?.closest('li')[next]?.querySelector('a.entry');
+    if (!other) return;
+    event.preventDefault();
+    other.focus();
+    open(other);
+  });
+
   // A live page asks for itself again and takes over the new numbers.
   const main = document.querySelector('[data-live]');
   const part = main?.querySelector('[data-live-part]');
@@ -194,6 +281,11 @@
       const next = page.querySelector('[data-live-part]');
       if (part && next) {
         part.replaceChildren(...next.children);
+        page.querySelectorAll('[data-count]').forEach((count) => {
+          const mine = document.querySelector(`[data-count="${CSS.escape(count.dataset.count)}"]`);
+          if (mine) mine.textContent = count.textContent;
+        });
+        mark();
         drawAll();
       } else if (!!part !== !!next) {
         location.reload();

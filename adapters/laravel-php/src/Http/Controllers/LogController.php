@@ -19,14 +19,17 @@ final class LogController
         $source ??= $sources[0] ?? null;
         $nginx = $source !== null && $logs->nginx($source);
         $filter = LogFilter::from($request, $nginx);
+        $chart = $source === null ? null : $logs->chart($source, $filter);
 
         return view('astrolab::logs', [
-            'sources' => $sources,
             'source' => $source,
+            'label' => $source === null ? 'Logs' : $logs->label($source),
+            'files' => $source === null ? '' : $logs->files($source),
             'nginx' => $nginx,
             'filter' => $filter,
             'timezone' => $logs->timezone,
-            'chart' => $source === null ? null : $logs->chart($source, $filter),
+            'chart' => $chart,
+            'choices' => $source === null ? [] : $logs->choices($source, $filter, $chart),
             'list' => $source === null ? null : $logs->list($source, $filter),
             'slowest' => $source === null ? null : $logs->slowest($source, $filter),
             // Only the newest page changes by itself.
@@ -41,9 +44,10 @@ final class LogController
         $entry = $logs->entry($source, $id);
 
         return response()->view('astrolab::log', [
-            'source' => $source,
+            'label' => $logs->label($source),
             'nginx' => $nginx,
             'entry' => $entry,
+            'related' => $nginx ? $logs->related($entry->data['moment'] ?? null) : null,
             'back' => route('astrolab.logs', ['source' => $source] + $request->query(), false),
             'timezone' => $logs->timezone,
         ], $entry->status === 'empty' ? 404 : 200);

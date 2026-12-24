@@ -1,13 +1,16 @@
-@props(['title', 'live' => false])
+@props(['title', 'live' => false, 'wide' => false])
 @use(Astrolab\Http\Controllers\AssetController)
 @use(Illuminate\Support\Facades\Route)
 @php
+    $viewer = Route::has('astrolab.logs') ? app(\Astrolab\Dashboard\Logs::class) : null;
+    $logs = $viewer?->sources();
     $links = [
-        ['Overview', 'astrolab.overview', 'astrolab.overview'],
-        ['Reports', 'astrolab.reports.index', 'astrolab.reports.*'],
-        ...(Route::has('astrolab.logs') ? [['Logs', 'astrolab.logs', 'astrolab.logs*']] : []),
-        ['Health', 'astrolab.health', 'astrolab.health'],
+        ['Overview', 'overview', 'astrolab.overview', 'astrolab.overview'],
+        ['Reports', 'reports', 'astrolab.reports.index', 'astrolab.reports.*'],
+        ...($logs !== null ? [['Logs', 'logs', 'astrolab.logs', 'astrolab.logs*']] : []),
+        ['Health', 'health', 'astrolab.health', 'astrolab.health'],
     ];
+    $open = request()->routeIs('astrolab.logs*') ? (request()->route('source') ?? $logs[0] ?? null) : null;
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -22,21 +25,25 @@
 </head>
 <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header class="top">
-        <div class="wrap">
-            <a class="brand" href="{{ route('astrolab.overview', absolute: false) }}">
-                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v6M12 15.5v6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2"/></svg>
-                Astrolab
-            </a>
-            <nav aria-label="Astrolab">
-                @foreach ($links as [$label, $route, $active])
-                    <a href="{{ route($route, absolute: false) }}" @if (request()->routeIs($active)) aria-current="page" @endif>{{ $label }}</a>
-                @endforeach
-            </nav>
-            <span class="app">{{ config('app.name') }}</span>
-        </div>
+    <header class="side">
+        <a class="brand" href="{{ route('astrolab.overview', absolute: false) }}">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v6M12 15.5v6M5.3 5.3l4.2 4.2M14.5 14.5l4.2 4.2"/></svg>
+            <span>Astrolab<small>{{ config('app.name') }}</small></span>
+        </a>
+        <nav aria-label="Astrolab">
+            @foreach ($links as [$label, $icon, $route, $active])
+                <a href="{{ route($route, absolute: false) }}" @if (request()->routeIs($active)) aria-current="{{ $icon === 'logs' && count($logs) > 1 ? 'true' : 'page' }}" @endif><x-astrolab::icon :name="$icon" />{{ $label }}</a>
+                @if ($icon === 'logs' && count($logs) > 1)
+                    <div class="sources">
+                        @foreach ($logs as $name)
+                            <a href="{{ route('astrolab.logs', ['source' => $name], false) }}" @if ($name === $open) aria-current="page" @endif>{{ $viewer->label($name) }}</a>
+                        @endforeach
+                    </div>
+                @endif
+            @endforeach
+        </nav>
     </header>
-    <main id="main" class="wrap" @if ($live) data-live="10" @endif>
+    <main id="main" @class(['wide' => $wide]) @if ($live) data-live="10" @endif>
         {{ $slot }}
     </main>
 </body>
