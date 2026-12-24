@@ -1,0 +1,35 @@
+{
+  "complete": true,
+  "entries": [
+    {
+      "channel": "local",
+      "id": "1629185-855",
+      "level": "DEBUG",
+      "message": "Cache warmed",
+      "truncated": false,
+      "ts": "2026-12-24T09:07:00Z"
+    },
+    {
+      "channel": "production",
+      "id": "1629185-540",
+      "level": "ERROR",
+      "message": "Order 1003 could not be charged",
+      "truncated": true,
+      "ts": "2026-12-24T09:05:10Z"
+    },
+    {
+      "channel": "production",
+      "id": "1629185-225",
+      "level": "ERROR",
+      "message": "Order 1002 could not be charged",
+      "truncated": true,
+      "ts": "2026-12-24T09:00:00Z"
+    }
+  ],
+  "groups": [],
+  "next": "2_hpdh0thc00.yx35.69_yx35.69.2v",
+  "parser": "laravel",
+  "reached": "2026-12-24T08:12:40Z",
+  "source": "app_log",
+  "unreadable_lines": 0
+}

@@ -155,6 +155,7 @@ fn read_config(path: &Path) -> Result<Config, EngineError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sub {
     Query,
+    Entries,
     Export,
     Ingest,
     Compact,
@@ -168,6 +169,7 @@ impl Sub {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "query" => Self::Query,
+            "entries" => Self::Entries,
             "export" => Self::Export,
             "ingest" => Self::Ingest,
             "compact" => Self::Compact,
@@ -380,6 +382,13 @@ fn dispatch(
             } else {
                 service.execute(Op::Export, &bytes, &token)?
             };
+            Ok(Output::Json(capped(&service, value)?))
+        }
+        Sub::Entries => {
+            json_only(&flags)?;
+            let service = Service::new(loaded.config, clock);
+            let bytes = read_spec(stdin, service.config().limits.max_spec_bytes)?;
+            let value = service.execute(Op::Entries, &bytes, &CancellationToken::default())?;
             Ok(Output::Json(capped(&service, value)?))
         }
         Sub::Ingest => {

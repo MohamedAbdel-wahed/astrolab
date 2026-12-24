@@ -1,0 +1,29 @@
+{
+  "complete": true,
+  "entries": [],
+  "groups": [
+    {
+      "channel": "production",
+      "count": 2,
+      "first": "2026-12-24T09:00:00Z",
+      "id": "1629185-540",
+      "last": "2026-12-24T09:05:10Z",
+      "level": "ERROR",
+      "message": "Order 1003 could not be charged"
+    },
+    {
+      "channel": "production",
+      "count": 1,
+      "first": "2026-12-24T08:12:40Z",
+      "id": "1629185-121",
+      "last": "2026-12-24T08:12:40Z",
+      "level": "WARNING",
+      "message": "Payment gateway slow"
+    }
+  ],
+  "next": null,
+  "parser": "laravel",
+  "reached": "2026-12-24T08:00:01Z",
+  "source": "app_log",
+  "unreadable_lines": 1
+}

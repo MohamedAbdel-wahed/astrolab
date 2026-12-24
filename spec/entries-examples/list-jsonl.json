@@ -1,0 +1,27 @@
+{
+  "complete": true,
+  "entries": [
+    {
+      "channel": "shop",
+      "id": "1629187-126",
+      "level": "ERROR",
+      "message": "database timeout",
+      "truncated": true,
+      "ts": "2026-12-24T09:00:02Z"
+    },
+    {
+      "channel": "shop",
+      "id": "1629187-0",
+      "level": "INFO",
+      "message": "request served",
+      "truncated": true,
+      "ts": "2026-12-24T09:00:00.5Z"
+    }
+  ],
+  "groups": [],
+  "next": null,
+  "parser": "jsonl",
+  "reached": "2026-12-24T09:00:00.5Z",
+  "source": "app_log_json",
+  "unreadable_lines": 0
+}

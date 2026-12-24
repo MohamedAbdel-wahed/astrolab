@@ -60,6 +60,10 @@ Fields that a non-empty `queryable` of the source leaves out are absent, and `se
 - Laravel: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
   never held whole.
 - An id and a cursor name a file by its inode and a place in it, never by its name.
+- A cursor is at most 2000 characters of `A-Z a-z 0-9 . _ - ~`, so that it can go in a page address. A longer one is
+  `spec_invalid`. It names only the files that are partly read; the others are found again by the time of the last
+  entry and by their own times. If more files are being written at once than fit (about a hundred), the request is
+  refused with `limit_exceeded` (`max_partitions_scanned`, the number that fits); a cursor is never cut.
 
 ## Masking
 

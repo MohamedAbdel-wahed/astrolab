@@ -1,0 +1,44 @@
+{
+  "complete": true,
+  "entries": [
+    {
+      "bytes": 10,
+      "endpoint": "(other)",
+      "id": "1629186-282",
+      "ip": "192.0.2.12",
+      "method": "GET",
+      "path": "/health",
+      "seconds": 0.001,
+      "status": 404,
+      "ts": "2026-12-24T09:01:00Z"
+    },
+    {
+      "bytes": 87,
+      "endpoint": "/orders/:id",
+      "id": "1629186-125",
+      "ip": "192.0.2.11",
+      "method": "POST",
+      "path": "/orders/1003",
+      "seconds": 2.5,
+      "status": 500,
+      "ts": "2026-12-24T09:00:05Z"
+    },
+    {
+      "bytes": 512,
+      "endpoint": "/orders/:id",
+      "id": "1629186-0",
+      "ip": "192.0.2.10",
+      "method": "GET",
+      "path": "/orders/1002",
+      "seconds": 0.12,
+      "status": 200,
+      "ts": "2026-12-24T09:00:00Z"
+    }
+  ],
+  "groups": [],
+  "next": null,
+  "parser": "nginx",
+  "reached": "2026-12-24T09:00:00Z",
+  "source": "nginx",
+  "unreadable_lines": 1
+}

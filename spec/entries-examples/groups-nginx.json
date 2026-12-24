@@ -1,0 +1,38 @@
+{
+  "complete": true,
+  "entries": [],
+  "groups": [
+    {
+      "count": 1,
+      "endpoint": "(other)",
+      "first": "2026-12-24T09:01:00Z",
+      "id": "1629186-282",
+      "last": "2026-12-24T09:01:00Z",
+      "method": "GET",
+      "status": 404
+    },
+    {
+      "count": 1,
+      "endpoint": "/orders/:id",
+      "first": "2026-12-24T09:00:05Z",
+      "id": "1629186-125",
+      "last": "2026-12-24T09:00:05Z",
+      "method": "POST",
+      "status": 500
+    },
+    {
+      "count": 1,
+      "endpoint": "/orders/:id",
+      "first": "2026-12-24T09:00:00Z",
+      "id": "1629186-0",
+      "last": "2026-12-24T09:00:00Z",
+      "method": "GET",
+      "status": 200
+    }
+  ],
+  "next": null,
+  "parser": "nginx",
+  "reached": "2026-12-24T09:00:00Z",
+  "source": "nginx",
+  "unreadable_lines": 1
+}

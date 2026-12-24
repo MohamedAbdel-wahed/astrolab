@@ -1,0 +1,27 @@
+{
+  "complete": true,
+  "entries": [
+    {
+      "bytes": 87,
+      "endpoint": "/orders/:id",
+      "id": "1629186-125",
+      "ip": "192.0.2.11",
+      "method": "POST",
+      "path": "/orders/1003",
+      "protocol": "HTTP/1.1",
+      "referer": "https://shop.example/cart",
+      "seconds": 2.5,
+      "status": 500,
+      "target": "/orders/1003?token=[hidden]",
+      "ts": "2026-12-24T09:00:05Z",
+      "user": "-",
+      "user_agent": "ExampleBrowser/1.0"
+    }
+  ],
+  "groups": [],
+  "next": null,
+  "parser": "nginx",
+  "reached": "2026-12-24T09:00:05Z",
+  "source": "nginx",
+  "unreadable_lines": 0
+}
