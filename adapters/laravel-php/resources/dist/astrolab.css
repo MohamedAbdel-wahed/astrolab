@@ -6,6 +6,7 @@
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
   --good: #006c10; --warn: #8a5a00; --bad: #b42323; --bad-wash: #fdf1f1;
   --l1: #cce3fd; --l2: #9dc8f7; --l3: #6aabf1; --l4: #2370cd; --l5: #1757ac; --l6: #0e3d7e;
+  --k-severe: #981b1f; --k-error: #d74242; --k-warning: #c08a00; --k-notice: #1f5aa6; --k-info: #4a92dc; --k-debug: #7d8794; --k-other: #4b5460;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -14,6 +15,7 @@
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
     --good: #5fd06f; --warn: #fbb315; --bad: #ff8d8d; --bad-wash: #33201f;
     --l1: #17304f; --l2: #174273; --l3: #1757ac; --l4: #2370cd; --l5: #519ced; --l6: #9dc8f7;
+    --k-severe: #c4363d; --k-error: #ea7676; --k-warning: #b68d00; --k-notice: #3a6fc0; --k-info: #5ca2e8; --k-debug: #858f9b; --k-other: #c3cad2;
   }
 }
 * { box-sizing: border-box; }
@@ -91,6 +93,13 @@ figcaption small { margin-left: 8px; color: var(--soft); font-weight: 400; font-
 .chart circle { stroke: var(--surface); stroke-width: 2; }
 .c1 { stroke: var(--s1); } .c2 { stroke: var(--s2); } .c3 { stroke: var(--s3); } .c4 { stroke: var(--s4); } .c5 { stroke: var(--s5); }
 circle.c1 { fill: var(--s1); } circle.c2 { fill: var(--s2); } circle.c3 { fill: var(--s3); } circle.c4 { fill: var(--s4); } circle.c5 { fill: var(--s5); }
+/* Colours that mean something, for series that name one. */
+.k-severe { stroke: var(--k-severe); } .k-error { stroke: var(--k-error); } .k-warning { stroke: var(--k-warning); }
+.k-notice { stroke: var(--k-notice); } .k-info { stroke: var(--k-info); } .k-debug { stroke: var(--k-debug); } .k-other { stroke: var(--k-other); }
+circle.k-severe { fill: var(--k-severe); } circle.k-error { fill: var(--k-error); } circle.k-warning { fill: var(--k-warning); }
+circle.k-notice { fill: var(--k-notice); } circle.k-info { fill: var(--k-info); } circle.k-debug { fill: var(--k-debug); } circle.k-other { fill: var(--k-other); }
+.chart .column.k-severe { fill: var(--k-severe); } .chart .column.k-error { fill: var(--k-error); } .chart .column.k-warning { fill: var(--k-warning); }
+.chart .column.k-notice { fill: var(--k-notice); } .chart .column.k-info { fill: var(--k-info); } .chart .column.k-debug { fill: var(--k-debug); } .chart .column.k-other { fill: var(--k-other); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 10px; font-size: 13px; color: var(--soft); }
 .legend svg, .tip svg { width: 14px; height: 10px; margin-right: 6px; display: inline-block; }
 .legend line, .tip line { stroke-width: 3; }

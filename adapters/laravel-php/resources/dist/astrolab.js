@@ -20,7 +20,9 @@
     if (parent) parent.append(node);
     return node;
   };
-  const key = (index, parent) => svg('line', { x1: 1, x2: 13, y1: 5, y2: 5, class: 'c' + (index + 1) }, svg('svg', { 'aria-hidden': 'true' }, parent));
+  // A series that names its colour keeps it wherever it stands; the others take theirs in turn.
+  const colour = (one, index) => (one.slot ? 'k-' + one.slot : 'c' + (index + 1));
+  const key = (one, index, parent) => svg('line', { x1: 1, x2: 13, y1: 5, y2: 5, class: colour(one, index) }, svg('svg', { 'aria-hidden': 'true' }, parent));
 
   // 0, 20, 40, 60: round steps, about four of them.
   const ticks = (low, high, whole) => {
@@ -40,13 +42,15 @@
     if (!width) return;
     const wasAt = box.at;
     box.replaceChildren();
-    box.classList.toggle('keyed', series.length > 1);
+    // A colour that means something is named, even when it is the only one.
+    const keyed = series.length > 1 || !!series[0]?.slot;
+    box.classList.toggle('keyed', keyed);
 
-    if (series.length > 1) {
+    if (keyed) {
       const legend = html('div', 'legend', undefined, box);
       series.forEach((one, i) => {
         const item = html('span', '', undefined, legend);
-        key(i, item);
+        key(one, i, item);
         item.append(one.name);
       });
     }
@@ -83,12 +87,15 @@
         const up = value > 0 ? -1 : 1;
         // Rounded at the end of the value, square where it stands.
         columns[i] = svg('path', {
-          class: 'column',
+          class: series[0].slot ? 'column ' + colour(series[0], 0) : 'column',
           d: `M${from} ${y(0)}v${up * (tall - round)}q0 ${up * round} ${round} ${up * round}h${wide - 2 * round}q${round} 0 ${round} ${-up * round}v${-up * (tall - round)}z`,
         }, root);
       });
     } else {
-      series.forEach((one, n) => {
+      const lines = series.map((one, n) => [one, n]);
+      // Named colours come most severe first, so draw them backwards: the worst ends up on top.
+      if (series[0]?.slot) lines.reverse();
+      lines.forEach(([one, n]) => {
         let path = '';
         let open = false;
         one.values.forEach((value, i) => {
@@ -97,10 +104,10 @@
           open = true;
           // A point with no neighbour has no line to show it.
           if ((one.values[i - 1] ?? null) === null && (one.values[i + 1] ?? null) === null) {
-            svg('circle', { class: 'c' + (n + 1), cx: middle(i), cy: y(value), r: 4 }, root);
+            svg('circle', { class: colour(one, n), cx: middle(i), cy: y(value), r: 4 }, root);
           }
         });
-        svg('path', { class: 'c' + (n + 1), d: path }, root);
+        svg('path', { class: colour(one, n), d: path }, root);
       });
     }
 
@@ -113,7 +120,7 @@
       else {
         svg('line', { class: 'cross', x1: middle(i), x2: middle(i), y1: TOP, y2: y(low) }, pointer);
         series.forEach((one, n) => {
-          if (one.values[i] !== null) svg('circle', { class: 'c' + (n + 1), cx: middle(i), cy: y(one.values[i]), r: 5 }, pointer);
+          if (one.values[i] !== null) svg('circle', { class: colour(one, n), cx: middle(i), cy: y(one.values[i]), r: 5 }, pointer);
         });
       }
       tip = html('div', 'tip', undefined, box);
@@ -121,7 +128,7 @@
       html('div', 'when', when[i], tip);
       series.forEach((one, n) => {
         const row = html('div', '', undefined, tip);
-        if (series.length > 1) key(n, row);
+        if (keyed) key(one, n, row);
         html('b', '', one.texts[i], row);
         html('span', '', one.name, row);
       });

@@ -14,6 +14,14 @@ final class Logs
 {
     private const PAGE = 50;
 
+    /** The colour of each level in the chart, the most severe first. Other spellings share one. */
+    private const LEVEL_SLOTS = [
+        'emergency' => 'severe', 'panic' => 'severe', 'fatal' => 'severe', 'alert' => 'severe', 'critical' => 'severe',
+        'error' => 'error', 'err' => 'error',
+        'warning' => 'warning', 'warn' => 'warning',
+        'notice' => 'notice', 'info' => 'info', 'debug' => 'debug', 'trace' => 'debug',
+    ];
+
     public readonly string $timezone;
 
     public function __construct(
@@ -56,7 +64,7 @@ final class Logs
                 ? $logs->count('requests')->bucket($filter->range->bucket())
                 : $logs->count('entries')->groupBy('level')->bucket($filter->range->bucket());
 
-            return $this->linked($this->present($query, $filter->range), $source, $filter);
+            return $this->linked($this->present($query, $filter->range, $this->nginx($source) ? [] : self::LEVEL_SLOTS), $source, $filter);
         });
     }
 
@@ -110,10 +118,13 @@ final class Logs
         });
     }
 
-    /** @return array<string, mixed> */
-    private function present(Query $query, Range $range): array
+    /**
+     * @param  array<string, string>  $slots
+     * @return array<string, mixed>
+     */
+    private function present(Query $query, Range $range, array $slots = []): array
     {
-        return $this->presenter->present($range->applyTo($query->timezone($this->timezone)));
+        return $this->presenter->present($range->applyTo($query->timezone($this->timezone)), $slots);
     }
 
     /**

@@ -296,6 +296,36 @@ it('passes on a cursor as long as the engine may make one', function () {
     expect(strlen(asked($transport)[0]['cursor']))->toBe(4002);
 });
 
+it('gives each level its own colour and place, whatever the counts and whichever are there', function (array $counts, array $expected) {
+    app()->instance(Transport::class, new ScriptedTransport(static fn (array $payload): array => isset($payload['spec_version'])
+        ? ScriptedTransport::result(['bucket' => 'timestamp', 'level' => 'string', 'entries' => 'i64'], array_map(static fn (string $level, int $n): array => ['2026-12-22T00:00:00Z', $level, $n], array_keys($counts), $counts))
+        : logAnswer()));
+    app()->forgetInstance('astrolab');
+
+    preg_match('/data-chart="([^"]+)"/', $this->get('/astrolab/logs')->assertOk()->getContent(), $found);
+    $series = json_decode(html_entity_decode($found[1], ENT_QUOTES), true)['series'];
+
+    expect(array_column($series, 'slot', 'name'))->toBe($expected);
+})->with([
+    // More levels than other charts show: the rare, severe ones stay.
+    'every level' => [
+        ['DEBUG' => 900, 'INFO' => 800, 'NOTICE' => 700, 'WARNING' => 600, 'ERROR' => 500, 'CRITICAL' => 3, 'ALERT' => 2, 'EMERGENCY' => 1],
+        ['EMERGENCY' => 'severe', 'ALERT' => 'severe', 'CRITICAL' => 'severe', 'ERROR' => 'error', 'WARNING' => 'warning', 'NOTICE' => 'notice', 'INFO' => 'info', 'DEBUG' => 'debug'],
+    ],
+    'two, the other way round' => [['info' => 1, 'error' => 900], ['error' => 'error', 'info' => 'info']],
+    'one alone' => [['ERROR' => 4], ['ERROR' => 'error']],
+    'names of other loggers' => [['verbose' => 50, 'warn' => 2, 'fatal' => 1], ['fatal' => 'severe', 'warn' => 'warning', 'verbose' => 'other']],
+]);
+
+it('has a colour for every slot, light and dark', function () {
+    $css = (string) file_get_contents(__DIR__.'/../../resources/dist/astrolab.css');
+
+    foreach (['severe', 'error', 'warning', 'notice', 'info', 'debug', 'other'] as $slot) {
+        expect(substr_count($css, '--k-'.$slot.':'))->toBe(2)
+            ->and($css)->toContain('.k-'.$slot.' { stroke:')->toContain('circle.k-'.$slot.' {')->toContain('.column.k-'.$slot.' {');
+    }
+});
+
 // ---- one entry --------------------------------------------------------------------------------
 
 it('shows one entry in full, the framework’s lines folded', function () {
