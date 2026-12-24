@@ -80,6 +80,7 @@ Useful environment variables: `ASTROLAB_BINARY`, `ASTROLAB_BINARY_SHA256`, `ASTR
 | --- | --- | --- |
 | `ASTROLAB_ENABLED` | `true` | `track()` records nothing, there is no dashboard, nothing is scheduled. Reports still answer |
 | `ASTROLAB_DASHBOARD_ENABLED` | `true` | No dashboard; the rest works |
+| `ASTROLAB_LOGS_ENABLED` | `true` | No log pages and no link to them; the rest of the dashboard works |
 | `ASTROLAB_SCHEDULE` | `false` | Compaction and pruning are not scheduled |
 
 In `phpunit.xml`, `<env name="ASTROLAB_ENABLED" value="false"/>` keeps your tests from recording events.
@@ -91,7 +92,7 @@ Open `/astrolab` in your browser.
 - **Overview**: events and users over time, the most common events, the newest events. It updates itself.
 - **Reports**: every class in `app/Reports`, drawn by what its query asks for: columns or lines over time,
   bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
-- **Logs**: the log sources in `config/astrolab.php`.
+- **Logs**: read the log sources in `config/astrolab.php`, see [Logs](#logs-pages) below.
 - **Health**: what `astrolab:doctor` finds.
 
 With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else nobody can, until you
@@ -112,6 +113,37 @@ protected function gate(): void
 **Coming from 0.1?** Run `php artisan astrolab:install` once. Your `config/astrolab.php` still says
 `'dashboard' => ['enabled' => false]`: replace that section with the one in the package's
 [`config/astrolab.php`](config/astrolab.php).
+
+### Logs pages
+
+`/astrolab/logs` reads your Laravel, JSON and nginx logs:
+
+- The newest entries first, with "Older entries" to go back.
+- Filter by time, level and text; for nginx by status, path and how slow.
+- A chart of the whole range. Click a column to see that hour or day.
+- "Repeated" puts entries that differ only in numbers, ids and quoted text into one row, with a count.
+- Click an entry for its message, details, exception and stack trace.
+
+The pages work without JavaScript. With it, the first page updates itself every 10 seconds.
+
+> **Logs hold private data.** Whoever passes the `viewAstrolab` gate can read them. Values that look
+> like passwords, tokens and keys are replaced with `[hidden]`, but this is pattern matching and some
+> secrets may remain, and names, addresses and e-mails stay. Set `ASTROLAB_LOGS_ENABLED=false` to remove
+> the pages. A source's `queryable` list limits which fields are shown.
+
+Reading entries needs an engine newer than 0.1.0. With an older one the page says so. From code:
+
+```php
+$answer = Astrolab::entries('app_log')->levels('error')->search('payment')->since(now()->subDay())->get();
+
+$answer->entries;                             // newest first, as arrays
+$answer->next;                                // pass to after() for older ones, or null
+$answer->complete;                            // false: it stopped after reading its share, ask again with next
+Astrolab::entries('app_log')->find($id);      // one entry in full, or null
+Astrolab::entries('app_log')->groups();       // what repeats
+```
+
+In tests, `Astrolab::fake()->fakeEntries(['entries' => [...]])` answers these without an engine.
 
 ## Tracking events
 
