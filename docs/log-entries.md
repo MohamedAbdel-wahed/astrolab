@@ -15,10 +15,11 @@ closed object; an unknown member, a wrong type or a value out of range is `spec_
 | `mode` | `"list"` (default), `"groups"`, `"entry"` | See below |
 | `id` | string | Required in mode `entry`, refused otherwise. An entry's `id` |
 | `from`, `to` | RFC 3339 | `from` included, `to` excluded. Either may be absent |
-| `levels` | list of 1 to 16 names | Any of these levels, whatever their case. Not for nginx |
-| `status_min`, `status_max` | 100 to 599 | nginx only, both ends included |
-| `path` | string, 1 to 512 bytes | nginx only: part of the path |
-| `min_seconds` | number, 0 or more | nginx only: `request_time` at least this |
+| `levels` | list of 1 to 16 names | Any of these levels, whatever their case. Not for `nginx` |
+| `status_min`, `status_max` | 100 to 599 | `nginx` only, both ends included |
+| `path` | string, 1 to 512 bytes | `nginx` and `nginx_error` only: part of the path |
+| `ip` | string, 1 to 64 bytes | `nginx` and `nginx_error` only: the client's address, exactly as the log wrote it |
+| `min_seconds` | number, 0 or more | `nginx` only: `request_time` at least this |
 | `search` | string, 1 to 200 bytes | Part of what the entry shows, ASCII letters in either case |
 | `limit` | 1 to 200, default 50 | Entries, or groups |
 | `cursor` | string | Mode `list` only: `next` of an earlier answer to the same question |
@@ -28,7 +29,7 @@ A filter that the source's parser has no field for is `spec_invalid`.
 ## Answer
 
 ```jsonc
-{ "source": "app_log", "parser": "laravel",        // or "nginx", "jsonl"
+{ "source": "app_log", "parser": "laravel",        // or "nginx", "jsonl", "nginx_error"
   "entries": [ … ],          // modes list and entry, newest first; entry: one or none
   "groups": [ … ],           // mode groups, the most recent first
   "next": "…" ,              // list: how to go on, or null when there is nothing older
@@ -50,7 +51,34 @@ else is `{}`). It stays when it could not be read, when the record was cut, and 
 
 A group: `id` (its latest entry), `level`, `channel`, `message` (the latest), `count`, `first`, `last`. Two entries are in
 one group when level and channel agree and the first line of the message agrees after numbers, hexadecimal ids, UUIDs and
-quoted text are taken out. A number with `.` or `,` inside it (`3.1`, `1,250`, a version, an address) is one number. For nginx, the same `status`, `method` and `endpoint`, which are its members instead.
+quoted text are taken out. A number with `.` or `,` inside it (`3.1`, `1,250`, a version, an address) is one number. For `nginx`, the same `status`, `method` and `endpoint`, which are its members instead.
+
+## nginx's error log
+
+The parser of the source is `nginx_error`. An entry: `id`, `ts`, `level`, `channel` (always `nginx`), `message`,
+`truncated`, and `method`, `path`, `ip` where the line has them. Mode `entry` adds the whole `message` and, where the
+line has them, `target`, `protocol`, `endpoint`, `server`, `host`, `upstream` and `referer`. A member the line does not
+have is left out. There is no `context`, `trace` or `exception`. Groups are as for Laravel.
+
+- The levels have Laravel's names: `warn` is `warning`, `crit` is `critical`, `emerg` is `emergency`; `debug`, `info`,
+  `notice`, `error` and `alert` as they are.
+- The file has no zone in its times: they are read in the source's `timezone`.
+- `message` is the text without the process, the connection (`*56`) and the members nginx appends
+  (`, client: …, server: …, request: "…", upstream: "…", host: "…", referrer: "…"`), which become `ip`, `server`,
+  `method`, `target`, `path`, `protocol`, `upstream`, `host` and `referer`. `endpoint` follows the source's
+  `endpoint_rules`, as in the access log.
+- Lines that do not start with a time and a level belong to the entry before them (PHP's messages in FastCGI's stderr).
+- nginx escapes nothing, and a client chooses its request, host, referrer and often part of the message. So the members
+  are read only when the record has **one** `, client: <address>, server: ` and what follows fits the shape to the end.
+  Otherwise the whole text is the `message` and there are no members: a client can hide them for its own line, but
+  within one line cannot put another address there.
+- A line break is not escaped either (`%0A` in a file name reaches the log as a real one). A client that gets one in
+  can write lines that look like entries of their own, or split an entry, with any address. Nothing can tell them
+  from nginx's: do not block or blame an address on this log alone.
+- nginx cuts a line at 2048 bytes. A record that long has no members.
+- A `query` on the source has the fields `ts`, `level`, `channel`, `message`, `ip`, `server`, `method`, `path`,
+  `endpoint`, `target`, `protocol`, `upstream`, `host`, `referer`. It reads one line at a time: a record of several
+  lines is counted once, by its first line, which has no members; its other lines are counted as skipped.
 
 Fields that a non-empty `queryable` of the source leaves out are absent, and `search` does not look at them.
 
@@ -61,7 +89,7 @@ Fields that a non-empty `queryable` of the source leaves out are absent, and `se
 - One request looks at no more than 64 MiB (list) or 256 MiB (groups), and stops reading after three quarters of
   `timeout_ms`. If it stops there, `complete` is false; a list then has a `next`, even with no entries.
 - With `to` and no cursor, the place in a file is found by bisection.
-- Laravel: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
+- Laravel and `nginx_error`: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
   never held whole.
 - An id and a cursor name a file by its inode and a place in it, never by its name.
 - A cursor is at most 2000 characters of `A-Z a-z 0-9 . _ - ~`, so that it can go in a page address. A longer one is
@@ -71,11 +99,11 @@ Fields that a non-empty `queryable` of the source leaves out are absent, and `se
 
 ## Masking
 
-Before anything leaves the engine, in messages, contexts, traces and nginx targets, referers: the value after a name that
+Before anything leaves the engine, in messages, contexts, traces, targets, referers and upstreams: the value after a name that
 contains password, passwd, pwd, secret, token, api key, access key, private key, authorization, cookie or cvv; bearer and
 basic credentials; a password in a URL; keys of well-known shape (AWS, GitHub, Slack, Stripe, JWT); PEM private keys.
 Each becomes `[hidden]`. Search looks at the masked text, so it cannot be used to guess. This is pattern matching: it does
-not recognise every secret.
+not recognise every secret. It is done for `entries`; the rows of a `query` are not masked, for this or any source.
 
 ## The pages
 

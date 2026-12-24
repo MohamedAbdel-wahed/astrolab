@@ -1,4 +1,4 @@
-//! Line-oriented source parsers: nginx, Laravel logs, JSON lines, and the NDJSON event reader.
+//! Line-oriented source parsers: nginx access and error logs, Laravel logs, JSON lines, and the NDJSON event reader.
 //!
 //! Every parser here obeys the same contract (`docs/security-and-limits.md` section 12):
 //!
@@ -28,6 +28,7 @@ pub mod jsonl;
 pub mod laravel;
 pub mod ndjson;
 pub mod nginx;
+pub mod nginx_error;
 
 pub use crate::redact::MoneyPolicy;
 

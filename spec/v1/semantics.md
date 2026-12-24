@@ -185,6 +185,13 @@ Rules come only from config — never from a spec — so a caller can neither su
 cause pattern compilation. Templates are compiled once at config load and are not regexes, so
 there is no catastrophic-backtracking surface.
 
+### Nginx error log source
+
+Parser `nginx_error`, fields `ts` (default `time.field`), `level` (Laravel's names), `channel`
+(`nginx`), `message`, `ip`, `server`, `method`, `path`, `endpoint`, `target`, `protocol`,
+`upstream`, `host`, `referer`. `ip` is not redacted and none is numeric. A query reads one line at
+a time; the rules for the line are in `docs/log-entries.md`.
+
 ### Application log sources
 
 Two parsers. `laravel` for the PHP log format, exposing `ts`, `level`, `channel`, `message`,

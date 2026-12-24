@@ -2,8 +2,8 @@
 //! files of a log source, newest first, for a viewer.
 //!
 //! A file is read backwards, one [`Blocks`] per file, and the files are merged by time. A record of
-//! the `laravel` parser runs from a line with a header to the next such line; for the others a line
-//! is a record. An entry and a cursor name a file by its inode and a place in it, so they stay
+//! the `laravel` and `nginx_error` parsers runs from a line with a header to the next such line;
+//! for the others a line is a record. An entry and a cursor name a file by its inode and a place in it, so they stay
 //! good across appends and renames.
 mod mask;
 mod read;
@@ -22,6 +22,7 @@ use crate::{
         jsonl::{JsonlFieldMap, JsonlParser},
         laravel::LaravelParser,
         nginx::{COMBINED_REQUEST_TIME, NginxParser},
+        nginx_error::NginxErrorParser,
     },
     paths::SourceDir,
     spec::Ident,
@@ -57,6 +58,8 @@ const DETAILS: [&str; 8] = [
     "user_agent",
     "user",
 ];
+/// The same, for an entry of nginx's error log, beside [`DETAILS`].
+const ERROR_DETAILS: [&str; 4] = ["endpoint", "server", "host", "upstream"];
 /// Endings of compressed files, which are not read.
 const COMPRESSED: [&str; 4] = [".gz", ".bz2", ".xz", ".zst"];
 
@@ -65,7 +68,7 @@ const COMPRESSED: [&str; 4] = [".gz", ".bz2", ".xz", ".zst"];
 pub struct Answer {
     /// The source asked about.
     pub source: String,
-    /// `laravel`, `nginx` or `jsonl`.
+    /// `laravel`, `nginx`, `jsonl` or `nginx_error`.
     pub parser: &'static str,
     /// Modes `list` and `entry`, newest first.
     pub entries: Vec<Value>,
@@ -93,6 +96,7 @@ struct Request {
     status_min: Option<u64>,
     status_max: Option<u64>,
     path: Option<String>,
+    ip: Option<String>,
     min_seconds: Option<f64>,
     search: Option<String>,
     limit: Option<u64>,
@@ -136,6 +140,7 @@ fn request(bytes: &[u8], config: &Config) -> Result<(Request, Mode), Error> {
     let ok = r.id.is_some() == (mode == Mode::Entry)
         && sized(&r.id, 64)
         && sized(&r.path, 512)
+        && sized(&r.ip, 64)
         && sized(&r.search, 200)
         && r.cursor.is_none() | (mode == Mode::List)
         && r.levels.as_ref().is_none_or(|l| {
@@ -400,15 +405,25 @@ fn record(
     Ok((data, cut))
 }
 
-/// The header of a Laravel record at `start`, if that line has one.
-fn header_time(parser: &LaravelParser, line: &[u8]) -> Option<Timestamp> {
+/// Whether lines that do not start a record belong to the one before.
+fn multiline(format: &Format) -> bool {
+    matches!(format, Format::Laravel(_) | Format::NginxError(_))
+}
+
+/// The time in the header of this line, if the format has records of several lines and the line
+/// starts one.
+fn header_time(format: &Format, line: &[u8]) -> Option<Timestamp> {
     let line = line.split(|&b| b == b'\n').next()?;
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     let text = match std::str::from_utf8(line) {
         Ok(text) => text,
         Err(e) => std::str::from_utf8(line.get(..e.valid_up_to())?).ok()?,
     };
-    Some(parser.header(text)?.ts)
+    match format {
+        Format::Laravel(parser) => Some(parser.header(text)?.ts),
+        Format::NginxError(parser) => Some(parser.header(text)?.ts),
+        Format::Nginx(_) | Format::Jsonl(_) => None,
+    }
 }
 
 /// The time of the record that starts with this line, if one does.
@@ -417,7 +432,7 @@ fn line_time(format: &Format, text: &[u8]) -> Result<Option<Timestamp>, Error> {
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     let mut stats = ParseStats::default();
     Ok(match format {
-        Format::Laravel(parser) => header_time(parser, line),
+        Format::Laravel(_) | Format::NginxError(_) => header_time(format, line),
         Format::Nginx(p) => p.parse_line(line, &mut stats)?.map(|r| r.time_local),
         Format::Jsonl(p) => p.parse_line(line, &mut stats)?.map(|r| r.ts),
     })
@@ -447,6 +462,13 @@ fn parse(
                 body: text.get(head.body..).unwrap_or("").to_owned(),
             };
             (head.ts, parsed)
+        }
+        Format::NginxError(parser) => {
+            let text = String::from_utf8_lossy(&data).replace("\r\n", "\n");
+            let Some(r) = parser.record(&text, data.len(), !cut) else {
+                return Ok(None);
+            };
+            (r.ts, Parsed::NginxError(Box::new(r)))
         }
         // A line cut short is another line: it is not read at all.
         _ if cut => return Ok(None),
@@ -495,9 +517,9 @@ impl Open {
                 break;
             }
             let start = self.blocks.line_start_before(&mut self.place.low, meter)?;
-            if let Format::Laravel(parser) = format {
+            if multiline(format) {
                 let line = self.blocks.bytes(start, HEADER_BYTES, meter)?;
-                if header_time(parser, &line).is_none() {
+                if header_time(format, &line).is_none() {
                     self.loose += 1;
                     continue;
                 }
@@ -601,6 +623,11 @@ impl Filter<'_> {
         {
             return None;
         }
+        if let Some(ip) = &r.ip
+            && fields.get("ip").and_then(Value::as_str) != Some(ip.as_str())
+        {
+            return None;
+        }
         if let Some(part) = &r.path
             && !fields
                 .get("path")
@@ -652,7 +679,11 @@ fn entry(
     }
     if !whole {
         let mut more = head.cut;
-        for name in DETAILS {
+        let error: &[&str] = match head.parsed {
+            Parsed::NginxError(_) => &ERROR_DETAILS,
+            _ => &[],
+        };
+        for &name in DETAILS.iter().chain(error) {
             let detail = fields.remove(name);
             more |=
                 detail.is_some_and(|d| !d.is_null() && d.as_array().is_none_or(|a| !a.is_empty()));
@@ -1001,13 +1032,10 @@ fn one(
     }
     // As much as an entry can show, and a header beyond it.
     let window = blocks.bytes(start, query.max_record.saturating_add(HEADER_BYTES), meter)?;
-    let laravel = match &query.format {
-        Format::Laravel(parser) => Some(parser),
-        _ => None,
-    };
+    let lines = multiline(&query.format);
     let end = memchr::memchr_iter(b'\n', &window)
         .find(|&at| {
-            laravel.is_none_or(|p| header_time(p, window.get(at + 1..).unwrap_or(&[])).is_some())
+            !lines || header_time(&query.format, window.get(at + 1..).unwrap_or(&[])).is_some()
         })
         .map_or_else(
             || {
@@ -1085,6 +1113,9 @@ pub fn run_sharing(
             endpoint_rules.clone(),
             *unmatched_endpoint,
         )?)),
+        LogParser::NginxError => {
+            Format::NginxError(Box::new(NginxErrorParser::from_source(source)?))
+        }
         LogParser::Jsonl => {
             let map = match field_map {
                 Some(m) => JsonlFieldMap::new(&m.ts, &m.level, &m.channel, &m.message, "context")?,
@@ -1095,21 +1126,23 @@ pub fn run_sharing(
         }
     };
     let nginx = matches!(format, Format::Nginx(_));
-    let web = r.status_min.is_some()
-        || r.status_max.is_some()
-        || r.path.is_some()
-        || r.min_seconds.is_some();
-    if (nginx && r.levels.is_some()) || (!nginx && web) {
+    // What only the access log has, and what both logs of nginx have.
+    let access = r.status_min.is_some() || r.status_max.is_some() || r.min_seconds.is_some();
+    let request = r.path.is_some() || r.ip.is_some();
+    let errors = matches!(format, Format::NginxError(_));
+    if (nginx && r.levels.is_some()) || (!nginx && access) || (!nginx && !errors && request) {
         return Err(invalid(SpecIssue::SourceQueryMismatch));
     }
     let allow = Allow(queryable);
     let time = if nginx { "time_local" } else { "ts" };
+    let ip = if nginx { "remote_addr" } else { "ip" };
     // A filter on a field that is not let out would tell what is in it.
     for (asked, field) in [
         (r.from.is_some() || r.to.is_some(), time),
         (r.levels.is_some(), "level"),
         (r.status_min.is_some() || r.status_max.is_some(), "status"),
         (r.path.is_some(), "path"),
+        (r.ip.is_some(), ip),
         (r.min_seconds.is_some(), "request_time"),
     ] {
         if asked && !allow.has(field) {

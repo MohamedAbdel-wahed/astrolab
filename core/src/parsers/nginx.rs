@@ -602,7 +602,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// `GET /path?q HTTP/1.1` -> `("GET", "/path?q", "HTTP/1.1")`. The target is everything between
 /// the first and the last space, so a stray space inside it does not shift the other two.
-fn split_request(request: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn split_request(request: &str) -> Option<(&str, &str, &str)> {
     let first = memchr(b' ', request.as_bytes())?;
     let last = memrchr(b' ', request.as_bytes())?;
     if last <= first {

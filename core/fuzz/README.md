@@ -62,7 +62,7 @@ fixed. A fuzzer-only regression is not a regression test.
 
 ## Parser targets (Phase 2b)
 
-`fuzz_targets/{nginx,laravel,jsonl,ndjson}.rs` drive the four line parsers with arbitrary bytes.
+`fuzz_targets/{nginx,nginx_error,laravel,jsonl,ndjson}.rs` drive the five line parsers with arbitrary bytes.
 The first two input bytes are read as `max_record_bytes` (little-endian `u16`) so the size-cap
 boundary is explored along with the content. Each asserts that nothing panics and that
 `rows_scanned + skipped_lines` equals the independently counted number of lines.
@@ -70,6 +70,7 @@ boundary is explored along with the content. Each asserts that nothing panics an
 ```bash
 cd core
 cargo +nightly fuzz run nginx   -- -max_len=65536 -max_total_time=300
+cargo +nightly fuzz run nginx_error -- -max_len=65536 -max_total_time=300
 cargo +nightly fuzz run laravel -- -max_len=65536 -max_total_time=300
 cargo +nightly fuzz run jsonl   -- -max_len=65536 -max_total_time=300
 cargo +nightly fuzz run ndjson  -- -max_len=65536 -max_total_time=300

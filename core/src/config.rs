@@ -79,6 +79,9 @@ pub enum LogParser {
     /// Wire value `jsonl`.
     #[serde(rename = "jsonl")]
     Jsonl,
+    /// Wire value `nginx_error`.
+    #[serde(rename = "nginx_error")]
+    NginxError,
 }
 /// Closed operator setting for EndpointFallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

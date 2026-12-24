@@ -9,7 +9,7 @@ fuzz_target!(|input: &[u8]| {
     let [which, cap, data @ ..] = input else {
         return;
     };
-    let source = ["laravel", "nginx", "jsonl"][usize::from(*which) % 3];
+    let source = ["laravel", "nginx", "jsonl", "nginx_error"][usize::from(*which) % 4];
     let dir = std::env::temp_dir().join(format!("astrolab-fuzz-entries-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     std::fs::write(dir.join("x.log"), data).expect("temporary file");
@@ -29,7 +29,9 @@ fuzz_target!(|input: &[u8]| {
         let Ok(answer) = ask(request) else { continue };
         for entry in &answer.entries {
             let id = entry["id"].as_str().unwrap_or("x");
-            let _ = ask(format!("{{\"source\":\"x\",\"mode\":\"entry\",\"id\":\"{id}\"}}"));
+            let _ = ask(format!(
+                "{{\"source\":\"x\",\"mode\":\"entry\",\"id\":\"{id}\"}}"
+            ));
         }
         if let Some(next) = answer.next {
             let _ = ask(format!("{{\"source\":\"x\",\"cursor\":\"{next}\"}}"));

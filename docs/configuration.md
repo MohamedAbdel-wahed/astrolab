@@ -177,6 +177,25 @@ path       = "/astrolab"
 gate       = "viewAstrolab"        # no token-in-query-string mode exists
 ```
 
+## nginx's error log (not configured by default)
+
+The access log says that a request failed; the error log says why. To read it, add:
+
+```toml
+[sources.nginx_errors]
+kind     = "logs"
+parser   = "nginx_error"           # levels get Laravel's names (warn = warning, crit = critical)
+base_dir = "/var/log/nginx"
+glob     = "error.log*"
+timezone = "UTC"                   # nginx writes the server's local time without a zone: set it here
+
+[[sources.nginx_errors.endpoint_rules]]   # the same rules as the access log, so that both agree
+match = "/users/:id"
+```
+
+The files are usually readable only by root and the group `adm`, so the user that runs the engine must be in that
+group. Compressed rotations are not read by the log viewer. See [`log-entries.md`](log-entries.md).
+
 ## Laravel PHP
 
 `config/astrolab.php` is the one file a Laravel app edits. `astrolab:install` writes
