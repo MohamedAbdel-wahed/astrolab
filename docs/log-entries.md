@@ -71,7 +71,10 @@ have is left out. There is no `context`, `trace` or `exception`. Groups are as f
 - nginx escapes nothing, and a client chooses its request, host, referrer and often part of the message. So the members
   are read only when the record has **one** `, client: <address>, server: ` and what follows fits the shape to the end.
   Otherwise the whole text is the `message` and there are no members: a client can hide them for its own line, but
-  cannot put another address there.
+  within one line cannot put another address there.
+- A line break is not escaped either (`%0A` in a file name reaches the log as a real one). A client that gets one in
+  can write lines that look like entries of their own, or split an entry, with any address. Nothing can tell them
+  from nginx's: do not block or blame an address on this log alone.
 - nginx cuts a line at 2048 bytes. A record that long has no members.
 - A `query` on the source has the fields `ts`, `level`, `channel`, `message`, `ip`, `server`, `method`, `path`,
   `endpoint`, `target`, `protocol`, `upstream`, `host`, `referer`. It reads one line at a time: a record of several
