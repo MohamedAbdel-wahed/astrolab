@@ -3,7 +3,7 @@ use crate::{
     Error,
     limits::runtime::Budget,
     plan::{
-        Plan,
+        Plan, Rows,
         predicate::{self, Diagnostics},
     },
     result::Value,
@@ -42,6 +42,17 @@ fn push(list: &mut Vec<Event>, event: Event, b: &mut Budget) -> Result<(), Error
     Ok(())
 }
 
+/// The number of a writer.
+fn writer(writers: &mut BTreeMap<String, u32>, name: &str, b: &mut Budget) -> Result<u32, Error> {
+    if let Some(number) = writers.get(name) {
+        return Ok(*number);
+    }
+    b.reserve(256 + name.len() as u64)?;
+    let number = next(writers.len())?;
+    writers.insert(name.to_owned(), number);
+    Ok(number)
+}
+
 pub(crate) fn funnel(
     p: &Plan,
     q: &Funnel,
@@ -58,7 +69,37 @@ pub(crate) fn funnel(
     let mut writers: BTreeMap<String, u32> = BTreeMap::new();
     let mut starts: BTreeMap<Vec<Key>, u32> = BTreeMap::new();
     let mut skipped = 0;
-    let stats = p.scan(b, d, |batch, b, d| {
+    let stats = p.scan_rows(b, d, |rows, b, d| {
+        let batch = match rows {
+            Rows::Records(batch) => batch,
+            Rows::Steps(chunk) => {
+                skipped += chunk.skipped;
+                // The number of each of its writers, once an event that counts has it.
+                let mut numbers = vec![None; chunk.writers.len()];
+                for (id, step) in chunk.iter() {
+                    let identity =
+                        identities.number_text(id, || b.state(256 + 128 + 64 + id.len() as u64))?;
+                    if step.steps == 0 {
+                        continue;
+                    }
+                    let at = step.writer as usize;
+                    let writer = match numbers[at] {
+                        Some(number) => number,
+                        None => *numbers[at].insert(writer(&mut writers, &chunk.writers[at], b)?),
+                    };
+                    let event = Event {
+                        timestamp: step.timestamp,
+                        ingest_seq: step.ingest_seq,
+                        identity,
+                        writer,
+                        steps: step.steps,
+                        group: 0,
+                    };
+                    push(&mut events[identity as usize % LISTS], event, b)?;
+                }
+                return Ok(());
+            }
+        };
         for row in batch {
             let id = row.get(q.identity.as_str());
             if id.is_null() {
@@ -83,15 +124,7 @@ pub(crate) fn funnel(
             if steps == 0 {
                 continue;
             }
-            let writer = match writers.get(row.writer_id.as_str()) {
-                Some(writer) => *writer,
-                None => {
-                    b.reserve(256 + row.writer_id.len() as u64)?;
-                    let number = next(writers.len())?;
-                    writers.insert(row.writer_id.clone(), number);
-                    number
-                }
-            };
+            let writer = writer(&mut writers, &row.writer_id, b)?;
             let mut group = 0;
             if steps & 1 == 1 && row.timestamp < to && !ds.is_empty() {
                 let key = group_key(&row, ds);

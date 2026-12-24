@@ -220,6 +220,140 @@ fn records_without_a_sequence_keep_their_numbers() {
     assert_same(&build, &queries(), NOW);
 }
 
+/// Parts are read without a record per event where a funnel or a retention looks only at who did
+/// what and when; raw files never are. Both must agree on every odd event, and on every limit.
+#[test]
+fn a_funnel_and_a_retention_answer_the_same_from_parts_without_records() {
+    let build = |policy| {
+        let mut store = Store::new();
+        money(&mut store, policy);
+        for (n, (day, writer)) in [(1, "a"), (1, "b"), (2, "a"), (4, "b"), (5, "a")]
+            .into_iter()
+            .enumerate()
+        {
+            for i in 0..24_u32 {
+                let event = ["x", "y", "other", "x", "z", "y"][(i as usize + n) % 6];
+                // Every five share a second, so that writers and sequences decide the order.
+                let mut line = row(day, i / 5, event, &format!("u{}", (i * 7 + n as u32) % 5));
+                line["session_id"] = json!(format!("s{}", i % 3));
+                if i % 4 == 0 {
+                    line["anon_id"] = json!("é\"\n");
+                }
+                if i % 3 != 0 {
+                    line["ingest_seq"] = json!(100 - i);
+                }
+                match i % 11 {
+                    4 => line["user_id"] = Value::Null,
+                    7 => drop(line.as_object_mut().unwrap().remove("user_id")),
+                    9 => line["user_id"] = json!(""),
+                    10 => line["amount"] = json!("no"),
+                    _ => {}
+                }
+                store.lines(&format!("2026-01-{day:02}"), writer, &[line]);
+            }
+        }
+        store
+    };
+    let mut wires = Vec::new();
+    for identity in ["user_id", "session_id", "anon_id", "city", "nothing"] {
+        for steps in [["x", "y"], ["x", "x"], ["y", "never"]] {
+            let steps = steps.map(|event| json!({"event": event}));
+            for within in [1, 86_400] {
+                wires.push(wire(json!({"kind":"funnel","identity":identity,
+                    "within_seconds":within,"steps":steps})));
+            }
+        }
+        for back in ["x", "z", "never"] {
+            wires.push(wire(
+                json!({"kind":"retention","identity":identity,"cohort_event":"x",
+                "return_event":back,"cohort_bucket":"day","offsets":[0,1,3]}),
+            ));
+        }
+        wires.push(wire(
+            json!({"kind":"retention","identity":identity,"cohort_event":"y",
+            "cohort_bucket":"week","offsets":[0]}),
+        ));
+    }
+    // Windows that begin and end inside a part, in a zone where the day is another one.
+    for q in wires.clone() {
+        let mut q = q;
+        q["time"] = json!({"from":"2026-01-01T00:00:02Z","to":"2026-01-04T00:00:03Z",
+            "timezone":"America/New_York"});
+        wires.push(q);
+    }
+    for limit in ["max_distinct_states", "max_rows_scanned"] {
+        for value in [1, 3, 30, 100] {
+            for q in [0, 6] {
+                let mut q = wires[q].clone();
+                q["limits"] = json!({limit: value});
+                wires.push(q);
+            }
+        }
+    }
+    let store = build(OnInvalidMoney::Null);
+    let out: Vec<Value> = wires.iter().map(|q| store.query(q)).collect();
+    let (failed, answered): (Vec<&Value>, _) = out.iter().partition(|a| a.get("error").is_some());
+    assert!(failed.len() >= 4, "{failed:?}");
+    let some = |a: &&&Value| a["meta"]["skipped_null_identity"].as_u64() > Some(0);
+    assert!(answered.iter().filter(some).count() > 10);
+    assert!(
+        out[0]["rows"][1]["identities"].as_u64() > Some(0),
+        "{}",
+        out[0]
+    );
+    assert_same(&|| build(OnInvalidMoney::Null), &wires, NOW);
+    // The other policies only change which events there are, so some of the queries are enough.
+    let some: Vec<Value> = wires.into_iter().step_by(5).collect();
+    for policy in [OnInvalidMoney::Error, OnInvalidMoney::SkipRecord] {
+        assert_same(&|| build(policy), &some, NOW);
+    }
+}
+
+/// In one second, only the writer and then the number of an event say which came first.
+#[test]
+fn a_funnel_from_parts_orders_events_of_one_second_by_writer_and_number() {
+    let funnel = wire(
+        json!({"kind":"funnel","identity":"user_id","within_seconds":60,
+        "steps":[{"event":"x"},{"event":"y"}]}),
+    );
+    // Without numbers the position counts, also where a part ends between the two events.
+    let positions = || {
+        let store = Store::new();
+        for (user, events) in [
+            ("p", "xy"),
+            ("q", "yx"),
+            ("r", "xy"),
+            ("s", "yx"),
+            ("t", "xy"),
+        ] {
+            for event in events.chars() {
+                store.lines("2026-01-01", "a", &[row(1, 0, &event.to_string(), user)]);
+            }
+            store.lines("2026-01-01", "a", &[row(1, 0, "z", user)]);
+        }
+        store
+    };
+    // Two writers in one file, whose numbers and places say the opposite.
+    let writers = || {
+        let store = Store::new();
+        for (user, first, second) in [("p", "x", "y"), ("q", "y", "x"), ("r", "x", "y")] {
+            for (writer, event, seq) in [("b", second, 1), ("a", first, 5)] {
+                let mut line = row(1, 0, event, user);
+                line["writer_id"] = json!(writer);
+                line["ingest_seq"] = json!(seq);
+                store.lines("2026-01-01", "a", &[line]);
+            }
+        }
+        store
+    };
+    for (build, all, paid) in [(&positions as &dyn Fn() -> Store, 5, 3), (&writers, 3, 2)] {
+        let rows = &build().query(&funnel)["rows"];
+        assert_eq!(rows[0]["identities"], all, "{rows}");
+        assert_eq!(rows[1]["identities"], paid, "{rows}");
+        assert_same(build, std::slice::from_ref(&funnel), NOW);
+    }
+}
+
 #[test]
 fn conformance_fixtures_answer_the_same_compacted() {
     #[derive(serde::Deserialize)]

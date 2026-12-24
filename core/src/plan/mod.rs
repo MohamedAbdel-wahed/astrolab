@@ -2,6 +2,7 @@
 pub(crate) mod predicate;
 mod record;
 mod scan;
+pub(crate) mod steps;
 mod store;
 pub use record::Record;
 pub(crate) use record::json_bytes as record_bytes;
@@ -730,11 +731,35 @@ impl Plan {
             &mut Diagnostics,
         ) -> Result<(), Error>,
     ) -> Result<ParseStats, Error> {
+        self.scan_rows(budget, d, |rows, budget, d| match rows {
+            Rows::Records(records) => sink(records, budget, d),
+            // Only made for the two analyses that call `scan_rows` themselves.
+            Rows::Steps(_) => Err(Error::AnalysisUnsupported),
+        })
+    }
+
+    /// As [`Plan::scan`], for a funnel and a retention, which take either kind of rows.
+    pub(crate) fn scan_rows(
+        &self,
+        budget: &mut crate::limits::runtime::Budget,
+        d: &mut Diagnostics,
+        mut sink: impl FnMut(
+            Rows,
+            &mut crate::limits::runtime::Budget,
+            &mut Diagnostics,
+        ) -> Result<(), Error>,
+    ) -> Result<ParseStats, Error> {
         let mut read = BTreeSet::new();
         collect_query_fields(&self.spec.query, &mut read)?;
         scan::run(self, &read, budget, d, &mut sink)
     }
 }
+/// What the scan hands to an analysis.
+pub(crate) enum Rows {
+    Records(Vec<Record>),
+    Steps(steps::Steps),
+}
+
 /// Whoever takes the records of the shared readers.
 trait Reading {
     fn budget(&mut self) -> &mut crate::limits::runtime::Budget;

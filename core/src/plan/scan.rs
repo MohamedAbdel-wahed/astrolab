@@ -26,8 +26,9 @@
 //! part with a good digest whose `props` are not a JSON object, which the writer cannot produce,
 //! is refused only if some row's properties are read.
 use super::{
-    Parser, Plan, RawFile, Record, dimensions, measure_field, measure_filter, measures, predicate,
-    query_filter, record,
+    Parser, Plan, RawFile, Record, Rows, dimensions, measure_field, measure_filter, measures,
+    predicate, query_filter, record,
+    steps::{Asked, Identity, Steps},
     store::{self, Store},
 };
 use crate::{
@@ -93,6 +94,8 @@ struct Shape<'a> {
     native_time: bool,
     /// For an nginx source: the parser of the read fields, and the position of each among all.
     nginx: Option<(NarrowNginx, Vec<usize>)>,
+    /// Where only the identity and the kind of an event count.
+    asked: Option<Asked<'a>>,
     /// Read parts whole, as every row's error could need.
     exact: bool,
     /// The top-level properties read from a part: those the fields and the money policy name.
@@ -129,7 +132,9 @@ struct Chunk {
     /// No other piece of the task follows.
     last: bool,
     rows: Vec<Row>,
-    /// Records outside the window after the last row.
+    /// Instead of rows, where only the identity and the kind of an event count.
+    steps: Option<Steps>,
+    /// Records outside the window after the last row, and all those that `steps` stands for.
     after: u64,
     /// Skipped lines and money counts. `rows_scanned` is not used.
     stats: ParseStats,
@@ -229,6 +234,7 @@ impl<'a> Shape<'a> {
             .chain(money.iter().cloned())
             .collect();
         Self {
+            asked: if exact { None } else { Asked::of(plan) },
             exact,
             keys: keys.into_iter().collect(),
             money: money
@@ -556,11 +562,106 @@ impl<'a> Shape<'a> {
         );
         let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
         let mut picked = vec![Value::Null; keys.len()];
+        if let Some(asked) = &self.asked {
+            return self.step_rows(asked, &columns, parser, (&keys, &mut picked), work);
+        }
         for row in 0..columns.len() {
             if work.gone {
                 break;
             }
             self.columns_row(&columns, row, parser, (&keys, &mut picked), work)?;
+            work.row_done();
+        }
+        Ok(())
+    }
+
+    fn may_hold_money(&self, props: &str) -> bool {
+        self.money
+            .iter()
+            .any(|(_, written)| written.find(props.as_bytes()).is_some())
+    }
+
+    /// Applies the money policy to the picked properties; `false` if it skips the row.
+    fn admit_money(
+        &self,
+        parser: &NdjsonParser,
+        (keys, picked): (&[&str], &mut [Value]),
+        stats: &mut ParseStats,
+    ) -> Result<bool, Error> {
+        let mut held = serde_json::Map::new();
+        for (key, _) in &self.money {
+            if let Some(i) = keys.iter().position(|k| k == key)
+                && !picked[i].is_null()
+            {
+                held.insert(key.clone(), picked[i].clone());
+            }
+        }
+        if !parser.check_money(&mut held, stats)? {
+            stats.skipped_lines += 1;
+            return Ok(false);
+        }
+        for (key, value) in held {
+            if let Some(i) = keys.iter().position(|k| *k == key) {
+                picked[i] = value;
+            }
+        }
+        Ok(true)
+    }
+
+    /// The rows of a part for a query that asks only who did which event, and when.
+    fn step_rows(
+        &self,
+        asked: &Asked<'_>,
+        columns: &Columns,
+        parser: &NdjsonParser,
+        (keys, picked): (&[&str], &mut [Value]),
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        for row in 0..columns.len() {
+            if work.gone {
+                break;
+            }
+            let props = columns.props(row).unwrap_or("{}");
+            if self.may_hold_money(props) {
+                if !parquet::props_pick(props, keys, picked) {
+                    return Err(damaged());
+                }
+                if !self.admit_money(parser, (keys, picked), &mut work.chunk.stats)? {
+                    work.row_done();
+                    continue;
+                }
+            }
+            let chunk = &mut work.chunk;
+            chunk.after += 1;
+            let ts = columns.ts(row);
+            if self.inside(ts) {
+                let event = columns.event(row).unwrap_or("");
+                let identity = match asked.identity {
+                    Identity::User => columns.user_id(row),
+                    Identity::Session => columns.session_id(row),
+                    Identity::Anon => columns.anon_id(row),
+                };
+                for (present, read) in chunk.present.iter_mut().zip(&self.read) {
+                    *present |= !read;
+                }
+                chunk.present[asked.at.0] |= identity.is_some();
+                chunk.present[asked.at.1] = true;
+                let mut steps = 0;
+                for (j, name) in asked.events.iter().enumerate() {
+                    steps |= u32::from(event == *name) << j;
+                }
+                let to = chunk.steps.get_or_insert_default();
+                match identity {
+                    None => to.skipped += 1,
+                    Some(identity) if steps != 0 || asked.others => {
+                        let writer = columns.writer_id(row).unwrap_or("");
+                        let seq = (columns.ingest_seq(row), chunk.after);
+                        to.push((ts, steps), identity, writer, seq);
+                        chunk.bytes += 64 + identity.len() as u64;
+                    }
+                    Some(_) => {}
+                }
+            }
             work.row_done();
         }
         Ok(())
@@ -586,28 +687,10 @@ impl<'a> Shape<'a> {
                 .ok_or_else(damaged)
         };
         // The money policy reads every row, but only a row that can hold a money field.
-        if self
-            .money
-            .iter()
-            .any(|(_, written)| written.find(props.as_bytes()).is_some())
-        {
+        if self.may_hold_money(props) {
             pick(picked)?;
-            let mut held = serde_json::Map::new();
-            for (key, _) in &self.money {
-                if let Some(i) = keys.iter().position(|k| k == key)
-                    && !picked[i].is_null()
-                {
-                    held.insert(key.clone(), picked[i].clone());
-                }
-            }
-            if !parser.check_money(&mut held, &mut work.chunk.stats)? {
-                work.chunk.stats.skipped_lines += 1;
+            if !self.admit_money(parser, (keys, picked), &mut work.chunk.stats)? {
                 return Ok(());
-            }
-            for (key, value) in held {
-                if let Some(i) = keys.iter().position(|k| *k == key) {
-                    picked[i] = value;
-                }
             }
         }
         let offset = columns.offset(row);
@@ -734,7 +817,7 @@ impl<'a> Shape<'a> {
         };
         if !work.gone {
             work.chunk.error = done.err();
-            work.chunk.after = work.outside;
+            work.chunk.after += work.outside;
             work.chunk.last = true;
             work.send();
         }
@@ -1048,7 +1131,7 @@ impl<'a> Tasks<'a> {
     }
 }
 
-type Sink<'a> = dyn FnMut(Vec<Record>, &mut Budget, &mut Diagnostics) -> Result<(), Error> + 'a;
+type Sink<'a> = dyn FnMut(Rows, &mut Budget, &mut Diagnostics) -> Result<(), Error> + 'a;
 
 /// The ordered half of the scan: whatever depends on the rows that came before.
 struct Fold<'a, 'b> {
@@ -1115,6 +1198,13 @@ impl Fold<'_, '_> {
                 self.flush()?;
             }
         }
+        if let Some(mut steps) = chunk.steps {
+            steps.number(self.stats.rows_scanned);
+            let bytes = steps.bytes();
+            self.budget.reserve(bytes)?;
+            (self.sink)(Rows::Steps(steps), self.budget, &mut Diagnostics::default())?;
+            self.budget.release(bytes);
+        }
         self.scanned(chunk.after)?;
         match chunk.error {
             Some(error) => Err(error),
@@ -1137,7 +1227,7 @@ impl Fold<'_, '_> {
                 self.d.observe(field.as_str(), row.get(field.as_str()));
             }
         }
-        (self.sink)(out, self.budget, &mut Diagnostics::default())?;
+        (self.sink)(Rows::Records(out), self.budget, &mut Diagnostics::default())?;
         self.budget.check()?;
         self.budget.release(self.batch_bytes);
         self.batch_rows = 0;

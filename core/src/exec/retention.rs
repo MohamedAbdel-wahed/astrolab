@@ -2,7 +2,7 @@ use super::{FirstSeenIndex, Row, aggregate::Buckets, funnel::ratio, value::*};
 use crate::{
     Error,
     limits::runtime::Budget,
-    plan::{Plan, predicate::Diagnostics},
+    plan::{Plan, Rows, predicate::Diagnostics},
     result::Value,
     spec::*,
 };
@@ -38,8 +38,56 @@ pub(crate) fn retention(
     let mut days = Buckets::new(TimeBucket::Day, p.spec.time.week_start, tz);
     // The local day of the row in hand, by its start.
     let mut today: Option<(i64, NaiveDate)> = None;
+    // By the identity's number: the last day it is known to have returned on. Events come nearly
+    // in order, so this answers for most of them.
+    let mut latest: Vec<Option<NaiveDate>> = Vec::new();
     let mut skipped = 0;
-    let stats = p.scan(b, d, |batch, b, _| {
+    let mut seen = |number: u32, (joins, returned): (bool, bool), at: i64, b: &mut Budget| {
+        let slot = number as usize;
+        if earliest.len() <= slot {
+            earliest.push(None);
+            latest.push(None);
+        }
+        if joins {
+            let first = &mut earliest[slot];
+            if first.is_none() {
+                b.state(0)?;
+            }
+            *first = Some(first.map_or(at, |t| t.min(at)));
+        }
+        if returned {
+            let start = days.start_of(at)?;
+            let day = match today {
+                Some((known, day)) if known == start => day,
+                _ => date(at, tz)?,
+            };
+            today = Some((start, day));
+            if latest[slot] != Some(day) {
+                latest[slot] = Some(day);
+                if returns.insert((number, day)) {
+                    // Eight bytes each, in a table that may be half empty and is copied to grow.
+                    b.state(32)?;
+                }
+            }
+        }
+        Ok::<(), Error>(())
+    };
+    // The name, and its places in `earliest` and `latest` while those lists grow.
+    const NAMED: u64 = 256 + 128 + 48 + 24;
+    let stats = p.scan_rows(b, d, |rows, b, _| {
+        let batch = match rows {
+            Rows::Records(batch) => batch,
+            Rows::Steps(chunk) => {
+                skipped += chunk.skipped;
+                for (id, step) in chunk.iter() {
+                    let number =
+                        identities.number_text(id, || b.reserve(NAMED + 64 + id.len() as u64))?;
+                    let kind = (step.steps & 1 != 0, step.steps & 2 != 0);
+                    seen(number, kind, step.timestamp, b)?;
+                }
+                return Ok(());
+            }
+        };
         for row in batch {
             let id = row.get(q.identity.as_str());
             if id.is_null() {
@@ -53,35 +101,13 @@ pub(crate) fn retention(
             if !joins && !returned {
                 continue;
             }
-            // The name, and its place in `earliest` while that list grows.
-            let number = identities.number(id, || {
-                b.reserve(256 + 128 + crate::plan::record_bytes(id) + 48)
-            })?;
-            if earliest.len() <= number as usize {
-                earliest.push(None);
-            }
-            if joins {
-                let first = &mut earliest[number as usize];
-                if first.is_none() {
-                    b.state(0)?;
-                }
-                *first = Some(first.map_or(row.timestamp, |t| t.min(row.timestamp)));
-            }
-            if returned {
-                let start = days.start_of(row.timestamp)?;
-                let day = match today {
-                    Some((known, day)) if known == start => day,
-                    _ => date(row.timestamp, tz)?,
-                };
-                today = Some((start, day));
-                if returns.insert((number, day)) {
-                    // Eight bytes each, in a table that may be half empty and is copied to grow.
-                    b.state(32)?;
-                }
-            }
+            let number =
+                identities.number(id, || b.reserve(NAMED + crate::plan::record_bytes(id)))?;
+            seen(number, (joins, returned), row.timestamp, b)?;
         }
         Ok(())
     })?;
+    drop(latest);
     // A candidate is a member only if its event is in the window and nothing is older than it.
     let mut members: BTreeMap<Key, i64> = BTreeMap::new();
     for (id, number) in identities.iter() {

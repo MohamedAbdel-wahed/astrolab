@@ -159,6 +159,20 @@ impl Names {
         };
         Ok(number)
     }
+    /// As [`Names::number`], for a string.
+    pub fn number_text(
+        &mut self,
+        text: &str,
+        add: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        if let Some(number) = self.strings.get(text) {
+            return Ok(*number);
+        }
+        add()?;
+        let number = next(self.strings.len() + self.others.len())?;
+        self.strings.insert(text.to_owned(), number);
+        Ok(number)
+    }
     pub fn get(&self, value: &Json) -> Option<u32> {
         match value.as_str() {
             Some(text) => self.strings.get(text),
