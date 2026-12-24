@@ -75,7 +75,7 @@ fn tumbling(
             d.begin_row();
             let mut key = vec![Key(Json::from(row.timestamp.div_euclid(w) * w))];
             key.extend(group_key(&row, ds));
-            groups.update(key, std::slice::from_ref(&q.measure), &row, p, b, d)?;
+            groups.update(&key, std::slice::from_ref(&q.measure), &row, p, b, d)?;
             d.end_row();
         }
         Ok(())
@@ -308,7 +308,6 @@ mod tests {
     use super::*;
     use crate::limits::{CancellationToken, Limits};
     use serde_json::json;
-    use std::collections::BTreeMap;
 
     #[test]
     fn sliding_live_heap_is_independent_of_input_and_window_width() {
@@ -334,7 +333,9 @@ mod tests {
                                     timestamp: i as i64 * 1_000_000,
                                     writer_id: String::new(),
                                     ingest_seq: i as u64,
-                                    fields: BTreeMap::new(),
+                                    names: std::sync::Arc::from([]),
+                                    values: Vec::new(),
+                                    bytes: 0,
                                 },
                             )
                         })

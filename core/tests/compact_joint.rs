@@ -6,7 +6,7 @@ mod common;
 use astrolab::{
     clock::FixedClock,
     compact::{
-        CompactReport, parquet,
+        CompactReport,
         run::{MAX_PART_BYTES, MAX_PART_ROWS, run, run_with_hook},
     },
     config::{Config, OnInvalidMoney},
@@ -15,7 +15,7 @@ use astrolab::{
     limits::CancellationToken,
     plan,
     redact::{IncomingEvent, Redactor},
-    spec::{self, Ident},
+    spec,
     timestamp::Timestamp,
 };
 use common::*;
@@ -556,6 +556,10 @@ const LINE: usize = 256;
 
 /// `rows` lines of `LINE` bytes each; `MAX_PART_ROWS` of them are `MAX_PART_BYTES`, one part.
 fn lines_of(store: &Store, rows: usize, dense: bool) {
+    lines_of_width(store, rows, dense, LINE);
+}
+
+fn lines_of_width(store: &Store, rows: usize, dense: bool, width: usize) {
     let path = store.raw("2026-01-01", "a");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut file = io::BufWriter::new(fs::File::create(path).unwrap());
@@ -576,18 +580,18 @@ fn lines_of(store: &Store, rows: usize, dense: bool) {
             // Many small properties: the most memory per input byte of a likely event.
             for p in 0.. {
                 let prop = format!(",\"p{p:02}\":{}", (i + p) % 10);
-                if line.len() + prop.len() + 10 > LINE - 2 {
+                if line.len() + prop.len() + 10 > width - 2 {
                     break;
                 }
                 line.push_str(&prop);
             }
         }
         line.push_str(",\"z\":\"");
-        while line.len() < LINE - 3 {
+        while line.len() < width - 3 {
             line.push(char::from(b'a' + ((i * 31 + line.len() * 7) % 26) as u8));
         }
         line.push_str("\"}\n");
-        assert_eq!(line.len(), LINE);
+        assert_eq!(line.len(), width);
         file.write_all(line.as_bytes()).unwrap();
     }
     file.flush().unwrap();
@@ -613,6 +617,15 @@ fn heavy_queries() -> [Value; 3] {
     [all[0].clone(), all[3].clone(), all[6].clone()]
 }
 
+/// A plan whose whole scan runs on the calling thread, where the allocation counter sees all of
+/// it: the file's bytes, the columns and their text, and the rows as they are made.
+fn one_thread(config: &Config, wire: &Value) -> plan::Plan {
+    let spec = spec::from_slice(&serde_json::to_vec(wire).unwrap()).unwrap();
+    let mut plan = plan::build(&spec, config, &FixedClock::parse(NOW).unwrap()).unwrap();
+    plan.set_scan(1, 256 * 1024);
+    plan
+}
+
 /// The smallest `max_memory_mb` under which the query is answered: what it reserves at its peak.
 fn reserved_mb(store: &Store, wire: &Value) -> u64 {
     let mut config = patient_config(&store.config.storage.root);
@@ -620,8 +633,7 @@ fn reserved_mb(store: &Store, wire: &Value) -> u64 {
     while high - low > 1 {
         let middle = low.midpoint(high);
         config.limits.max_memory_mb = middle;
-        let spec = spec::from_slice(&serde_json::to_vec(wire).unwrap()).unwrap();
-        let plan = plan::build(&spec, &config, &FixedClock::parse(NOW).unwrap()).unwrap();
+        let plan = one_thread(&config, wire);
         match exec::execute(&plan, CancellationToken::default(), None) {
             Ok(_) => high = middle,
             Err(error) => {
@@ -636,9 +648,8 @@ fn reserved_mb(store: &Store, wire: &Value) -> u64 {
 /// The peak this thread allocates while answering, under the default limits but for the time.
 fn allocated(store: &Store, wire: &Value) -> u64 {
     let config = patient_config(&store.config.storage.root);
-    let spec = spec::from_slice(&serde_json::to_vec(wire).unwrap()).unwrap();
     allocation_counter::measure(|| {
-        let plan = plan::build(&spec, &config, &FixedClock::parse(NOW).unwrap()).unwrap();
+        let plan = one_thread(&config, wire);
         exec::execute(&plan, CancellationToken::default(), None).unwrap();
     })
     .bytes_max
@@ -724,42 +735,90 @@ fn a_full_size_part_is_answered_under_the_default_limits() {
     }
 }
 
-/// What reading the one part reserves: the least memory for a query that keeps no row.
-fn part_reservation_mb(store: &Store) -> u64 {
+/// A query that reads the one part and keeps no row: `filter` is never true.
+fn keeps_no_row(filter: Value) -> Value {
     let mut wire = queries()[2].clone();
-    wire["query"]["filter"] = json!({"field":"v","op":"lt","value":-1});
+    wire["query"]["filter"] = filter;
     wire["time"] = json!({"from":"2026-01-01T00:00:00Z","to":"2026-01-02T00:00:00Z"});
-    reserved_mb(store, &wire)
+    wire
 }
 
-/// The decoded rows of the store's one part: (MiB held, MiB at the peak with the file).
-fn decoded_mb(store: &Store) -> (u64, u64) {
-    let part = store.manifest().parts[0].clone();
-    let bytes = fs::read(store.part(&part)).unwrap();
-    let source = Ident::new("events").unwrap();
-    let mut rows = Vec::new();
-    let decoded = allocation_counter::measure(|| rows = parquet::decode(&source, &bytes).unwrap());
-    assert_eq!(rows.len() as u64, part.rows);
+/// Reads one column and one property.
+fn narrow_query() -> Value {
+    keeps_no_row(json!({"field":"v","op":"lt","value":-1}))
+}
+
+/// Reads every column and every property the lines of [`lines_of`] have.
+fn wide_query(dense: bool) -> Value {
+    let mut fields: Vec<String> = [
+        "event",
+        "user_id",
+        "session_id",
+        "anon_id",
+        "writer_id",
+        "ingest_seq",
+        "city",
+        "amount",
+        "z",
+    ]
+    .map(str::to_owned)
+    .into();
+    if dense {
+        fields.extend((0..16).map(|p| format!("p{p:02}")));
+    }
+    let mut children: Vec<Value> = fields
+        .iter()
+        .map(|f| match f.as_str() {
+            "ingest_seq" | "amount" => json!({"field":f,"op":"gte","value":0}),
+            p if p.starts_with('p') => json!({"field":f,"op":"gte","value":0}),
+            _ => json!({"field":f,"op":"ne","value":"q"}),
+        })
+        .collect();
+    children.push(json!({"field":"v","op":"lt","value":-1}));
+    // A filter takes no more than sixteen children.
+    let groups: Vec<Value> = children.chunks(8).map(|g| json!({ "all": g })).collect();
+    keeps_no_row(json!({ "all": groups }))
+}
+
+/// (reserved, allocated) MiB of reading the store's one part.
+fn part_memory_mb(store: &Store, wire: &Value) -> (u64, u64) {
     (
-        decoded.bytes_current as u64 >> 20,
-        (decoded.bytes_max + bytes.len() as u64) >> 20,
+        reserved_mb(store, wire),
+        allocated(store, wire).div_ceil(1 << 20),
     )
 }
 
 #[test]
-fn a_part_reserves_at_least_what_decoding_it_allocates() {
+fn a_part_reserves_at_least_what_reading_it_allocates() {
     const ROWS: usize = 16_384;
+    let mut short = Vec::new();
     for dense in [false, true] {
         let store = Store::new();
         lines_of(&store, ROWS, dense);
         compact_into_one_part(&store, ROWS);
-        let (_, peak) = decoded_mb(&store);
-        let reserved = part_reservation_mb(&store);
-        assert!(
-            reserved >= peak,
-            "dense {dense}: reserves {reserved} MiB, allocates {peak} MiB"
-        );
+        for (name, wire) in [("narrow", narrow_query()), ("wide", wide_query(dense))] {
+            let (reserved, peak) = part_memory_mb(&store, &wire);
+            println!("dense {dense} {name}: reserves {reserved} MiB, allocates {peak} MiB");
+            if reserved < peak {
+                short.push((dense, name, reserved, peak));
+            }
+        }
     }
+    // Mostly text: few rows for the bytes, so what is held is mostly the text.
+    let store = Store::new();
+    lines_of_width(&store, MAX_PART_ROWS / 4, false, 4 * LINE);
+    assert_eq!(compact(&store).parts_written, 1);
+    for (name, wire) in [("narrow", narrow_query()), ("wide", wide_query(false))] {
+        let (reserved, peak) = part_memory_mb(&store, &wire);
+        println!("long {name}: reserves {reserved} MiB, allocates {peak} MiB");
+        if reserved < peak {
+            short.push((false, name, reserved, peak));
+        }
+    }
+    assert!(
+        short.is_empty(),
+        "(dense, query, reserved, allocated) {short:?}"
+    );
 }
 
 /// The table of reserved, allocated and resident memory for a full-size part. Takes minutes:
@@ -787,11 +846,11 @@ fn memory_table_of_a_full_size_part() {
         let before = measure();
         compact_into_one_part(&store, MAX_PART_ROWS);
         let after = measure();
-        let (held, peak) = decoded_mb(&store);
-        let reserved = part_reservation_mb(&store);
-        println!(
-            "dense {dense}: rows hold {held} MiB, decoding peaks at {peak} MiB, a part reserves {reserved} MiB"
-        );
+        for (name, wire) in [("narrow", narrow_query()), ("wide", wide_query(dense))] {
+            let (reserved, peak) = part_memory_mb(&store, &wire);
+            println!("dense {dense} {name}: a part reserves {reserved} MiB, allocates {peak} MiB");
+            assert!(reserved >= peak, "dense {dense} {name}");
+        }
         for ((name, raw), compacted) in ["aggregate", "funnel", "threshold"]
             .iter()
             .zip(before)
@@ -802,6 +861,5 @@ fn memory_table_of_a_full_size_part() {
             );
             assert!(compacted.0 >= compacted.1, "dense {dense} {name}");
         }
-        assert!(reserved >= peak, "dense {dense}");
     }
 }

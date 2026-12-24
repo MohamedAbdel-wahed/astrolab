@@ -46,7 +46,7 @@ use std::{
 };
 
 /// The bound a part is written under, so that a damaged row count cannot inflate a reservation.
-const MAX_PART_ROWS: u64 = 65_536;
+pub(super) const MAX_PART_ROWS: u64 = 65_536;
 
 /// Loads of the manifest repeated because a compaction replaced the index it named.
 const INDEX_ATTEMPTS: u32 = 16;
@@ -138,11 +138,11 @@ pub(super) fn raw_root(source: &Ident, root: &Path) -> Result<Option<SourceDir>,
     }
 }
 
-fn events() -> Result<Ident, Error> {
+pub(super) fn events() -> Result<Ident, Error> {
     Ident::new("events")
 }
 
-fn failed(kind: IoKind) -> Error {
+pub(super) fn failed(kind: IoKind) -> Error {
     match events() {
         Ok(source) => Error::IoError { source, kind },
         Err(e) => e,
@@ -159,37 +159,56 @@ pub(super) fn read_part(
     budget: &mut Budget,
 ) -> Result<(Vec<EventRecord>, u64), Error> {
     budget.check()?;
+    let (rows, (first, held)) = decode_part(dir, part)?;
+    budget.reserve(first)?;
+    budget.reserve(held.saturating_sub(first))?;
+    budget.check()?;
+    Ok((rows?, held.max(first)))
+}
+
+/// The rows of a part or what is wrong with them, and the bytes they need: before reading, held.
+pub(super) type Decoded = (Result<Vec<EventRecord>, Error>, (u64, u64));
+
+/// A listed part's file.
+pub(super) fn read_bytes(dir: &SourceDir, part: &Part) -> Result<Vec<u8>, Error> {
     let file = dir.open_file(&part.name)?.into_file();
     let length = file.metadata().map_err(|e| failed(e.kind().into()))?.len();
-    // Before reading: the file, its decompressed columns, and the rows built from them.
-    let listed = part.rows.min(MAX_PART_ROWS);
-    let mut reserved = length
-        .saturating_mul(5)
-        .saturating_add(listed.saturating_mul(1024));
-    budget.reserve(reserved)?;
     let mut bytes = Vec::new();
     file.take(length)
         .read_to_end(&mut bytes)
         .map_err(|e| failed(e.kind().into()))?;
-    let rows = parquet::decode(&events()?, &bytes)?;
+    Ok(bytes)
+}
+
+/// A part's rows, or what is wrong with them, and the memory they need: before reading and while
+/// held. Nothing is reserved here, so that parts can be decoded away from the query's budget; a
+/// failure to open or read is an error before any reservation.
+pub(super) fn decode_part(dir: &SourceDir, part: &Part) -> Result<Decoded, Error> {
+    let bytes = read_bytes(dir, part)?;
+    let length = bytes.len() as u64;
+    // Before reading: the file, its decompressed columns, and the rows built from them.
+    let listed = part.rows.min(MAX_PART_ROWS);
+    let first = length
+        .saturating_mul(5)
+        .saturating_add(listed.saturating_mul(1024));
+    let rows = parquet::decode(&events()?, &bytes).and_then(|rows| {
+        if rows.len() as u64 == part.rows {
+            Ok(rows)
+        } else {
+            Err(failed(IoKind::InvalidData))
+        }
+    });
     drop(bytes);
-    if rows.len() as u64 != part.rows {
-        return Err(failed(IoKind::InvalidData));
-    }
     // Compressible data holds far more than its file size suggests: account for what is held,
     // and for the file and columns that were alive beside the rows while they were built.
-    let held = rows
-        .iter()
-        .map(held_bytes)
-        .sum::<u64>()
-        .saturating_add(length)
-        .saturating_add(listed.saturating_mul(256));
-    if held > reserved {
-        budget.reserve(held - reserved)?;
-        reserved = held;
-    }
-    budget.check()?;
-    Ok((rows, reserved))
+    let held = rows.as_ref().map_or(0, |rows| {
+        rows.iter()
+            .map(held_bytes)
+            .sum::<u64>()
+            .saturating_add(length)
+            .saturating_add(listed.saturating_mul(256))
+    });
+    Ok((rows, (first, held)))
 }
 
 fn held_bytes(row: &EventRecord) -> u64 {
