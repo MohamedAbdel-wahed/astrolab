@@ -19,8 +19,8 @@ const flushTick = "astrolab:flush"
 //		s.Reports = []astrolab.Report{reports.DailyRevenue{}}
 //	})},
 //
-// It registers a [*Client] and a [*Tracker] as services, the astrolab: console commands and a
-// tick that sends buffered events. It adds no routes.
+// It registers a [*Client] and a [*Tracker] as services, the astrolab: console commands, a tick
+// that sends buffered events and the dashboard's pages at /astrolab (see [Dashboard]).
 type Package struct {
 	configure []func(*Settings)
 }
@@ -86,6 +86,11 @@ func (p *Package) Register(app *laravel.Registrar) error {
 			settings:           s,
 		},
 	)
+	if s.dashboardOn() {
+		if err := installDashboard(app, s, install, client, transport); err != nil {
+			return err
+		}
+	}
 	if s.ScheduleMaintenance && s.Enabled {
 		// A task runs for at most the maintenance timeout, so its lock outlives it and no more: a
 		// killed process delays the next run by little.

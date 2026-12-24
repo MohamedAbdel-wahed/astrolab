@@ -1,0 +1,56 @@
+{{template "astrolab::layout" .}}
+
+{{define "content"}}
+<div class="head">
+    <h1>Overview</h1>
+    {{if .Event}}<a class="chip" href="{{.AllHref}}">{{.Event}}<span aria-hidden="true">×</span><span class="hidden">Show every event</span></a>{{end}}
+    <button type="button" class="live" data-live-toggle hidden>Pause updates</button>
+    {{template "astrolab::ranges" .Ranges}}
+</div>
+
+{{if .Begin}}
+    <section class="panel start">
+        <h2>No events in the {{.Since}}</h2>
+        <p>Record one where something happens in your application, such as a finished payment:</p>
+        <pre>err := astrolab.Track(r, "order_paid", astrolab.Props{"amount": 45075, "user_id": user.ID})</pre>
+        <p>It appears here within seconds. Money is in the smallest unit: 45075 is 450.75.</p>
+    </section>
+{{else}}
+    <div data-live-part>
+        <section class="panel bare">
+            {{if eq .Totals.Status "ok"}}
+                <dl class="figures">
+                    <div><dt>Events</dt><dd>{{.Totals.Data.Events}}</dd></div>
+                    <div><dt>Users</dt><dd>{{.Totals.Data.Users}}</dd></div>
+                </dl>
+            {{else}}{{template "astrolab::status" .Totals}}{{end}}
+        </section>
+
+        <section class="panel">
+            <h2>{{if eq .Bucket "hour"}}Events per hour{{else}}Events per day{{end}}</h2>
+            {{if eq .Activity.Status "ok"}}
+                {{template "astrolab::result" .Activity.Data}}
+            {{else}}{{template "astrolab::status" .Activity}}{{end}}
+        </section>
+
+        <div class="two">
+            <section class="panel">
+                <h2>Most common events</h2>
+                {{if eq .Common.Status "ok"}}{{template "astrolab::bars" .Common.Data.Bars}}{{else}}{{template "astrolab::status" .Common}}{{end}}
+            </section>
+
+            <section class="panel">
+                <h2>Newest events</h2>
+                {{if eq .Newest.Status "ok"}}
+                    <ul class="newest">
+                        {{range .Newest.Data.Events}}
+                            <li><span>{{.Event}}{{if gt .Count 1}} <small>{{.Count}} times</small>{{end}}</span><time title="{{.At}}">{{.Ago}}</time></li>
+                        {{end}}
+                    </ul>
+                {{else}}{{template "astrolab::status" .Newest}}{{end}}
+            </section>
+        </div>
+        <p class="note">Times are in {{.Timezone}}.</p>
+    </div>
+{{end}}
+{{end}}

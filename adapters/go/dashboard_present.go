@@ -3,6 +3,7 @@ package astrolab
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -44,6 +45,7 @@ type presentation struct {
 	Table       tableView
 	Notes       []string
 	Timezone    string
+	Open        bool // the table starts open
 }
 
 type figure struct{ Label, Value string }
@@ -62,6 +64,12 @@ type chartData struct {
 	X      []string `json:"x"`
 	When   []string `json:"when"`
 	Series []series `json:"series"`
+}
+
+// JSON is Data for the chart's data attribute.
+func (c chartView) JSON() (string, error) {
+	body, err := json.Marshal(c.Data)
+	return string(body), err
 }
 
 type series struct {
@@ -89,6 +97,9 @@ type cohortView struct {
 	Name, Size string
 	Cells      map[int64]cohortCell
 }
+
+// Cell is the zero cell where a cohort has none for the offset.
+func (c cohortView) Cell(offset int64) cohortCell { return c.Cells[offset] }
 
 type cohortCell struct {
 	Text, Title string

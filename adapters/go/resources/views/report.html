@@ -1,0 +1,17 @@
+{{template "astrolab::layout" .}}
+
+{{define "content"}}
+<p class="back"><a href="{{.Back}}">All reports</a></p>
+<div class="head">
+    <h1>{{.Heading}}</h1>
+    {{template "astrolab::ranges" .Ranges}}
+</div>
+
+<section class="panel">
+    {{if eq .Panel.Status "ok"}}
+        {{template "astrolab::result" .Panel.Data}}
+    {{else if eq .Panel.Status "error"}}{{template "astrolab::problem" .Panel}}
+    {{else}}<p class="empty">This report found nothing in this time range. Check that the event names in it match the ones you track.</p>{{end}}
+</section>
+{{if .Timezone}}<p class="note">Times are in {{.Timezone}}.</p>{{end}}
+{{end}}

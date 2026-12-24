@@ -1,0 +1,12 @@
+<ul class="bars">
+    {{range .}}
+        <li>
+            <span class="name" title="{{.Name}}">
+                {{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}
+            </span>
+            <span class="value">{{.Text}}</span>
+            <svg class="bar" aria-hidden="true"><rect width="{{.Width}}%" height="100%" rx="3"/></svg>
+            {{if .Last}}<span class="aside">last one {{.Last}}</span>{{end}}
+        </li>
+    {{end}}
+</ul>
