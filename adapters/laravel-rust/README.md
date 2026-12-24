@@ -5,8 +5,8 @@ analytics core runs inside your application; there is no separate service.
 
 ## Install
 
-Rust 1.100.1 or newer. **Not on crates.io yet.** From the first release, run this in your
-application's directory; it adds the crate and registers the provider, asking once:
+Rust 1.100.1 or newer. In your application's directory, this adds the crate from crates.io and
+registers the provider, asking once:
 
 ```bash
 curl -fsSL https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/latest/download/install.sh | sh
@@ -22,11 +22,7 @@ laravel = { package = "laravel-rust", version = "0.5" }
 
 The package is `laravel-astrolab`; in code it is `astrolab_laravel`.
 
-Until then, depend on a checkout of the repository by path:
-
-```toml
-laravel-astrolab = { path = "../laravel-astrolab/adapters/laravel-rust" }
-```
+The dashboard and its switches are in the releases after 0.1.0; 0.1.0 has neither.
 
 ### Build profile
 
@@ -73,7 +69,7 @@ boot. Without the attribute, implement `ReportName` yourself.
 ### Without a list: `auto-discover`
 
 ```toml
-laravel-astrolab = { path = "../laravel-astrolab/adapters/laravel-rust", features = ["auto-discover"] }
+laravel-astrolab = { version = "0.1", features = ["auto-discover"] }
 ```
 
 Every `#[report]` linked into the program then registers itself, and `with_reports` is only needed
@@ -101,10 +97,73 @@ an export directory elsewhere, are left as they are.
 containment, database sources and limits, and adds the public directory, the log sources, the hash
 key, money fields and the reports.
 
+## Dashboard
+
+The provider serves four pages at `/astrolab`: **Overview** (events and users, the most common and
+the newest events), **Reports** (your reports, drawn by the kind of their query), **Logs** and
+**Health** (the checks of `astrolab:doctor`). The pages, the stylesheet and the script are inside
+the crate: nothing to publish and nothing to build.
+
+**Who may open it.** Where `APP_ENV` is exactly `local`, everyone. Everywhere else nobody, with a
+403, until you name a policy method, as with any other ability of your application:
+
+```rust,no_run
+use astrolab_laravel::AstrolabServiceProvider;
+use laravel::auth::policy;
+use laravel::foundation::Application;
+
+#[derive(Clone)]
+struct User {
+    id: i64,
+    is_admin: bool,
+}
+# impl laravel::auth::Authenticatable for User {
+#     type Id = i64;
+#     fn auth_id(&self) -> i64 { self.id }
+#     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+#     fn remember_token(&self) -> Option<&str> { None }
+# }
+
+struct DashboardPolicy;
+
+#[policy]
+impl DashboardPolicy {
+    fn view_astrolab(user: &User) -> bool {
+        user.is_admin
+    }
+}
+
+let app = Application::configure()
+    .with_providers(|providers| {
+        providers.add(
+            AstrolabServiceProvider::default().with_gate(DashboardPolicy::view_astrolab),
+        );
+    })
+    .create();
+```
+
+The policy asks about the signed-in user, so your application's authentication has to be set up.
+The pages only read; every route is a GET.
+
+| Variable | Meaning |
+|---|---|
+| `ASTROLAB_ENABLED` | `false`: `track()` records nothing, there is no dashboard and nothing is scheduled. Queries your code runs still answer (default `true`) |
+| `ASTROLAB_DASHBOARD_ENABLED` | `false`: the dashboard has no routes (default `true`) |
+| `ASTROLAB_DASHBOARD_PATH` | Where it answers (default `astrolab`) |
+| `ASTROLAB_DASHBOARD_DOMAIN` | The only host it answers on (default: any) |
+| `ASTROLAB_DASHBOARD_TIMEZONE` | The IANA zone of the times and days on the pages (default `UTC`) |
+| `ASTROLAB_LOGS_ENABLED` | `false`: no log pages and no link to them (default `true`) |
+
+**The log pages** chart each log source you configure (below). Their list of single entries, the
+repeated entries and the page of one entry need an operation that this version's core does not have
+yet; until then those parts say that they need a newer engine. Secrets in log lines are hidden by
+pattern matching, so some may remain: treat access to these pages as access to the logs.
+
 ## Log sources
 
 No log source is configured by default, because where an application's logs are is not something
-a package can know. `events`, the store `track()` writes to, is there. Add what you have; this adds
+a package can know. `events`, the store `track()` writes to, is there. Add what you have;
+`app_log` reads `storage/logs/laravel*.log` the same way. This adds
 nginx, with the core's documented settings (`/var/log/nginx/access.log*` with `$request_time`):
 
 ```rust,no_run

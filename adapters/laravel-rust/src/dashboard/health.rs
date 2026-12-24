@@ -30,7 +30,7 @@ pub(crate) async fn show(astrolab: Inject<Astrolab>, reports: Inject<Reports>) -
 
 /// `name: what was found`.
 fn split(line: &str) -> (String, &str) {
-    let (name, message) = line.split_once(": ").unwrap_or(("check", line));
+    let (name, message) = line.split_once(": ").unwrap_or(("engine", line));
     let mut chars = name.chars();
     let name = chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()

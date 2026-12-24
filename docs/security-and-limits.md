@@ -325,7 +325,13 @@ Applied in `track()`'s path **before** anything is written to disk, so raw PII n
 
 ## 10. HTTP routes
 
-Laravel Rust and Laravel Go: the packages register no routes.
+Laravel Go: the package registers no routes.
+
+Laravel Rust has the dashboard described below for PHP, with these differences. Outside
+`APP_ENV=local` every route answers 403 until the application gives the provider a policy method with
+`with_gate`; only `local`, spelled exactly so, is open. The core runs inside the application, so
+reading the logs is done with the application's own rights. `APP_DEBUG` decides whether a problem's
+own message is shown, and pages are written with every value escaped.
 
 Laravel PHP has a dashboard at `/astrolab`, on by default and closed by default. With
 `APP_ENV=local` it is open, as Telescope and Horizon are; in every other environment each of its routes,
