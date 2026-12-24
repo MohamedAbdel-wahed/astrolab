@@ -115,7 +115,7 @@ main.wide > .panel, main.wide > .head { max-width: 1124px; margin: 28px auto; }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .card { display: grid; grid-template-columns: 112px minmax(0, 1fr); height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
 a.card:hover { border-color: var(--k); text-decoration: none; }
-.times { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 14px 6px; background: color-mix(in srgb, var(--k) 15%, var(--surface)); color: color-mix(in srgb, var(--k) 75%, var(--ink)); font-size: 13px; font-weight: 600; }
+.times { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 14px 6px; background: color-mix(in srgb, var(--k) 15%, var(--surface)); color: color-mix(in srgb, var(--k) 65%, var(--ink)); font-size: 13px; font-weight: 600; }
 .times b { font-size: 34px; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; }
 .about { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px; }
 .about strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 17px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
@@ -166,7 +166,7 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .days span { white-space: nowrap; }
 .days a:hover { border-color: var(--accent); text-decoration: none; }
 .days small { display: block; color: var(--good); font-size: 13px; }
-.days small.bad { color: var(--k-error); font-weight: 650; }
+.days small.bad { color: var(--bad); font-weight: 650; }
 .days a[aria-current] { border-color: var(--accent); background: var(--accent); color: var(--on); }
 .days a[aria-current] > * { color: inherit; }
 .fold > summary, .data summary { width: max-content; padding: 4px 0; color: var(--soft); font-size: 13px; cursor: pointer; }

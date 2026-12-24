@@ -64,4 +64,43 @@ it('reads the application\'s own log', function (string $timezone) {
     expect($links((string) $this->get("/astrolab/logs/app_log?from=$since&to=$until")->getContent()))->toHaveCount(50);
 })->with(['UTC', 'Africa/Cairo', 'America/New_York']);
 
+it('finds nginx\'s own reason for a failed request, whatever the zone of the server', function () {
+    $binary = getenv('ASTROLAB_ENGINE_BIN');
+    if ($binary === false || ! is_executable($binary)) {
+        $this->markTestSkipped('ASTROLAB_ENGINE_BIN does not name an engine binary');
+    }
+    $dir = Dirs::dir();
+    mkdir($dir.'/logs');
+    mkdir($dir.'/data', 0750);
+    config([
+        'app.key' => 'base64:'.base64_encode(random_bytes(32)),
+        'app.env' => 'local',
+        'astrolab.engine.binary' => $binary,
+        'astrolab.engine.mode' => 'cli',
+        'astrolab.engine.config' => $dir.'/astrolab.toml',
+        'astrolab.storage.root' => $dir.'/data',
+        'astrolab.storage.export_dir' => $dir.'/data/exports',
+        'astrolab.sources' => [
+            'nginx' => ['kind' => 'logs', 'parser' => 'nginx_combined_request_time', 'log_format' => '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $request_time', 'base_dir' => $dir.'/logs', 'glob' => 'access.log'],
+            'nginx_error' => ['kind' => 'logs', 'parser' => 'nginx_error', 'base_dir' => $dir.'/logs', 'glob' => 'error.log', 'timezone' => 'Asia/Tokyo'],
+        ],
+    ]);
+    $this->app['env'] = 'local';
+    file_put_contents($dir.'/astrolab.toml', EngineConfig::render($this->app->make(Settings::class)));
+
+    $end = new DateTimeImmutable('-1 hour', new DateTimeZone('Asia/Tokyo'));
+    $line = static fn (string $why, string $ip, string $path): string => $end->format('Y/m/d H:i:s').' [error] 8#8: *5 '.$why.', client: '.$ip.', server: shop.test, request: "POST '.$path.' HTTP/1.1", upstream: "fastcgi://127.0.0.1:9000", host: "shop.test"'."\n";
+    file_put_contents($dir.'/logs/access.log', '203.0.113.9 - - ['.$end->format('d/M/Y:H:i:s O').'] "POST /checkout HTTP/1.1" 502 157 "-" "Mozilla/5.0" 2.500'."\n");
+    file_put_contents($dir.'/logs/error.log', $line('its own reason', '203.0.113.9', '/checkout').$line('of another visitor', '203.0.113.8', '/checkout').$line('of another page', '203.0.113.9', '/cart'));
+
+    $list = (string) $this->get('/astrolab/logs/nginx')->assertOk()->getContent();
+    expect(preg_match('~href="(/astrolab/logs/nginx/[^"?]+)~', $list, $m))->toBe(1);
+    $page = (string) $this->get($m[1])->assertOk()->getContent();
+    // Only its own among the reasons.
+    $reasons = strstr((string) strstr($page, 'What nginx says went wrong'), 'Found by time, address and path', true);
+    expect($reasons)->toContain('its own reason')->not->toContain('of another');
+
+    $this->get('/astrolab/logs/nginx_error?level[]=error')->assertOk()->assertSee('its own reason')->assertSee('of another visitor')->assertSee('POST /cart');
+});
+
 afterEach(fn () => date_default_timezone_set('UTC'));
