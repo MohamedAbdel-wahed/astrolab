@@ -245,6 +245,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // The reports, each from its own page. Two at a time, and only those near the screen: the engine
   // answers a few questions at once, and others ask it too.
+  // Health is not in the menu: the pages say when something needs fixing, and nothing otherwise.
+  // The checks run the engine, so one answer serves every page of this tab for a minute.
+  const health = document.querySelector('[data-health]');
+  const kept = 'astrolab-health';
+  const warn = (failing) => {
+    if (!failing) return;
+    const line = html('p', 'warning', failing === 1 ? '1 thing in Astrolab’s setup needs fixing. ' : `${failing} things in Astrolab’s setup need fixing. `);
+    html('a', '', failing === 1 ? 'Show it' : 'Show them', line).href = health.dataset.health;
+    health.replaceChildren(line);
+  };
+  const check = async () => {
+    try {
+      const last = JSON.parse(sessionStorage.getItem(kept));
+      if (last?.from === health.dataset.health && Date.now() - last.at < 60000) return warn(last.failing);
+    } catch { /* asked again */ }
+    try {
+      const answer = await fetch(health.dataset.health, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+      if (!answer.ok || answer.redirected) return;
+      const { failing } = await answer.json();
+      warn(failing);
+      sessionStorage.setItem(kept, JSON.stringify({ from: health.dataset.health, at: Date.now(), failing }));
+    } catch { /* no answer, or not kept */ }
+  };
+  if (health) check();
+  // The Health page has just looked, so the next page asks again.
+  else try { sessionStorage.removeItem(kept); } catch { /* none kept */ }
+
   const waiting = [];
   let asking = 0;
   const zones = document.querySelector('[data-reports-note]');

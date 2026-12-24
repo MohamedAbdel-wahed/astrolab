@@ -85,7 +85,8 @@ Copy the styles and the script unchanged, then make the pages produce the HTML t
   `LOG_DAILY_DAYS=14` was agreed for PHP after 0.3.0. Rust and Go need their own framework's words for it.
 - Examples and defaults suit any application: no shop, no currency.
 - Switches are environment variables, and the code follows the framework's own provider structure.
-- Still open: whether Health leaves the menu, with a warning on the pages only when something is wrong.
+- Health is not in the menu. The pages warn at the top, with a link to it, only when a check fails; notes do not count.
+  The script asks after the page is shown, because the checks run the engine, and keeps the answer for a minute.
 - Only the official Laravels. No native Go package, no Goravel (decision D18).
 
 ## Step 5: releasing them

@@ -586,8 +586,8 @@ it('has the pages in the menu, with each log under Logs, and the filters above t
     $menu = static fn (string $url): string => (string) strstr((string) strstr((string) test()->get($url)->assertOk()->getContent(), '<nav id="pages"'), '</nav>', true);
 
     // On every page, without a log marked where none is open.
-    expect($menu('/astrolab/health'))->toContain('Overview', 'Reports', '/astrolab/logs/app_log"', '/astrolab/logs/nginx_error"')
-        ->and(substr_count($menu('/astrolab/health'), 'aria-current="page"'))->toBe(1);
+    expect($menu('/astrolab/reports'))->toContain('Overview', 'Reports', '/astrolab/logs/app_log"', '/astrolab/logs/nginx_error"')
+        ->and(substr_count($menu('/astrolab/reports'), 'aria-current="page"'))->toBe(1);
     // The one that is open is marked, not Logs as well, and the next one keeps the time.
     foreach (['/astrolab/logs/nginx_error?range=30d', '/astrolab/logs/nginx_error/7-12'] as $url) {
         expect($menu($url))->toMatch('~logs/nginx_error[^>]*aria-current="page"~')

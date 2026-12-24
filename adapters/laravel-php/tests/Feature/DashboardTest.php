@@ -111,7 +111,7 @@ it('answers at the configured path and domain', function () {
     answering(overviewAnswer());
     rebootDashboard(['astrolab.dashboard.path' => '/admin/stats/', 'astrolab.dashboard.domain' => 'stats.example.com']);
 
-    $this->get('http://stats.example.com/admin/stats')->assertOk()->assertSee('/admin/stats/health');
+    $this->get('http://stats.example.com/admin/stats')->assertOk()->assertSee('data-health="/admin/stats/health"', false);
     $this->get('http://example.com/admin/stats')->assertNotFound();
     $this->get('/astrolab')->assertNotFound();
 });
@@ -249,6 +249,22 @@ it('shows what doctor finds, the problems first', function () {
     local();
 
     $this->get('/astrolab/health')->assertOk()->assertSee('need')->assertSeeInOrder(['Needs fixing', 'Engine binary', 'Good to know', 'Working']);
+});
+
+it('has Health out of the menu, and tells the other pages how much needs fixing', function () {
+    local();
+    answering(overviewAnswer());
+
+    foreach (['/astrolab', '/astrolab/reports'] as $url) {
+        $page = (string) $this->get($url)->assertOk()->assertSee('data-health="/astrolab/health"', false)->getContent();
+        expect((string) strstr((string) strstr($page, '<nav id="pages"'), '</nav>', true))->toContain('Reports')->not->toContain('Health');
+    }
+    // Its own page has the whole answer already.
+    $page = (string) $this->get('/astrolab/health')->assertOk()->assertDontSee('data-health', false)->getContent();
+
+    $answer = $this->get('/astrolab/health', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+    expect($answer->json())->toBe(['failing' => substr_count($page, 'class="mark bad"')])
+        ->and($answer->json('failing'))->toBeGreaterThan(0);
 });
 
 it('serves its two files and nothing else', function () {

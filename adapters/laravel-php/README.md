@@ -121,7 +121,8 @@ Open `/astrolab` in your browser.
 - **Reports**: every class in `app/Reports` with its result, all on one page, drawn by what its query asks for: columns or
   lines over time, bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
 - **Logs**: read the log sources in `config/astrolab.php`, see [Logs](#logs-pages) below.
-- **Health**: what `astrolab:doctor` finds.
+- **Health**: what `astrolab:doctor` finds. It is not in the menu: when something needs fixing, every page says so at
+  its top, with a link. You can always open it at `/astrolab/health`.
 
 With `APP_ENV=local` anyone who reaches the application can open it. Everywhere else nobody can, until you
 say who in `app/Providers/AstrolabServiceProvider.php`:
@@ -171,7 +172,8 @@ sudo systemctl restart php8.4-fpm   # your version
 The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read.
 If the server has several sites, give each its own `error_log`: one shared file shows the errors of all.
 
-The pages work without JavaScript. With it, the first page updates itself every 10 seconds.
+The Overview, log and Health pages work without JavaScript. The charts, the results on the Reports page, and the warning
+that something needs fixing need it. With it, the first page also updates itself every 10 seconds.
 
 > **Logs hold private data.** Whoever passes the `viewAstrolab` gate can read them. Values that look
 > like passwords, tokens and keys are replaced with `[hidden]`, but this is pattern matching and some
