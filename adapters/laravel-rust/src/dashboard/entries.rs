@@ -1,8 +1,8 @@
-//! The one place the dashboard asks the core about single log entries. The request and the answer
-//! are those of `docs/log-entries.md`.
+//! The one place the dashboard asks the core about single log entries, and how a refusal reaches
+//! a panel.
 use serde_json::Value;
 
-use crate::Astrolab;
+use crate::{Astrolab, Error};
 
 /// A refusal, as a panel shows it.
 #[derive(Debug, Clone)]
@@ -11,22 +11,26 @@ pub(crate) struct Failed {
     pub message: String,
 }
 
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
+
 pub(crate) async fn read(astrolab: &Astrolab, request: Value) -> Result<Value, Failed> {
     #[cfg(test)]
     if let Some(answer) = tests::answer(&request) {
         return answer;
     }
-    // CONNECT HERE: this version of the core has no `entries`. When it has, run
-    // `astrolab::entries::run` on the request's bytes on a blocking thread, with
-    // `astrolab.shared_config()`, and give back the answer as a `Value`.
-    let _ = (astrolab, request);
-    Err(Failed {
-        code: "newer_engine_required",
-        message: "this core has no entries operation".to_owned(),
-    })
+    let answer = astrolab.read_entries(request).await?;
+    // Strings, numbers and lists: it cannot fail.
+    serde_json::to_value(answer).map_err(|_| Error::Internal.into())
 }
 
-/// Stands in for the core: the tests say what it answers.
+/// Stands in for the core where a test needs an answer that no log file gives.
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{cell::RefCell, sync::Arc};

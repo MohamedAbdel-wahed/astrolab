@@ -154,10 +154,10 @@ The pages only read; every route is a GET.
 | `ASTROLAB_DASHBOARD_TIMEZONE` | The IANA zone of the times and days on the pages (default `UTC`) |
 | `ASTROLAB_LOGS_ENABLED` | `false`: no log pages and no link to them (default `true`) |
 
-**The log pages** chart each log source you configure (below). Their list of single entries, the
-repeated entries and the page of one entry need an operation that this version's core does not have
-yet; until then those parts say that they need a newer engine. Secrets in log lines are hidden by
-pattern matching, so some may remain: treat access to these pages as access to the logs.
+**The log pages** chart each log source you configure (below), list its entries with filters and a
+search, count what repeats, and show one entry with its details and stack trace. Secrets in log
+lines are hidden by pattern matching, so some may remain: treat access to these pages as access to
+the logs.
 
 ## Log sources
 
@@ -183,6 +183,26 @@ let app = Application::configure()
 `logger` and `msg` fields from `storage/logs/app*.ndjson`; check that your logging channel writes
 that shape. To read a format or place of your own, insert a `core::config::SourceConfig::Logs`. `astrolab:doctor` fails when a configured log directory is
 missing.
+
+To read entries in your own code, with the same masking:
+
+```rust,no_run
+# async fn run() -> Result<(), astrolab_laravel::Error> {
+use astrolab_laravel::Astrolab;
+
+let page = Astrolab::entries("app_log")
+    .levels(["error", "critical"])
+    .search("payment")
+    .limit(20)
+    .get()
+    .await?;
+for entry in &page.entries {
+    println!("{} {}", entry["ts"], entry["message"]);
+}
+// `page.next` goes to `after(..)` for the older ones; `entry["id"]` to `find(..)`.
+# Ok(())
+# }
+```
 
 ## Schedule
 

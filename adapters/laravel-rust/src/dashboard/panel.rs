@@ -71,10 +71,6 @@ fn explain(code: &str) -> (&'static str, &'static str) {
             "Retention needs compacted data",
             "Run laravel astrolab:compact, then open this page again.",
         ),
-        "newer_engine_required" => (
-            "This needs a newer engine",
-            "Update the laravel-astrolab crate and build the application again.",
-        ),
         "too_busy" => ("The engine is busy", "Wait a moment and reload."),
         _ => (
             "The engine refused this",

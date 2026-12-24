@@ -338,6 +338,12 @@ async fn lists_the_reports_and_shows_one() {
         "{html}"
     );
     assert!(html.contains("<strong>Daily revenue</strong>"), "{html}");
+    assert!(
+        html.contains(
+            "<span title=\"astrolab_laravel::dashboard::tests::DailyRevenue\">DailyRevenue</span>"
+        ),
+        "{html}"
+    );
 
     let html = app
         .get("/astrolab/reports/daily-revenue?range=24h")
@@ -423,3 +429,4 @@ async fn links_to_the_logs_only_when_they_are_on() {
 }
 
 mod logs;
+mod real;
