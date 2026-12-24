@@ -18,7 +18,7 @@ use std::{
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-/// A directory of logs, with a Laravel, an nginx and a JSON lines source over it.
+/// A directory of logs, with a Laravel, an access, an error and a JSON lines source over it.
 struct Logs {
     dir: PathBuf,
     config: Config,
@@ -56,6 +56,14 @@ base_dir = "{d}"
 glob = "access.log*"
 {extra}
 [[sources.web.endpoint_rules]]
+match = "/users/:id"
+[sources.errors]
+kind = "logs"
+parser = "nginx_error"
+base_dir = "{d}"
+glob = "error.log*"
+{extra}
+[[sources.errors.endpoint_rules]]
 match = "/users/:id"
 [sources.json]
 kind = "logs"
@@ -1169,4 +1177,312 @@ fn time_and_rows_are_bounded() {
         .ask(&json!({"source":"app","search":"absent-word"}))
         .unwrap_err();
     assert_eq!(rows.code(), "limit_exceeded");
+}
+
+/// A line of nginx's error log, `second` seconds into March 2026.
+fn fault(second: u64, level: &str, text: &str) -> String {
+    let date = clock(second).0.replace('-', "/");
+    format!("{date} [{level}] 1234#1234: *56 {text}\n")
+}
+
+const CLIENT: &str = "client: 203.0.113.20, server: shop.test";
+
+/// The sample of the contract, as nginx writes it.
+const REFUSED: &str = r#"connect() failed (111: Connection refused) while connecting to upstream, client: 203.0.113.20, server: shop.test, request: "POST /checkout HTTP/1.1", upstream: "fastcgi://127.0.0.1:9000", host: "shop.test", referrer: "https://shop.test/cart""#;
+
+fn samples() -> String {
+    let timed_out = format!(
+        "upstream timed out (110: Connection timed out) while reading response header from upstream, {CLIENT}, request: \"GET /users/42?x=1 HTTP/1.1\", upstream: \"http://127.0.0.1:8000/users/42?x=1\", host: \"shop.test\""
+    );
+    let no_upstreams = format!(
+        "no live upstreams while connecting to upstream, {CLIENT}, request: \"GET /users/7 HTTP/1.1\", upstream: \"http://app/users/7\", host: \"shop.test\""
+    );
+    let body = "a client request body is buffered to a temporary file /var/lib/nginx/body/0000000001, client: 198.51.100.4, server: shop.test, request: \"POST /upload HTTP/1.1\", host: \"shop.test\"";
+    let handshake = "SSL_do_handshake() failed (SSL: error:0A00006C:SSL routines::bad key share) while SSL handshaking, client: 198.51.100.9, server: 0.0.0.0:443";
+    let stderr = format!(
+        "FastCGI sent in stderr: \"PHP message: PHP Fatal error:  Uncaught Exception: boom in /var/www/a.php:3\nStack trace:\n#0 {{main}}\n  thrown in /var/www/a.php on line 3\" while reading response header from upstream, {CLIENT}, request: \"GET /a HTTP/1.1\", upstream: \"fastcgi://unix:/run/php/php-fpm.sock:\", host: \"shop.test\""
+    );
+    [
+        "2026/03/01 00:00:00 [notice] 1#1: using the \"epoll\" event method\n".to_owned(),
+        fault(1, "error", REFUSED),
+        fault(2, "error", &timed_out),
+        fault(3, "error", &no_upstreams),
+        fault(4, "warn", body),
+        fault(5, "info", handshake),
+        fault(6, "error", &stderr),
+        "2026/03/01 00:00:07 [emerg] 1#1: bind() to 0.0.0.0:80 failed (98: Address already in use)\n"
+            .to_owned(),
+    ]
+    .concat()
+}
+
+#[test]
+fn the_error_log_lists_and_shows_an_entry() {
+    let logs = Logs::new();
+    logs.write("error.log", fault(1, "error", REFUSED));
+    let answer = logs.answer(json!({"source":"errors"}));
+    assert_eq!(answer["parser"], "nginx_error");
+    let brief = answer["entries"][0].clone();
+    assert_eq!(
+        brief,
+        json!({
+            "id": brief["id"], "ts": clock(1).1, "level": "error", "channel": "nginx",
+            "message": "connect() failed (111: Connection refused) while connecting to upstream",
+            "truncated": true, "method": "POST", "path": "/checkout", "ip": "203.0.113.20",
+        })
+    );
+    let whole = logs.entries(json!({"source":"errors","mode":"entry","id":brief["id"]}))[0].clone();
+    assert_eq!(
+        whole,
+        json!({
+            "id": brief["id"], "ts": clock(1).1, "level": "error", "channel": "nginx",
+            "message": "connect() failed (111: Connection refused) while connecting to upstream",
+            "truncated": false, "method": "POST", "path": "/checkout", "endpoint": "(other)",
+            "ip": "203.0.113.20", "server": "shop.test", "target": "/checkout",
+            "protocol": "HTTP/1.1", "upstream": "fastcgi://127.0.0.1:9000",
+            "host": "shop.test", "referer": "https://shop.test/cart",
+        })
+    );
+    println!("LIST {answer}");
+    println!(
+        "ENTRY {}",
+        logs.answer(json!({"source":"errors","mode":"entry","id":brief["id"]}))
+    );
+}
+
+#[test]
+fn every_kind_of_line_is_one_entry() {
+    let logs = Logs::new();
+    logs.write("error.log", samples());
+    let answer = logs.answer(json!({"source":"errors"}));
+    assert_eq!(answer["unreadable_lines"], 0);
+    let entries = answer["entries"].as_array().unwrap();
+    assert_eq!(
+        texts(entries, "level"),
+        [
+            "emergency",
+            "error",
+            "info",
+            "warning",
+            "error",
+            "error",
+            "error",
+            "notice"
+        ]
+    );
+    // PHP's lines stay with theirs, and the members at their end are read.
+    let stderr = &entries[1];
+    assert_eq!(stderr["path"], "/a");
+    let whole =
+        logs.entries(json!({"source":"errors","mode":"entry","id":stderr["id"]}))[0].clone();
+    let message = whole["message"].as_str().unwrap();
+    assert!(message.starts_with("FastCGI sent in stderr: \"PHP message: PHP Fatal"));
+    assert!(message.contains("\n#0 {main}\n"));
+    assert!(message.ends_with("while reading response header from upstream"));
+    assert_eq!(whole["upstream"], "fastcgi://unix:/run/php/php-fpm.sock:");
+    // A startup line has no members at all, a handshake no request.
+    let notice = entries[7].as_object().unwrap();
+    assert!(!notice.contains_key("ip") && !notice.contains_key("path"));
+    assert_eq!(entries[2]["ip"], "198.51.100.9");
+    assert!(entries[2].get("method").is_none());
+    let one = logs.entries(json!({"source":"errors","mode":"entry","id":entries[5]["id"]}));
+    assert_eq!(one[0]["endpoint"], "/users/:id");
+    // Pages give the same entries, and so does reading from a time.
+    assert_eq!(logs.pages(&json!({"source":"errors"}), 3, None), *entries);
+    let before = logs.entries(json!({"source":"errors","to":clock(7).1}));
+    assert_eq!(before, entries[1..]);
+}
+
+#[test]
+fn the_error_log_is_filtered_and_searched() {
+    let logs = Logs::new();
+    logs.write("error.log", samples());
+    let count = |filter: Value| {
+        let mut request = json!({"source":"errors"});
+        for (name, value) in filter.as_object().unwrap() {
+            request[name] = value.clone();
+        }
+        logs.entries(request).len()
+    };
+    assert_eq!(count(json!({"ip":"203.0.113.20"})), 4);
+    // Exact: not a part of an address.
+    assert_eq!(count(json!({"ip":"203.0.113.2"})), 0);
+    assert_eq!(count(json!({"path":"/users/"})), 2);
+    assert_eq!(count(json!({"path":"/users/","ip":"203.0.113.20"})), 2);
+    assert_eq!(count(json!({"path":"x=1"})), 0, "no query string in a path");
+    assert_eq!(count(json!({"levels":["WARNING","emergency"]})), 2);
+    assert_eq!(count(json!({"levels":["warn"]})), 0);
+    assert_eq!(count(json!({"from":clock(2).1,"to":clock(4).1})), 2);
+    assert_eq!(count(json!({"search":"Connection refused"})), 1);
+    assert_eq!(count(json!({"search":"fastcgi://127"})), 1);
+    // Words of the engine's own, which the file does not have.
+    assert_eq!(count(json!({"search":"warning"})), 1);
+    assert_eq!(count(json!({"search":"emergency"})), 1);
+    assert_eq!(count(json!({"search":"nginx"})), 8);
+    assert_eq!(count(json!({"search":"users/:id"})), 2);
+    for (source, bad) in [
+        ("errors", json!({"status_min":500})),
+        ("errors", json!({"min_seconds":1})),
+        ("errors", json!({"ip":""})),
+        ("errors", json!({"ip":"1".repeat(65)})),
+        ("app", json!({"ip":"203.0.113.20"})),
+        ("json", json!({"ip":"203.0.113.20"})),
+    ] {
+        let mut request = json!({"source":source});
+        for (name, value) in bad.as_object().unwrap() {
+            request[name] = value.clone();
+        }
+        let error = logs.ask(&request).unwrap_err();
+        assert_eq!(error.code(), "spec_invalid", "{request}");
+    }
+}
+
+#[test]
+fn the_access_log_is_filtered_by_address() {
+    let logs = Logs::new();
+    let other = hit(2, "/b", 200, "0.1").replace("192.0.2.1 ", "192.0.2.10 ");
+    logs.write("access.log", hit(1, "/a", 502, "0.1") + &other);
+    let paths = |ip: &str| texts(&logs.entries(json!({"source":"web","ip":ip})), "path");
+    assert_eq!(paths("192.0.2.1"), ["/a"]);
+    assert_eq!(paths("192.0.2.10"), ["/b"]);
+    assert!(paths("192.0.2").is_empty());
+}
+
+#[test]
+fn an_address_left_out_cannot_be_filtered_on() {
+    let logs = Logs::with("queryable = [\"ts\", \"message\", \"time_local\", \"path\"]");
+    logs.write("error.log", fault(1, "error", REFUSED));
+    logs.write("access.log", hit(1, "/a", 200, "0.1"));
+    for source in ["errors", "web"] {
+        let e = logs.entries(json!({"source":source}))[0].clone();
+        assert!(e.get("ip").is_none(), "{e}");
+        let refused = logs
+            .ask(&json!({"source":source,"ip":"203.0.113.20"}))
+            .unwrap_err();
+        assert_eq!(refused.code(), "field_not_allowed");
+    }
+    let e = logs.entries(json!({"source":"errors"}))[0].clone();
+    assert!(e.get("level").is_none() && e.get("method").is_none());
+    assert_eq!(e["path"], "/checkout");
+    assert!(
+        logs.entries(json!({"source":"errors","search":"shop.test"}))
+            .is_empty()
+    );
+}
+
+#[test]
+fn errors_are_grouped_by_level_and_message() {
+    let logs = Logs::new();
+    let refused = |n| format!("connect() failed ({n}: Connection refused), {CLIENT}");
+    logs.write(
+        "error.log",
+        fault(1, "error", &refused(111))
+            + &fault(2, "error", &refused(110))
+            + &fault(3, "crit", &refused(111)),
+    );
+    let groups = logs.answer(json!({"source":"errors","mode":"groups"}))["groups"].clone();
+    assert_eq!(groups.as_array().unwrap().len(), 2);
+    assert_eq!(
+        groups[1],
+        json!({"id": groups[1]["id"], "level": "error", "channel": "nginx",
+            "message": "connect() failed (110: Connection refused)", "count": 2,
+            "first": clock(1).1, "last": clock(2).1})
+    );
+    assert_eq!(groups[0]["level"], "critical");
+}
+
+#[test]
+fn the_sources_zone_is_the_error_logs() {
+    let mut logs = Logs::new();
+    let source = logs
+        .config
+        .sources
+        .get_mut(&astrolab::spec::Ident::new("errors").unwrap())
+        .unwrap();
+    if let astrolab::config::SourceConfig::Logs { timezone, .. } = source {
+        *timezone = "Africa/Cairo".into();
+    }
+    logs.write("error.log", fault(36_000, "error", "boom"));
+    let e = logs.entries(json!({"source":"errors"}))[0].clone();
+    assert_eq!(e["ts"], "2026-03-01T08:00:00Z");
+}
+
+#[test]
+fn secrets_in_the_error_log_are_hidden() {
+    let logs = Logs::new();
+    logs.write(
+        "error.log",
+        fault(
+            1,
+            "error",
+            &format!(
+                "token=msgsecret1 rejected, {CLIENT}, request: \"GET /a?password=urlsecret2 HTTP/1.1\", upstream: \"http://u:upsecret3@app/a\", host: \"shop.test\", referrer: \"https://shop.test/?secret=refsecret4\""
+            ),
+        ),
+    );
+    let brief = logs.entries(json!({"source":"errors"}))[0].clone();
+    let whole = logs.entries(json!({"source":"errors","mode":"entry","id":brief["id"]}))[0].clone();
+    let groups = logs.answer(json!({"source":"errors","mode":"groups"}));
+    for secret in ["msgsecret1", "urlsecret2", "upsecret3", "refsecret4"] {
+        for shown in [&brief, &whole, &groups] {
+            assert!(!shown.to_string().contains(secret), "{shown}");
+        }
+        assert!(
+            logs.entries(json!({"source":"errors","search":secret}))
+                .is_empty()
+        );
+    }
+    assert_eq!(whole["message"], "token=[hidden] rejected");
+    assert_eq!(whole["target"], "/a?password=[hidden]");
+    assert_eq!(whole["upstream"], "http://u:[hidden]@app/a");
+    assert_eq!(whole["referer"], "https://shop.test/?secret=[hidden]");
+}
+
+#[test]
+fn a_query_counts_errors_by_level() {
+    use astrolab::{clock::FixedClock, exec, plan, spec};
+    let logs = Logs::new();
+    logs.write("error.log", samples());
+    let ask = |query: Value| {
+        let wire = json!({"spec_version":"1.0","source":{"kind":"logs","name":"errors"},
+            "time":{"from":"2026-03-01T00:00:00Z","to":"2026-03-02T00:00:00Z","bucket":"hour"},
+            "query":query});
+        let spec = spec::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        let clock = FixedClock::parse("2026-03-05T00:00:00Z").unwrap();
+        let plan = plan::build(&spec, &logs.config, &clock)?;
+        exec::execute(&plan, CancellationToken::default(), None)
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    let out = ask(
+        json!({"kind":"aggregate","select":[{"fn":"count","as":"n"}],
+        "group_by":[{"field":"level"}]}),
+    )
+    .unwrap();
+    let mut rows: Vec<(String, u64)> = out["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["level"].as_str().unwrap().to_owned(),
+                r["n"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("emergency".to_owned(), 1),
+            ("error".to_owned(), 4),
+            ("info".to_owned(), 1),
+            ("notice".to_owned(), 1),
+            ("warning".to_owned(), 1),
+        ]
+    );
+    // A query reads lines: the three that only continue a record are not rows.
+    assert_eq!(out["meta"]["skipped_lines"], 3);
+    let error =
+        ask(json!({"kind":"aggregate","select":[{"fn":"sum","field":"ip","as":"n"}]})).unwrap_err();
+    assert_eq!(error.code(), "numeric_field_required");
 }

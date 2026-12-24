@@ -17,6 +17,7 @@ use astrolab::{
         laravel::LaravelParser,
         ndjson::NdjsonParser,
         nginx::NginxParser,
+        nginx_error::NginxErrorParser,
         parse_bytes,
     },
     redact::{IncomingEvent, Redactor},
@@ -24,6 +25,7 @@ use astrolab::{
 use proptest::prelude::*;
 
 const NGINX: &str = r#"192.0.2.12 - alice [03/Dec/2026:10:02:00 +0200] "GET /users/42?x=1 HTTP/1.1" 200 514 "-" "Mozilla/5.0" 0.600"#;
+const NGINX_ERROR: &str = r#"2026/12/24 10:07:58 [error] 1234#1234: *56 connect() failed (111: Connection refused) while connecting to upstream, client: 203.0.113.20, server: shop.test, request: "POST /checkout HTTP/1.1", upstream: "fastcgi://127.0.0.1:9000", host: "shop.test", referrer: "https://shop.test/cart""#;
 const LARAVEL: &str = r#"[2026-12-04 09:30:17] production.ERROR: Login failed {"outcome":"failed","user":{"id":7}} []"#;
 const JSONL: &str = r#"{"ts":"2026-12-04T09:30:17Z","level":"INFO","channel":"app","message":"m","context":{"a":1},"x":2}"#;
 const EVENT: &str = r#"{"ts":"2026-11-04T09:15:00Z","event":"order_paid","user_id":"u1","city":"Cairo","amount":10000,"ingest_seq":3}"#;
@@ -35,6 +37,10 @@ fn parsers() -> (NginxParser, LaravelParser, JsonlParser, NdjsonParser) {
         JsonlParser::new(JsonlFieldMap::default(), MoneyPolicy::none()),
         NdjsonParser::new(MoneyPolicy::none()),
     )
+}
+
+fn nginx_error() -> NginxErrorParser {
+    NginxErrorParser::new("Africa/Cairo", Vec::new(), EndpointFallback::Path).unwrap()
 }
 
 fn check<P: LineParser>(parser: &P, data: &[u8], max: u64) -> ParseStats {
@@ -54,6 +60,7 @@ fn run_all(data: &[u8], max: u64) {
     check(&laravel, data, max);
     check(&jsonl, data, max);
     check(&ndjson, data, max);
+    check(&nginx_error(), data, max);
 }
 
 /// A valid seed line with random byte-level damage: deletions, insertions, replacements, so the
@@ -99,7 +106,7 @@ proptest! {
 
     #[test]
     fn damaged_valid_lines_never_panic(
-        n in mutated(NGINX), l in mutated(LARAVEL), j in mutated(JSONL), e in mutated(EVENT),
+        n in mutated(NGINX), l in mutated(LARAVEL), j in mutated(JSONL), e in mutated(EVENT), r in mutated(NGINX_ERROR),
         max in 16u64..4096,
     ) {
         let (nginx, laravel, jsonl, ndjson) = parsers();
@@ -108,6 +115,7 @@ proptest! {
         check(&laravel, &join(l), max);
         check(&jsonl, &join(j), max);
         check(&ndjson, &join(e), max);
+        check(&nginx_error(), &join(r), max);
     }
 
     #[test]
@@ -126,14 +134,15 @@ proptest! {
     #[test]
     fn valid_lines_parse_at_every_size_cap_at_or_above_their_length(pad in 0usize..64) {
         let (nginx, laravel, jsonl, ndjson) = parsers();
-        for (line, which) in [(NGINX, 0), (LARAVEL, 1), (JSONL, 2), (EVENT, 3)] {
+        for (line, which) in [(NGINX, 0), (LARAVEL, 1), (JSONL, 2), (EVENT, 3), (NGINX_ERROR, 4)] {
             let data = format!("{line}\n");
             let max = (line.len() + pad) as u64;
             let stats = match which {
                 0 => check(&nginx, data.as_bytes(), max),
                 1 => check(&laravel, data.as_bytes(), max),
                 2 => check(&jsonl, data.as_bytes(), max),
-                _ => check(&ndjson, data.as_bytes(), max),
+                3 => check(&ndjson, data.as_bytes(), max),
+                _ => check(&nginx_error(), data.as_bytes(), max),
             };
             prop_assert_eq!(stats.rows_scanned, 1, "{}", line);
             // One byte below the line's own length it must be refused, never truncated into a row.
