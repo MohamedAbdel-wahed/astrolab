@@ -79,7 +79,7 @@ final class Logs
         return str_starts_with((string) $this->settings->get('sources.'.$source.'.parser'), 'nginx') && ! $this->nginxErrors($source);
     }
 
-    private function nginxErrors(string $source): bool
+    public function nginxErrors(string $source): bool
     {
         return $this->settings->get('sources.'.$source.'.parser') === 'nginx_error';
     }

@@ -179,7 +179,9 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .entries li + li { border-top: 1px solid var(--line); }
 .entry { display: grid; grid-template-columns: 8.4em 6.2em minmax(0, 1fr) auto; grid-template-areas: "time level text side"; gap: 2px 12px; align-items: baseline; padding: 9px 16px 9px 13px; border-left: 4px solid color-mix(in srgb, var(--k) 65%, transparent); color: var(--ink); }
 .entry.bad, .entry.warn { border-color: var(--k); background: color-mix(in srgb, var(--k) 9%, transparent); }
-a.entry:hover { background: var(--wash); text-decoration: none; }
+.calm .entry { background: none; }
+.calm .entry.bad .text { font-weight: 400; }
+a.entry:hover, .calm a.entry:hover { background: var(--wash); text-decoration: none; }
 .entry[aria-current] { background: color-mix(in srgb, var(--k) 22%, transparent) !important; }
 a.entry:focus-visible { outline-offset: -2px; }
 .entry time { grid-area: time; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }

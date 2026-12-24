@@ -98,7 +98,7 @@
                     @if ($list->status === 'ok')
                         @php($rows = $list->data[$filter->grouped ? 'groups' : 'entries'])
                         @if ($rows !== [])
-                            <ul class="entries">
+                            <ul @class(['entries', 'calm' => $calm])>
                                 @foreach ($rows as $row)
                                     <li>
                                         <x-astrolab::entry :row="$row" :grouped="$filter->grouped" />

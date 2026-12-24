@@ -409,7 +409,8 @@ it('shows nginx’s own reason for a request that failed, found by time, address
 
     // As a log of its own: levels to choose, and the request on the page of an entry.
     logEngine($script([$line + ['upstream' => 'fastcgi://127.0.0.1:9000', 'target' => '/orders/9?page=2']]));
-    $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('<h1>Nginx errors</h1>', false)->assertSee('name="level[]"', false)->assertDontSee('name="status"', false)->assertSee('GET /orders/9 · 203.0.113.9');
+    $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('<h1>Nginx errors</h1>', false)->assertSee('name="level[]"', false)->assertDontSee('name="status"', false)->assertSee('GET /orders/9 · 203.0.113.9')->assertSee('class="entries calm"', false);
+    $this->get('/astrolab/logs/nginx')->assertOk()->assertSee('class="entries"', false);
     $this->get('/astrolab/logs/nginx_error/9-1')->assertOk()->assertSeeInOrder(['connect() failed', 'Request', '/orders/9?page=2', 'Sent on to', 'fastcgi://127.0.0.1:9000', '203.0.113.9']);
 });
 
