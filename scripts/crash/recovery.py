@@ -528,10 +528,14 @@ sys.exit(
             ("prune_kill9", prune_kill9),
             ("ingest_kill9", ingest_kill9),
             ("ingest_torn_line", ingest_torn_line),
-            ("daemon_unacknowledged_php", lambda: daemon_unacknowledged("php")),
-            ("daemon_unacknowledged_go", lambda: daemon_unacknowledged("go")),
+            # An adapter that this run does not cover has no helper (AST_FOR, cross_adapter/lib.sh).
+            *[
+                (f"daemon_unacknowledged_{name}", lambda name=name: daemon_unacknowledged(name))
+                for name, helper in (("php", PHP_HELPER), ("go", GO_HELPER))
+                if helper
+            ],
         ],
-        7,
+        5 + bool(PHP_HELPER) + bool(GO_HELPER),
         "OK: nothing is lost or stored twice, wherever the engine is killed",
     )
 )

@@ -15,6 +15,9 @@ source "$ROOT/scripts/go-toolchain.sh"
 
 
 NAMES=(); STATES=(); DETAILS=()
+# Whose checks run: php (with the engine, which only PHP and Go start and PHP is developed on now),
+# rust, go, or all, which adds the comparison of the three. The scripts below read it too.
+AST_FOR=php
 ONLY=""; LIST=0; MUTANTS_MODE="off"; DIFF_BASE=""; DIFF_FILE=""
 
 parse_args() {
@@ -23,6 +26,8 @@ parse_args() {
       --only) ONLY="$2"; shift 2 ;;
       --only=*) ONLY="${1#*=}"; shift ;;
       --list) LIST=1; shift ;;
+      --for) AST_FOR="${2:-}"; shift; [ $# -eq 0 ] || shift ;;
+      --for=*) AST_FOR="${1#*=}"; shift ;;
       # Mutation testing is OPT-IN. A full sweep on 2 vCPU takes hours (every mutant is a
       # rebuild plus a test run), and a gate nobody can afford to run is a gate nobody runs.
       --with-mutants) MUTANTS_MODE="full"; shift ;;
@@ -36,6 +41,7 @@ parse_args() {
       *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
   done
+  case "$AST_FOR" in php|rust|go|all) export AST_FOR ;; *) echo "--for takes php, rust, go or all" >&2; exit 2 ;; esac
 }
 
 # The [package] name of a crate, as `cargo -p` wants it.
@@ -58,6 +64,9 @@ run_test_target() {
   local n; n=$(grep -hoE '[0-9]+ passed' "$log" | awk '{s+=$1} END{print s+0}')
   if [ "$n" -eq 0 ]; then echo "VACUOUS"; else echo "$n"; fi
 }
+
+# Does this run cover one of these versions?
+covers() { local it; for it; do case "$AST_FOR" in all|"$it") return 0 ;; esac; done; return 1; }
 
 wanted() { [ "$1" = 0 ] && return 0; [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 record() { NAMES+=("$1"); STATES+=("$2"); DETAILS+=("$3")
@@ -109,6 +118,7 @@ check0() {
 check1() {
   echo "== 1. Gates =="
   local fail=0 detail=""
+  if covers php; then
   if cargo fmt --all --check >/dev/null 2>&1; then record "1a cargo fmt" PASS ""
   else record "1a cargo fmt" FAIL "formatting differs"; fail=1; fi
 
@@ -139,8 +149,10 @@ check1() {
       else record "1d pest" FAIL "see /tmp/ast-pest.log"; fail=1; fi
     fi
   else record "1d pest" SKIP "no PHP adapter yet (phase 3)"; fi
+  fi
 
-  if [ -f adapters/go/go.mod ]; then
+  if ! covers go; then :
+  elif [ -f adapters/go/go.mod ]; then
     if ! command -v go >/dev/null 2>&1; then
       record "1e go test -race" FAIL "go not on PATH"; fail=1
     # Asked inside the module: an older Go runs the toolchain go.mod requires, and that one counts.
@@ -152,14 +164,16 @@ check1() {
   else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
 
   # Without an engine the adapters skip what needs one, so it runs here with the one just built.
-  if [ -x adapters/laravel-php/vendor/bin/pest ] && command -v go >/dev/null 2>&1; then
+  if ! { covers php || covers go; }; then :
+  elif { ! covers php || [ -x adapters/laravel-php/vendor/bin/pest ]; } && { ! covers go || command -v go >/dev/null 2>&1; }; then
     if bash scripts/adapters_real_engine.sh >/tmp/ast-real.log 2>&1; then
       record "1j adapters over the real engine" PASS "$(tail -1 /tmp/ast-real.log)"
     else record "1j adapters over the real engine" FAIL "see /tmp/ast-real.log"; fail=1; fi
   else record "1j adapters over the real engine" SKIP "needs PHP and Go"; fi
 
   # The Laravel Rust adapter is its own workspace, so nothing above compiles it.
-  if [ -f adapters/laravel-rust/Cargo.toml ]; then
+  if ! covers rust; then :
+  elif [ -f adapters/laravel-rust/Cargo.toml ]; then
     if (cd adapters/laravel-rust && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings &&
         cargo test --locked --no-fail-fast) >/tmp/ast-laravel-rust.log 2>&1; then
       record "1h laravel-rust adapter" PASS "$(grep -hoE '[0-9]+ passed' /tmp/ast-laravel-rust.log | awk '{s+=$1} END{print s" tests"}')"
@@ -171,6 +185,7 @@ check1() {
     else record "1i laravel-rust supply chain" SKIP "cargo install --root ./tools cargo-deny"; fi
   else record "1h laravel-rust adapter" SKIP "no Laravel Rust adapter yet (phase 4)"; fi
 
+  covers php || return $fail
   # Supply-chain gates (Constitution, Security Requirements item 4). Repo-local tools (A12).
   if command -v cargo-audit >/dev/null 2>&1; then
     if cargo audit >/tmp/ast-audit.log 2>&1; then record "1f cargo audit" PASS ""
@@ -294,6 +309,7 @@ check4() {
 # --------------------------------------------------- 5. cross-adapter identity
 check5() {
   echo "== 5. Cross-adapter identity =="
+  [ "$AST_FOR" = all ] || { record "5 cross-adapter" SKIP "compares the three versions: --for all"; return 0; }
   local have=0
   [ -f adapters/laravel-php/composer.json ] && have=$((have+1))
   [ -f adapters/laravel-rust/Cargo.toml ]   && have=$((have+1))
@@ -434,11 +450,13 @@ main() {
   if [ "$LIST" = 1 ]; then
     sed -n '/^| # | Check/,/^$/p' docs/verification.md; exit 0; fi
 
-  echo "Astrolab verification suite — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "Astrolab verification suite, for: $AST_FOR — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   RC=0
   for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
     wanted "$i" || continue
+    # The rest is the engine, which is tested with PHP; 11 starts it for Go too.
+    covers php || case "$i" in 0|1|5) ;; 11) covers go || continue ;; *) continue ;; esac
     "check$i" || RC=1
     echo
   done

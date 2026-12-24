@@ -24,6 +24,12 @@ blocker.
 | 10 | **Performance** — in `docker --memory=2g --cpus=2`, 10 M events + 5 GB nginx log; report wall time and peak RSS against the brief's targets. SC-005 gates on its target. A missed SC-003 or SC-004 prints TARGET MISSED with the figure and gates on a regression ceiling (measured worst plus 15 %, `scripts/perf.py`) | 2e | Numbers published as measured, including misses (Principle VII) |
 | 11 | **Daemon resilience** — kill the daemon mid-query; PHP and Go fall back to the CLI or fail cleanly | 2d/3/5 | |
 
+## One version at a time
+
+The three versions are tested apart (owner, 2026-12-24). A run is for Laravel PHP unless `--for` says otherwise, and
+builds nothing of the other two. The engine is tested with PHP, which runs on it. Check 5 compares the three, so it runs
+only with `--for all`.
+
 ## Tooling — all repo-local (decision A12)
 
 Nothing in this suite installs into the owner's global environment:
@@ -38,7 +44,9 @@ Nothing in this suite installs into the owner's global environment:
 ## Usage
 
 ```bash
-./scripts/verify.sh              # every applicable check, then the summary table
+./scripts/verify.sh              # Laravel PHP and the engine: what is developed now
+./scripts/verify.sh --for rust   # only Laravel Rust; --for go: only Laravel Go
+./scripts/verify.sh --for all    # the three, and check 5, which compares them
 ./scripts/verify.sh --only 1,6   # selected checks
 ./scripts/verify.sh --list       # what is live and what is pending
 ```

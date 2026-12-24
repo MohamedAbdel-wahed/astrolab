@@ -32,6 +32,8 @@ The engine and the PHP package are 0.3.0. Rust, Go and the crate `laravel-astrol
 
 ## Checks that fail until then
 
+The versions are tested apart: `scripts/verify.sh --for rust`, `--for go`. A plain run is PHP and the engine.
+
 | Check | Why |
 | --- | --- |
 | `verify.sh` 1h, Laravel Rust | It does not compile (step 1). After that, only the test `the_stylesheet_and_the_script_are_those_of_the_php_package` |

@@ -10,7 +10,7 @@
 #   ingest, stale socket nothing was delivered, so the binary receives the batch exactly once
 # Laravel Rust runs the core in-process and has no daemon.
 #
-# Environment: DK_EVENTS (size of the generated input), DK_AUTO_MODE (what "auto mode" is
+# Environment: AST_FOR (php or go: only that one), DK_EVENTS (size of the generated input), DK_AUTO_MODE (what "auto mode" is
 # configured as; scripts/tests/daemon_kill_can_fail.sh disables the fallback with it).
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
@@ -36,7 +36,8 @@ build_common
 need pgrep pkill awk
 
 EVENTS=${DK_EVENTS:-400000}
-EXPECTED_CASES=12
+case ${AST_FOR:-all} in all) ADAPTERS=(php go) ;; *) ADAPTERS=("$AST_FOR") ;; esac
+EXPECTED_CASES=$((6 * ${#ADAPTERS[@]}))
 CASES=0 FAILED=0
 SOCKET=$WORK/a.sock
 DATA=$WORK/storage/events/raw/dt=2026-11-10
@@ -73,7 +74,7 @@ awk -v n="$EVENTS" -v out="$DATA/big.ndjson" 'BEGIN {
   for (c = 0; c < 5; c++) printf "%s{\"city\":\"C%d\",\"n\":%d,\"amount_sum\":\"%d\"}", (c ? "," : ""), c, count[c], sum[c]
   print "]}"
 }' >"$WORK/expected.raw" || die "cannot generate the input"
-"$GO_HELPER" canon <"$WORK/expected.raw" >"$WORK/expected.json" || die "cannot write the expected rows"
+python3 scripts/cross_adapter/canon.py <"$WORK/expected.raw" >"$WORK/expected.json" || die "cannot write the expected rows"
 
 # The adapters' engine binary: records each run, then is the real engine.
 cat >"$WORK/engine" <<WRAPPER
@@ -170,7 +171,7 @@ kill_mid_request() {
 # The answer in $WORK/out has exactly the expected rows and came over transport $1.
 right_rows() {
   grep -q "\"transport\":\"$1\"" "$WORK/out" || { echo "    not answered over $1: $(head -c 400 "$WORK/out")"; return 1; }
-  "$GO_HELPER" canon transport <"$WORK/out" >"$WORK/got.json" || return 1
+  python3 scripts/cross_adapter/canon.py transport <"$WORK/out" >"$WORK/got.json" || return 1
   cmp -s "$WORK/expected.json" "$WORK/got.json" ||
     { echo "    wrong rows:"; diff "$WORK/expected.json" "$WORK/got.json" | head -20; return 1; }
 }
@@ -239,7 +240,7 @@ ingest_stale_socket() {
   [ "$(stored "$marker")" = 1 ] || { echo "    the batch is stored $(stored "$marker") times, not once"; return 1; }
 }
 
-for adapter in php go; do
+for adapter in "${ADAPTERS[@]}"; do
   for case in query_auto query_daemon_only query_no_binary stale_socket ingest_mid_request ingest_stale_socket; do
     CASES=$((CASES + 1))
     rm -f "$SOCKET"

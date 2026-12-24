@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# The CI gates, one group per job: gates.sh <group>
+# The CI gates, one group per job: gates.sh <group>. The groups root, checks, oracle, lint,
+# php and supply-chain are what a PHP release needs; laravel-rust and go are the others' own, and
+# cross compares the three. `supply-chain` takes php, rust or go; without one it audits all.
 # Groups: root laravel-rust php go supply-chain checks cross oracle lint
 # Where verify.sh can run a gate by itself, it does (--only). Check 1 has no such selector, so its
 # commands are repeated here and check-drift.sh fails if the two differ.
@@ -22,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 # tool must not look like a pass.
 verify() {
   local ids=$1 allowed=${2:-'^$'} skipped
-  if ! ./scripts/verify.sh --only "$ids" | tee "$WORK/verify.log"; then
+  if ! ./scripts/verify.sh --for "${3:-php}" --only "$ids" | tee "$WORK/verify.log"; then
     # The logs that the failed checks point to.
     grep FAIL "$WORK/verify.log" | grep -oE '/tmp/ast-[A-Za-z_-]+\.log' | sort -u |
       while IFS= read -r log; do echo "== $log"; tail -n 60 "$log" || true; done
@@ -76,26 +78,35 @@ case ${1-} in
     go test -race ./...
     ;;
   supply-chain)
+    of=${2:-all}
+    case $of in php|rust|go|all) ;; *) echo "supply-chain takes php, rust or go" >&2; exit 2 ;; esac
+    for_it() { [ "$of" = all ] || [ "$of" = "$1" ]; }
     # govulncheck can only read a module with the Go that the module asks for, both to build it and
     # as the `go` it finds when it runs. The version is pinned; the Go checksum database verifies
     # the download.
-    goroot=$(cd adapters/go && go env GOROOT)
-    PATH=$goroot/bin:$PATH GOTOOLCHAIN=local GOBIN=$WORK/bin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+    if for_it go; then
+      goroot=$(cd adapters/go && go env GOROOT)
+      PATH=$goroot/bin:$PATH GOTOOLCHAIN=local GOBIN=$WORK/bin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+    fi
     # Every audit runs, so that one run reports everything.
     failed=''
     audit() {
       echo "== $1: ${*:2}"
       (cd "$1" && "${@:2}") || failed="$failed [$1: ${*:2}]"
     }
-    audit . cargo audit
-    audit . cargo deny check
-    audit adapters/laravel-rust cargo audit
-    audit adapters/laravel-rust cargo deny check
-    audit adapters/laravel-php composer audit --locked --no-interaction
-    audit examples/laravel-demo composer audit --locked --no-interaction
-    # A release must be able to write its notices: found out here, not at the tag.
-    audit . bash scripts/release/notices.sh "$WORK/notices.txt"
-    audit adapters/go env PATH="$goroot/bin:$PATH" GOTOOLCHAIN=local "$WORK/bin/govulncheck" ./...
+    if for_it php; then
+      audit . cargo audit
+      audit . cargo deny check
+      audit adapters/laravel-php composer audit --locked --no-interaction
+      audit examples/laravel-demo composer audit --locked --no-interaction
+      # A release must be able to write its notices: found out here, not at the tag.
+      audit . bash scripts/release/notices.sh "$WORK/notices.txt"
+    fi
+    if for_it rust; then
+      audit adapters/laravel-rust cargo audit
+      audit adapters/laravel-rust cargo deny check
+    fi
+    ! for_it go || audit adapters/go env PATH="$goroot/bin:$PATH" GOTOOLCHAIN=local "$WORK/bin/govulncheck" ./...
     [ -z "$failed" ] || { echo "gates: failed:$failed" >&2; exit 1; }
     ;;
   checks)
@@ -103,7 +114,7 @@ case ${1-} in
     verify 0,4,6,7
     ;;
   cross)
-    verify 0,5,8,9,11
+    verify 0,5,8,9,11 '^$' all
     bash scripts/adapters_real_engine.sh
     # Each suite must still be able to fail.
     bash scripts/tests/cross_adapter_can_fail.sh

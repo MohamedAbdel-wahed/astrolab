@@ -55,7 +55,9 @@ names and `SHA256SUMS` format must stay as they are. Add a new config key with i
 and on lines of its own, so that the command can copy it.
 
 Merge to `main` and push. On the build server run `scripts/verify.sh` and the `lint` and
-`supply-chain` groups of `scripts/release/gates.sh`. Everything must pass.
+`supply-chain` groups of `scripts/release/gates.sh`. Everything must pass. For the engine and PHP alone that is
+`scripts/verify.sh`, `gates.sh php`, `gates.sh lint` and `gates.sh supply-chain php`; for all three, add `--for all` and
+leave out the last `php`.
 
 ### 2. Build the release files (build server)
 
