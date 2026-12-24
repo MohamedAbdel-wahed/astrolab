@@ -83,7 +83,7 @@ under `storage/astrolab`, and says what to do. It does not stop a running daemon
 run is interrupted, run it again.
 
 0.2.0 and older do not have the command. Run `composer require
-mohamedabdel-wahed/laravel-astrolab:0.3.0` once, then `php artisan astrolab:update`.
+mohamedabdel-wahed/laravel-astrolab` once, which gets the newest version, then `php artisan astrolab:update`.
 
 ## Configuration and the engine binary
 
