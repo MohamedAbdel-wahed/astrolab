@@ -457,6 +457,83 @@ proptest! {
 const LINE: &str = r#"192.0.2.12 - alice [03/Dec/2026:10:02:00 +0200] "GET /users/42?x=1 HTTP/1.1" 200 514 "-" "Mozilla/5.0 (X11)" 0.600"#;
 
 #[test]
+fn a_format_needs_a_time_and_a_request_and_no_variable_twice() {
+    for format in [
+        "$remote_addr $request",
+        "[$time_local] $status",
+        "[$time_local] $request $status $status",
+        "$time_local|$time_local|$request",
+    ] {
+        assert!(
+            NginxParser::with_format(format, Vec::new(), EndpointFallback::Path).is_err(),
+            "{format}"
+        );
+    }
+    // A variable the parser does not read may repeat.
+    parser("[$time_local] $request $a $a", false);
+}
+
+#[test]
+fn a_request_method_is_short_and_in_capitals() {
+    let parser = parser("[$time_local] $request", false);
+    let longest = "M".repeat(32);
+    let over = "M".repeat(33);
+    for (method, read) in [
+        ("M-S_X", true),
+        (longest.as_str(), true),
+        (over.as_str(), false),
+        ("get", false),
+        ("G3T", false),
+    ] {
+        let line = format!("[03/Dec/2026:10:02:00 +0000] {method} / HTTP/1.1");
+        assert_eq!(full(&parser, &line).is_some(), read, "{method}");
+    }
+}
+
+/// One wrong byte at every place of a time of the usual shape.
+#[test]
+fn a_time_with_one_wrong_byte_is_read_like_chrono() {
+    let parser = parser("[$time_local] $request", false);
+    let good = "14/Dec/2026:18:27:39 +0245";
+    for at in 0..good.len() {
+        for wrong in ['0', '9', ':', '/', ' ', '-', 'A', '~'] {
+            let mut text = good.to_owned();
+            text.replace_range(at..=at, &wrong.to_string());
+            let line = format!("[{text}] GET / HTTP/1.1");
+            assert_eq!(full(&parser, &line).map(|r| r.0), time(&text), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_request_time_is_a_plain_short_decimal() {
+    let parser = parser("[$time_local] $request|$request_time", false);
+    let longest = "1".repeat(32);
+    let over = "1".repeat(33);
+    for (text, read) in [
+        ("0.5", true),
+        (longest.as_str(), true),
+        (over.as_str(), false),
+        ("1e3", false),
+        ("+1", false),
+        ("", false),
+        ("1.2.3", false),
+    ] {
+        let line = format!("[03/Dec/2026:10:02:00 +0000] GET / HTTP/1.1|{text}");
+        assert_eq!(full(&parser, &line).is_some(), read, "{text}");
+    }
+}
+
+#[test]
+fn a_rule_matches_its_own_words_only() {
+    let parser = parser(COMBINED_REQUEST_TIME, false);
+    assert_eq!(parser.endpoint_for("/users/1"), "/users/:id");
+    for path in ["/accounts/1", "/orders/1/things/2", "/things/1/items/2"] {
+        assert_eq!(parser.endpoint_for(path), "(other)", "{path}");
+    }
+}
+
+#[test]
 fn every_listed_time_is_accepted_or_refused_like_chrono() {
     let parser = parser("[$time_local] $request", false);
     let mut accepted = 0;
