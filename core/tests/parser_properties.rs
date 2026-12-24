@@ -1,4 +1,4 @@
-//! Gating property tests for the four parsers (Constitution VI). The `cargo-fuzz` targets in
+//! Gating property tests for the five parsers (Constitution VI). The `cargo-fuzz` targets in
 //! `core/fuzz/` explore the same invariants coverage-guided, but need nightly and are not part of
 //! the gates; these run on every `cargo test`.
 //!
