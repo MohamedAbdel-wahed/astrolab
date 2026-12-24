@@ -551,6 +551,9 @@ fn answer(data: &Data, wire: &Value, tune: &dyn Fn(&mut plan::Plan)) -> Value {
         Ok(result) => {
             let mut out = serde_json::to_value(result).unwrap();
             out["meta"].as_object_mut().unwrap().remove("duration_ms");
+            assert_eq!(out["meta"]["engine_version"], astrolab::ENGINE_VERSION);
+            // The release the digests were taken with: a new number is not another answer.
+            out["meta"]["engine_version"] = json!("0.1.0");
             out
         }
         Err(error) => json!({"error": serde_json::to_value(error).unwrap()}),
