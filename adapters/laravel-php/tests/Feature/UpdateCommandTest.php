@@ -101,6 +101,7 @@ it('says an application is up to date, runs doctor and changes nothing', functio
 
     expect($status)->toBe(0)->and($out)->toContain('up to date', 'doctor ran')
         ->and(($this->snapshot)())->toBe($before)
+        ->and(array_slice($this->host->artisans(), -2))->toBe(['view:clear', 'astrolab:doctor'])
         ->and(array_filter($this->host->commands, fn ($c) => in_array('require', $c, true) || $c[0] === 'curl'))->toBe([]);
 });
 
@@ -149,7 +150,7 @@ it('requires the newest version and lets the new code do the rest', function () 
         ->and($require)->toContain('composer', '--working-dir='.$this->root, '--no-interaction', 'mohamedabdel-wahed/laravel-astrolab:0.3.0')
         ->not->toContain('--dev')
         ->and($after)->toContain('--after=0.2.0')
-        ->and($this->host->artisans())->toBe(['astrolab:update', 'astrolab:install', 'astrolab:doctor'])
+        ->and($this->host->artisans())->toBe(['astrolab:update', 'view:clear', 'astrolab:install', 'astrolab:doctor'])
         ->and($out)->toContain('package 0.2.0 → 0.3.0', 'Dashboard: http://localhost/astrolab')
         ->and(file_get_contents($this->root.'/storage/astrolab/astrolab.toml'))->toContain('[limits]');
 });
@@ -191,7 +192,7 @@ it('clears a cached configuration before the new process and caches it again', f
 
     ($this->update)(['--yes' => true]);
 
-    expect($this->host->artisans())->toBe(['config:clear', 'astrolab:update', 'astrolab:install', 'astrolab:doctor', 'config:cache']);
+    expect($this->host->artisans())->toBe(['config:clear', 'astrolab:update', 'view:clear', 'astrolab:install', 'astrolab:doctor', 'config:cache']);
 });
 
 it('downloads the wanted engine, checks it, replaces the old one and records its checksum', function () {

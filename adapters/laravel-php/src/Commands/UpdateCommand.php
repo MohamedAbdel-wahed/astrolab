@@ -74,7 +74,7 @@ final class UpdateCommand extends Command
 
         if ($plan === []) {
             $this->components->info('Astrolab is up to date, and so are the engine and the configuration.');
-            $this->leftForYou($this->notes());
+            $this->leftForYou([...$this->notes(), ...$this->clearViews()]);
 
             return $this->artisanCommand(['astrolab:doctor']) === 0 ? self::SUCCESS : self::FAILURE;
         }
@@ -209,6 +209,20 @@ final class UpdateCommand extends Command
         );
     }
 
+    /**
+     * Laravel compiles a view again only when its file is newer than the compiled copy. Composer keeps
+     * the date a file has in the release, so a page opened before the update would stay the old one,
+     * or fail on the new code.
+     *
+     * @return list<string>
+     */
+    private function clearViews(): array
+    {
+        return $this->artisanCommand(['view:clear']) === 0
+            ? []
+            : ['The compiled views could not be cleared, so the dashboard may show old pages: run php artisan view:clear.'];
+    }
+
     /** @param  list<string>  $left */
     private function leftForYou(array $left): void
     {
@@ -273,6 +287,8 @@ final class UpdateCommand extends Command
                 $left[] = 'config/astrolab.php could not be written; add by hand: '.implode(', ', $config->added).'.';
             }
         }
+
+        $left = [...$left, ...$this->clearViews()];
 
         // The dashboard's provider, for an application that does not have it yet.
         if (is_file($file) && ! is_file($this->laravel->path('Providers/AstrolabServiceProvider.php'))) {

@@ -73,7 +73,10 @@ It does this:
 3. Adds settings that are new to your `config/astrolab.php`, keeping your values, comments and order.
    The old file is kept as `config/astrolab.php.bak-<old version>`. What it cannot place safely it
    prints. It does not add to `sources`.
-4. Writes `astrolab.toml` again and runs `astrolab:doctor`.
+4. Clears Laravel's compiled views, writes `astrolab.toml` again and runs `astrolab:doctor`.
+
+If you update with Composer alone, run it afterwards: the dashboard may show old pages, or an error, until the
+compiled views are cleared.
 
 It leaves the engine alone if `ASTROLAB_ENGINE_VERSION` is set or `engine.binary` is not a file
 under `storage/astrolab`, and says what to do. It does not stop a running daemon: restart it. If a
