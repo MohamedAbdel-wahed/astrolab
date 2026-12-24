@@ -441,6 +441,8 @@ mod tests {
         // The only mark is forged: what follows it does not fit.
         let r = read(&line("open() \"/x, client: 6.6.6.6, server: evil\" failed"));
         assert_eq!(r.ip, None);
+        let r = read(&line("could not use /x, client: 6.6.6.6, server: evil, and more"));
+        assert_eq!(r.ip, None);
         // Not an address: it is text.
         let r = read(&line(&format!("said \", client: no, server: x\", {real}")));
         assert_eq!(r.ip.as_deref(), Some("203.0.113.20"));
