@@ -77,7 +77,7 @@ not recognise every secret.
 
 Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes the log pages, and their link, only.
 
-- `GET /logs/{source?}`: tabs for the sources; the filters; the chart of what the filters leave out of nothing but time; the
+- `GET /logs/{source?}`: tabs for the sources; the filters; a chart over time of the source; the
   list. Query string: `range` (24h, 7d, 30d, 90d), `from`+`to` (a column of the chart was clicked), `level[]`, `status`
   (`2xx`…`5xx`), `path`, `slow` (seconds), `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
 - `GET /logs/{source}/{id}`: one entry, full, with the message, the details, the trace. Unknown id: a page that says that it

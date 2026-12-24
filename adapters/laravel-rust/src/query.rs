@@ -690,7 +690,7 @@ impl Query {
     }
 
     /// Replaces a report name with the registered report's chain followed by this one.
-    fn resolved(self, reports: &Reports) -> Result<Self, Error> {
+    pub(crate) fn resolved(self, reports: &Reports) -> Result<Self, Error> {
         let Some(name) = &self.report else {
             return Ok(self);
         };

@@ -44,6 +44,33 @@ pub struct AstrolabConfig {
     pub core: astrolab::config::Config,
 }
 
+/// The on/off switches and the dashboard's settings. A section of its own, so that
+/// [`AstrolabConfig`] stays as it was in 0.1.0.
+#[derive(Debug, Clone, Section)]
+#[non_exhaustive]
+pub struct AstrolabSwitches {
+    /// Off: `track()` records nothing, there is no dashboard and nothing is scheduled. Queries
+    /// that the application asks for still answer from what is stored.
+    #[env("ASTROLAB_ENABLED", default = true)]
+    pub enabled: bool,
+    /// Off: the dashboard has no routes.
+    #[env("ASTROLAB_DASHBOARD_ENABLED", default = true)]
+    pub dashboard: bool,
+    /// Where the dashboard answers.
+    #[env("ASTROLAB_DASHBOARD_PATH", default = "astrolab".to_owned())]
+    pub path: String,
+    /// The only host the dashboard answers on; unset is any.
+    #[env("ASTROLAB_DASHBOARD_DOMAIN")]
+    pub domain: Option<String>,
+    /// The IANA time zone the pages show times in. Unset is UTC.
+    #[env("ASTROLAB_DASHBOARD_TIMEZONE")]
+    pub timezone: Option<String>,
+    /// Off: no log pages and no link to them. Secrets in log lines are hidden by pattern; some
+    /// may remain.
+    #[env("ASTROLAB_LOGS_ENABLED", default = true)]
+    pub logs: bool,
+}
+
 impl AstrolabConfig {
     /// The core configuration with the environment overrides applied.
     pub fn engine_config(&self) -> astrolab::config::Config {

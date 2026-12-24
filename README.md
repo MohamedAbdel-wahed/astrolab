@@ -62,7 +62,7 @@ again and runs the doctor. `--dry-run` only looks; `--yes` does not ask. Running
 
 Laravel (PHP) applications get a dashboard at `/astrolab`: events, every report as a chart, logs, and a
 health page. It is open on your own computer and closed everywhere else until you name who may see it.
-[How](adapters/laravel-php/README.md#the-dashboard). Laravel Go has the same pages ([how](docs/api-surface.md#the-dashboard)); Laravel Rust does not have them yet.
+[How](adapters/laravel-php/README.md#the-dashboard). Laravel Go has the same pages ([how](docs/api-surface.md#the-dashboard)) and so does Laravel Rust ([how](adapters/laravel-rust/README.md#dashboard)).
 
 ### By hand
 

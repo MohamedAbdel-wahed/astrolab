@@ -168,7 +168,7 @@ resolution  = 60                   # seconds. A relative window's `to` is floore
                                    # repeated lastDays(30) calls share a key (decision A8).
                                    # 0 disables flooring: always fresh, never a cache hit.
 
-# ─── Dashboard: Laravel PHP only so far; the engine serves no pages and ignores this ────────────
+# ─── Dashboard: Laravel PHP, Rust and Go; the engine serves no pages and ignores this ───────
 [dashboard]
 enabled    = false                 # the engine's own default. Laravel PHP: true, see below
 path       = "/astrolab"
@@ -223,6 +223,16 @@ Where the PHP defaults differ from the TOML above:
   `reporting` source; add them yourself. The engine does not run database sources yet.
 - `engine.mode` set to anything other than `auto`, `daemon` or `cli` is treated, and written, as
   `auto`.
+
+## Laravel Rust
+
+Settings are the `AstrolabConfig` section and environment variables; the dashboard and the switches
+are `AstrolabSwitches`: `ASTROLAB_ENABLED`, `ASTROLAB_DASHBOARD_ENABLED`, `ASTROLAB_DASHBOARD_PATH`,
+`ASTROLAB_DASHBOARD_DOMAIN`, `ASTROLAB_DASHBOARD_TIMEZONE` (default `UTC`) and
+`ASTROLAB_LOGS_ENABLED`, with the meanings they have in PHP. A blank value is the same as unset.
+Who may open the dashboard outside `APP_ENV=local` is a policy method given to the provider's
+`with_gate`, not a configuration key. No log source is configured by default. See
+`adapters/laravel-rust/README.md`.
 
 ## The currency minor-unit convention
 

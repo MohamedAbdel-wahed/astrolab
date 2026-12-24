@@ -4,6 +4,7 @@ use std::{path::Path, sync::Arc};
 use astrolab::{config::SourceConfig, error::SpecIssue};
 
 use laravel::{
+    auth::{Ability, Authenticatable},
     config::{Config, Env},
     container::{Container, Registrar},
     foundation::ServiceProvider,
@@ -11,8 +12,9 @@ use laravel::{
 };
 
 use crate::{
-    Astrolab, AstrolabConfig, Error, Report, Reports,
+    Astrolab, AstrolabConfig, AstrolabSwitches, Error, Report, Reports,
     commands::{Compact, Doctor, Install, MakeReport, Prune},
+    dashboard::{self, Gate},
     track::flush_tracked,
 };
 
@@ -45,6 +47,7 @@ fn anchor(base: &Path, config: &mut astrolab::config::Config) -> Result<(), Erro
 #[derive(Default)]
 pub struct AstrolabServiceProvider {
     reports: Vec<Arc<dyn Report>>,
+    gate: Option<Arc<dyn Gate>>,
 }
 
 impl AstrolabServiceProvider {
@@ -52,6 +55,43 @@ impl AstrolabServiceProvider {
     #[must_use]
     pub fn with_reports(mut self, reports: Vec<Arc<dyn Report>>) -> Self {
         self.reports.extend(reports);
+        self
+    }
+
+    /// Says who may open the dashboard where `APP_ENV` is not `local`: a method of one of the
+    /// application's policies, such as `AdminPolicy::view_dashboard`. Until this is called,
+    /// nobody may. A method that takes `&User` refuses guests.
+    ///
+    /// ```no_run
+    /// use astrolab_laravel::AstrolabServiceProvider;
+    /// use laravel::auth::{Authenticatable, policy};
+    /// # #[derive(Clone)] struct User { id: i64, is_admin: bool }
+    /// # impl Authenticatable for User {
+    /// #     type Id = i64;
+    /// #     fn auth_id(&self) -> i64 { self.id }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    ///
+    /// struct AdminPolicy;
+    ///
+    /// #[policy]
+    /// impl AdminPolicy {
+    ///     fn view_dashboard(user: &User) -> bool {
+    ///         user.is_admin
+    ///     }
+    /// }
+    ///
+    /// # fn main() {
+    /// AstrolabServiceProvider::default().with_gate(AdminPolicy::view_dashboard);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_gate<U: Authenticatable, M: 'static>(
+        mut self,
+        ability: impl Ability<U, (), M> + 'static,
+    ) -> Self {
+        self.gate = Some(dashboard::gate(ability));
         self
     }
 }
@@ -71,7 +111,9 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<MakeReport>();
         app.commands().add::<Compact>();
         app.commands().add::<Prune>();
-        if app.config().section::<AstrolabConfig>().schedule {
+        dashboard::routes(app, self.gate.clone());
+        let enabled = app.config().section::<AstrolabSwitches>().enabled;
+        if enabled && app.config().section::<AstrolabConfig>().schedule {
             // Prune deletes only what compact has verified, so it runs after it.
             for (command, at) in [("astrolab:compact", "03:00"), ("astrolab:prune", "04:00")] {
                 app.schedule()
@@ -83,7 +125,8 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();
             anchor(&app.config().app.base_path, &mut config)?;
-            Ok(Astrolab::new(config))
+            let enabled = app.config().section::<AstrolabSwitches>().enabled;
+            Ok(Astrolab::new(config).switched(enabled))
         });
         let reports = self.reports.clone();
         #[cfg(feature = "auto-discover")]
