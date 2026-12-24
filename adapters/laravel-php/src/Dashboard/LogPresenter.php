@@ -57,6 +57,7 @@ final class LogPresenter
             'time' => $this->time($entry['ts'] ?? null, $timezone, 'D j M Y, H:i:s'),
             'level' => $this->level($entry),
             'tone' => $this->tone($entry),
+            'slot' => $this->slot($entry),
         ];
 
         if ($nginx) {
@@ -176,6 +177,7 @@ final class LogPresenter
             'full' => $this->time($entry['ts'] ?? null, $timezone, 'D j M Y, H:i:s'),
             'level' => $this->level($entry),
             'tone' => $this->tone($entry),
+            'slot' => $this->slot($entry),
             'text' => $this->text($entry),
             'details' => implode(' · ', $details),
             'more' => (bool) ($entry['truncated'] ?? false),
@@ -206,6 +208,14 @@ final class LogPresenter
             'warning' => 'warn',
             default => '',
         };
+    }
+
+    /** @param  array<string, mixed>  $entry  Its colour, the one its level or status has in the chart. */
+    private function slot(array $entry): string
+    {
+        return isset($entry['status'])
+            ? Logs::STATUS_SLOTS[substr($this->level($entry), 0, 1).'xx'] ?? 'other'
+            : Logs::LEVEL_SLOTS[strtolower($this->level($entry))] ?? 'other';
     }
 
     /** @param  array<string, mixed>  $entry */

@@ -321,8 +321,7 @@ it('has a colour for every slot, light and dark', function () {
     $css = (string) file_get_contents(__DIR__.'/../../resources/dist/astrolab.css');
 
     foreach (['severe', 'error', 'warning', 'notice', 'info', 'debug', 'other'] as $slot) {
-        expect(substr_count($css, '--k-'.$slot.':'))->toBe(2)
-            ->and($css)->toContain('.k-'.$slot.' { stroke:')->toContain('circle.k-'.$slot.' {')->toContain('.column.k-'.$slot.' {');
+        expect($css)->toMatch('/--k-'.$slot.': light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\);/')->toContain('.k-'.$slot.' { stroke:')->toContain('circle.k-'.$slot.' {')->toContain('.column.k-'.$slot.' {');
     }
 });
 

@@ -3,7 +3,7 @@
 @php($tag = $row['url'] === null ? 'div' : 'a')
 <{{ $tag }} class="entry {{ $row['tone'] }}" @if ($row['url'] !== null) href="{{ $row['url'] }}" @endif>
     <time title="{{ $row['full'] }}">{{ $row['time'] }}</time>
-    <span class="level {{ $row['tone'] }}">{{ $row['level'] }}</span>
+    <span class="level k-{{ $row['slot'] }}">{{ $row['level'] }}</span>
     <span class="text">{{ $row['text'] }}@if ($row['more'])<span class="more" title="There is more in the entry"> …</span>@endif</span>
     @if ($grouped)
         <span class="side-note"><b>{{ $row['count'] }} {{ $row['times'] }}</b><span class="since">, first {{ $row['first'] }}</span></span>

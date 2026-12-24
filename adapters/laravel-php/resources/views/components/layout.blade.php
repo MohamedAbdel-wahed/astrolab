@@ -21,7 +21,7 @@
     <meta name="color-scheme" content="light dark">
     <title>{{ $title }} - Astrolab</title>
     <link rel="stylesheet" href="{{ AssetController::url('astrolab.css') }}">
-    <script src="{{ AssetController::url('astrolab.js') }}" defer></script>
+    <script src="{{ AssetController::url('astrolab.js') }}"></script>
 </head>
 <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -32,7 +32,7 @@
         </a>
         <nav aria-label="Astrolab">
             @foreach ($links as [$label, $icon, $route, $active])
-                <a href="{{ route($route, absolute: false) }}" @if (request()->routeIs($active)) aria-current="{{ $icon === 'logs' && count($logs) > 1 ? 'true' : 'page' }}" @endif><x-astrolab::icon :name="$icon" />{{ $label }}</a>
+                <a class="h-{{ $icon }}" href="{{ route($route, absolute: false) }}" @if (request()->routeIs($active)) aria-current="{{ $icon === 'logs' && count($logs) > 1 ? 'true' : 'page' }}" @endif><x-astrolab::icon :name="$icon" />{{ $label }}</a>
                 @if ($icon === 'logs' && count($logs) > 1)
                     <div class="sources">
                         @foreach ($logs as $name)
@@ -42,6 +42,10 @@
                 @endif
             @endforeach
         </nav>
+        {{-- Needs the script, which shows it. --}}
+        <div class="theme" role="group" aria-label="Colours" data-themes hidden>
+            <button type="button" data-theme-is="light">Light</button><button type="button" data-theme-is="dark">Dark</button><button type="button" data-theme-is="" title="As your system">Auto</button>
+        </div>
     </header>
     <main id="main" @class(['wide' => $wide]) @if ($live) data-live="10" @endif>
         {{ $slot }}

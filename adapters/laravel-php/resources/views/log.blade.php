@@ -14,7 +14,7 @@
                 @if ($entry->status === 'ok')
                     @php($data = $entry->data)
                     <p class="meta">
-                        <span class="badge {{ $data['tone'] }}">{{ $data['level'] }}</span>
+                        <span class="badge k-{{ $data['slot'] }}">{{ $data['level'] }}</span>
                         <time>{{ $data['time'] }}</time>
                         @if (($data['channel'] ?? '') !== '')
                             <span>channel {{ $data['channel'] }}</span>

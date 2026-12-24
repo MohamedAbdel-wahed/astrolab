@@ -15,7 +15,7 @@ final class Logs
     private const PAGE = 50;
 
     /** The colour of each level in the chart, the most severe first. Other spellings share one. */
-    private const LEVEL_SLOTS = [
+    public const LEVEL_SLOTS = [
         'emergency' => 'severe', 'panic' => 'severe', 'fatal' => 'severe', 'alert' => 'severe', 'critical' => 'severe',
         'error' => 'error', 'err' => 'error',
         'warning' => 'warning', 'warn' => 'warning',
@@ -23,7 +23,7 @@ final class Logs
     ];
 
     /** The same for an access log, by the first digit of its status. */
-    private const STATUS_SLOTS = ['5xx' => 'error', '4xx' => 'warning', '3xx' => 'notice', '2xx' => 'info', '1xx' => 'debug'];
+    public const STATUS_SLOTS = ['5xx' => 'error', '4xx' => 'warning', '3xx' => 'notice', '2xx' => 'info', '1xx' => 'debug'];
 
     /** Lines of Laravel's log shown beside a failed request, from each source. */
     private const RELATED = 5;

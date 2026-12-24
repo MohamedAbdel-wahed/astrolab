@@ -1,6 +1,25 @@
 // Astrolab dashboard: draws the charts and refreshes live pages. No dependencies.
-(() => {
+
+// First, before anything is drawn, so that the page never shows the other colours for a moment.
+const theme = {
+  key: 'astrolab-theme',
+  get() { try { const it = localStorage.getItem(this.key); return it === 'light' || it === 'dark' ? it : ''; } catch { return ''; } },
+  set(it) { try { it ? localStorage.setItem(this.key, it) : localStorage.removeItem(this.key); } catch { /* not kept, still used */ } this.use(it); },
+  use(it) { if (it) document.documentElement.dataset.theme = it; else delete document.documentElement.dataset.theme; },
+};
+theme.use(theme.get());
+
+document.addEventListener('DOMContentLoaded', () => {
   'use strict';
+
+  const themes = document.querySelector('[data-themes]');
+  if (themes) {
+    const buttons = [...themes.querySelectorAll('button')];
+    const press = () => buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.themeIs === (document.documentElement.dataset.theme ?? ''))));
+    themes.hidden = false;
+    buttons.forEach((button) => { button.onclick = () => { theme.set(button.dataset.themeIs); press(); }; });
+    press();
+  }
 
   const SVG = 'http://www.w3.org/2000/svg';
   const BOTTOM = 26;
@@ -299,4 +318,4 @@
     }
   };
   setInterval(refresh, Number(main.dataset.live) * 1000);
-})();
+});
