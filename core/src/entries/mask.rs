@@ -23,10 +23,13 @@ const NAMES: [&str; 11] = [
 type Spans = Vec<(usize, usize)>;
 
 fn plain(name: &str) -> String {
-    name.chars()
-        .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    let mut out = String::with_capacity(name.len());
+    out.extend(
+        name.chars()
+            .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
+            .map(|c| c.to_ascii_lowercase()),
+    );
+    out
 }
 
 fn secret_name(plain: &str) -> bool {
@@ -99,6 +102,10 @@ fn name_byte(c: u8) -> bool {
 /// `name=value`, `name: value`, `"name":"value"`, `'name' => 'value'`.
 fn named(s: &str, spans: &mut Spans) {
     let b = s.as_bytes();
+    // Most text names nothing of the kind: one look at all of it says so.
+    if !secret_name(&plain(s)) {
+        return;
+    }
     let mut i = 0;
     // The last name, for the two words of `api key`.
     let mut before: (usize, String) = (0, String::new());

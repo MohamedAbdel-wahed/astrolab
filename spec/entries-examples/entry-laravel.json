@@ -4,7 +4,6 @@
     {
       "channel": "production",
       "context": {
-        "exception": "[object] (RuntimeException(code: 0): Gateway refused the card at /app/app/Services/Billing.php:42)\n[stacktrace]\n#0 /app/app/Http/Controllers/OrderController.php(18): App\\Services\\Billing->charge()\n#1 {main}\n",
         "order_id": 1003
       },
       "exception": {
@@ -13,7 +12,7 @@
         "line": 42,
         "message": "Gateway refused the card"
       },
-      "id": "1629185-540",
+      "id": "1310769-540",
       "level": "ERROR",
       "message": "Order 1003 could not be charged",
       "trace": [

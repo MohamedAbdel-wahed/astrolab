@@ -53,3 +53,10 @@ path = "fuzz_targets/ndjson.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "entries"
+path = "fuzz_targets/entries.rs"
+test = false
+doc = false
+bench = false

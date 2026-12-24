@@ -4,7 +4,7 @@
     {
       "bytes": 10,
       "endpoint": "(other)",
-      "id": "1629186-282",
+      "id": "1310770-282",
       "ip": "192.0.2.12",
       "method": "GET",
       "path": "/health",
@@ -15,7 +15,7 @@
     {
       "bytes": 87,
       "endpoint": "/orders/:id",
-      "id": "1629186-125",
+      "id": "1310770-125",
       "ip": "192.0.2.11",
       "method": "POST",
       "path": "/orders/1003",
@@ -26,7 +26,7 @@
     {
       "bytes": 512,
       "endpoint": "/orders/:id",
-      "id": "1629186-0",
+      "id": "1310770-0",
       "ip": "192.0.2.10",
       "method": "GET",
       "path": "/orders/1002",

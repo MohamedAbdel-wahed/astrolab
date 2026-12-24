@@ -289,6 +289,22 @@ fn identity(meta: &std::fs::Metadata) -> u64 {
     }
 }
 
+/// When the file last changed, in microseconds.
+fn changed(meta: &std::fs::Metadata) -> i64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.mtime()
+            .saturating_mul(1_000_000)
+            .saturating_add(meta.mtime_nsec() / 1000)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        i64::MAX
+    }
+}
+
 /// Why the listing is out of date.
 enum Trouble {
     /// A file was renamed or removed after it was listed: look again.
@@ -342,12 +358,7 @@ fn list(dir: &SourceDir, config: &Config, meter: &Meter) -> Result<Vec<Listed>, 
             Err(e) => return Err(e),
         };
         let meta = file.metadata().map_err(|e| meter.io(&e))?;
-        let changed = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| i64::try_from(d.as_micros()).ok())
-            .unwrap_or(i64::MAX);
+        let changed = changed(&meta);
         files.push(Listed {
             name,
             ino: identity(&meta),
@@ -582,7 +593,8 @@ impl Filter<'_> {
         {
             return None;
         }
-        let fields = shape::fields(&head.parsed, &self.allow);
+        let brief = self.search.is_none();
+        let fields = shape::fields(&head.parsed, head.cut, brief, &self.allow);
         let status = fields.get("status").and_then(Value::as_u64);
         if r.status_min.is_some_and(|m| status.is_none_or(|s| s < m))
             || r.status_max.is_some_and(|m| status.is_none_or(|s| s > m))
@@ -1023,7 +1035,7 @@ fn one(
     };
     let allow = &query.filter.allow;
     let nginx = matches!(query.format, Format::Nginx(_));
-    let fields = shape::fields(&head.parsed, allow);
+    let fields = shape::fields(&head.parsed, head.cut, false, allow);
     answer.reached = Some(head.ts);
     answer
         .entries
@@ -1176,8 +1188,20 @@ mod tests {
         assert_eq!(Cursor::read(&cursor.write()), Some(cursor));
         assert_eq!(Cursor::read("2_"), Some(Cursor::default()));
         for bad in [
-            "", "1_", "2", "2_x", "2_1.2", "2_1.2.3.4", "2__", "2__1", "2__1.2.3", "2__1.0",
-            "2__+1.2", "2__1.A", "2__1.2.3.4", "2__1.2_1.2",
+            "",
+            "1_",
+            "2",
+            "2_x",
+            "2_1.2",
+            "2_1.2.3.4",
+            "2__",
+            "2__1",
+            "2__1.2.3",
+            "2__1.0",
+            "2__+1.2",
+            "2__1.A",
+            "2__1.2.3.4",
+            "2__1.2_1.2",
         ] {
             assert_eq!(Cursor::read(bad), None, "{bad:?}");
         }
