@@ -84,6 +84,8 @@ pub struct Astrolab {
     clock: Arc<dyn Clock>,
     fake: Option<Fake>,
     buffer: Buffer,
+    /// `ASTROLAB_ENABLED`; off, `record` does nothing.
+    enabled: bool,
 }
 
 /// What no flush has written yet is written when the service is dropped with the application,
@@ -104,7 +106,13 @@ impl Astrolab {
             clock: Arc::new(SystemClock),
             fake: None,
             buffer: Buffer::default(),
+            enabled: true,
         }
+    }
+
+    pub(crate) fn switched(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 
     /// Replaces the clock that relative windows resolve against.
@@ -228,6 +236,9 @@ impl Astrolab {
 
     /// Buffers one event on this service: no I/O, no error.
     pub fn record(&self, name: &str, props: Props) {
+        if !self.enabled {
+            return;
+        }
         match &self.fake {
             Some(fake) => lock(&fake.tracked).push((name.to_owned(), props)),
             None => self.buffer.push(name, props, self.clock.as_ref()),

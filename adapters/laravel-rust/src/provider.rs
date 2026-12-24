@@ -11,7 +11,7 @@ use laravel::{
 };
 
 use crate::{
-    Astrolab, AstrolabConfig, Error, Report, Reports,
+    Astrolab, AstrolabConfig, AstrolabSwitches, Error, Report, Reports,
     commands::{Compact, Doctor, Install, MakeReport, Prune},
     track::flush_tracked,
 };
@@ -71,7 +71,8 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.commands().add::<MakeReport>();
         app.commands().add::<Compact>();
         app.commands().add::<Prune>();
-        if app.config().section::<AstrolabConfig>().schedule {
+        let enabled = app.config().section::<AstrolabSwitches>().enabled;
+        if enabled && app.config().section::<AstrolabConfig>().schedule {
             // Prune deletes only what compact has verified, so it runs after it.
             for (command, at) in [("astrolab:compact", "03:00"), ("astrolab:prune", "04:00")] {
                 app.schedule()
@@ -83,7 +84,8 @@ impl ServiceProvider for AstrolabServiceProvider {
         app.singleton(async |app| {
             let mut config = app.config().section::<AstrolabConfig>().engine_config();
             anchor(&app.config().app.base_path, &mut config)?;
-            Ok(Astrolab::new(config))
+            let enabled = app.config().section::<AstrolabSwitches>().enabled;
+            Ok(Astrolab::new(config).switched(enabled))
         });
         let reports = self.reports.clone();
         #[cfg(feature = "auto-discover")]
