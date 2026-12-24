@@ -32,7 +32,7 @@ total 102,034,462,552 minor units).
 
 ## Results
 
-Median seconds (3 cold and 5 warm runs; the worst run was within 0.02 s of the median in every row).
+Median seconds (3 cold and 5 warm runs; the worst run was within 0.03 s of the median in every row).
 
 | table | method | cold | warm | PHP peak |
 |---|---|---|---|---|
