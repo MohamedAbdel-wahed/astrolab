@@ -104,6 +104,7 @@ case ${1-} in
     ;;
   cross)
     verify 0,5,8,9,11
+    bash scripts/adapters_real_engine.sh
     # Each suite must still be able to fail.
     bash scripts/tests/cross_adapter_can_fail.sh
     bash scripts/tests/daemon_kill_can_fail.sh

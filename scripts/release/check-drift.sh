@@ -26,9 +26,13 @@ while IFS= read -r command; do
   grep -qxF -- "$command" <<<"$have" || drift "gates.sh does not run: $command"
 done <<<"$want"
 
+for file in "$VERIFY" "$GATES"; do
+  grep -qE '^[^#]*bash scripts/adapters_real_engine\.sh' "$file" || drift "$file does not run the adapters over the real engine"
+done
+
 # A new part of check 1, or a new check, must be placed in a job.
 ids=$(grep -oE 'record "1[a-z]' <<<"$gate1" | grep -oE '1[a-z]' | sort -u | tr '\n' ' ')
-[ "$ids" = "1a 1b 1c 1d 1e 1f 1g 1h 1i " ] || drift "check 1 now has the parts: $ids"
+[ "$ids" = "1a 1b 1c 1d 1e 1f 1g 1h 1i 1j " ] || drift "check 1 now has the parts: $ids"
 grep -qE '^[[:space:]]*for i in 0 1 2 3 4 5 6 7 8 9 10 11; do$' "$VERIFY" || drift "the list of checks changed"
 
 # The PHP job runs the lock file, which covers Laravel 12, and then Laravel 13.

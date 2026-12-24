@@ -31,7 +31,8 @@ broken() {
 run "this tree" 0 "$verify" "$composer"
 broken "a flag added to clippy" 's/(cargo clippy --all-targets --all-features)/\1 --locked/'
 broken "a new command in check 1" 's/^check1\(\) \{/&\n  cargo doc --no-deps/'
-broken "a new part of check 1" 's/^check1\(\) \{/&\n  record "1j vet" PASS ""/'
+broken "a new part of check 1" 's/^check1\(\) \{/&\n  record "1k vet" PASS ""/'
+broken "the real engine left out" 's,bash scripts/adapters_real_engine,true scripts/adapters_real_engine,'
 broken "a new check" 's/for i in 0 1 2 3 4 5 6 7 8 9 10 11; do/for i in 0 1 2 3 4 5 6 7 8 9 10 11 12; do/'
 sed -E 's/("illuminate\/bus": )"\^12\.0 \|\| \^13\.0"/\1"^12.0 || ^13.0 || ^14.0"/' "$composer" >"$TMP/composer.json"
 run "another Laravel allowed" 1 "$verify" "$TMP/composer.json"
