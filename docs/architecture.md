@@ -113,7 +113,7 @@ the limit, never a truncated body.
     "message": "query exceeded max_group_cardinality (100000)", "details": { "limit": "max_group_cardinality", "value": 100000 } } }
 ```
 
-`op` is a closed enum: `query`, `export`, `ingest`, `compact`, `aggregate`, `prune`, `ping`,
+`op` is a closed enum: `query`, `entries` (`log-entries.md`), `export`, `ingest`, `compact`, `aggregate`, `prune`, `ping`,
 `version`.
 
 ### Why `ingest` exists

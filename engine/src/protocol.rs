@@ -22,6 +22,8 @@ pub const MAX_ID_BYTES: usize = 128;
 pub enum Op {
     /// Run a spec and return rows.
     Query,
+    /// Read the entries of a log source (`docs/log-entries.md`).
+    Entries,
     /// Run a spec and write the result to a file in the export directory.
     Export,
     /// Redact, sequence and append a batch of events.
@@ -39,8 +41,9 @@ pub enum Op {
 }
 impl Op {
     /// Every op, in documentation order.
-    pub const ALL: [Op; 8] = [
+    pub const ALL: [Op; 9] = [
         Op::Query,
+        Op::Entries,
         Op::Export,
         Op::Ingest,
         Op::Compact,
@@ -53,6 +56,7 @@ impl Op {
     pub const fn as_str(self) -> &'static str {
         match self {
             Op::Query => "query",
+            Op::Entries => "entries",
             Op::Export => "export",
             Op::Ingest => "ingest",
             Op::Compact => "compact",
@@ -66,9 +70,9 @@ impl Op {
     pub fn parse(name: &str) -> Option<Op> {
         Self::ALL.into_iter().find(|op| op.as_str() == name)
     }
-    /// Ops that plan and execute a query, and so are gated by the concurrency semaphore.
+    /// Ops that read data for a caller, and so are gated by the concurrency semaphore.
     pub const fn is_query_like(self) -> bool {
-        matches!(self, Op::Query | Op::Export)
+        matches!(self, Op::Query | Op::Entries | Op::Export)
     }
 }
 

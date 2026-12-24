@@ -229,7 +229,7 @@ impl EngineError {
             Self::InvalidRequest(issue) => envelope(self, json!({"reason": issue})),
             Self::UnknownOp => envelope(
                 self,
-                json!({"ops": ["query","export","ingest","compact","aggregate","prune","ping","version"]}),
+                json!({"ops": ["query","entries","export","ingest","compact","aggregate","prune","ping","version"]}),
             ),
             Self::RequestTooLarge { limit } => envelope(self, json!({"limit_bytes": limit})),
             Self::NotImplemented(feature) => envelope(self, json!({"feature": feature})),

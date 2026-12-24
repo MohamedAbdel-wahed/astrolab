@@ -10,6 +10,7 @@ use astrolab_core::{
     clock::Clock,
     compact,
     config::{Config, SourceConfig},
+    entries,
     error::LimitName,
     exec, export,
     ingest::{IngestReport, Ingestor, WriterId},
@@ -70,6 +71,7 @@ impl Service {
     ) -> Result<Value, EngineError> {
         match op {
             Op::Query => self.query(payload, token),
+            Op::Entries => self.entries(payload, token),
             Op::Export => self.export(payload, token),
             Op::Ingest => self.ingest_json(payload),
             Op::Compact => self.compact(token),
@@ -127,6 +129,11 @@ impl Service {
             ));
         }
         self.run_export(&spec, token)
+    }
+
+    fn entries(&self, bytes: &[u8], token: &CancellationToken) -> Result<Value, EngineError> {
+        let answer = entries::run(bytes, &self.config, token)?;
+        serde_json::to_value(answer).map_err(|_| EngineError::Internal)
     }
 
     /// No query slot and no `timeout_ms`: only `token` stops it.
