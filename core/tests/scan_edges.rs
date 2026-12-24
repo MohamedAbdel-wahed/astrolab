@@ -524,6 +524,74 @@ fn nginx_lines_are_counted_skipped_and_windowed() {
 }
 
 #[test]
+fn lines_of_a_json_log_outside_the_window_are_still_scanned() {
+    let dir = Dir::new();
+    let line = |day: u32| {
+        format!(
+            "{{\"ts\":\"2026-03-{day:02}T00:00:00Z\",\"level\":\"INFO\",\"channel\":\"a\",\"message\":\"m\",\"context\":{{}}}}\n"
+        )
+    };
+    fs::write(
+        dir.0.join("app.ndjson"),
+        [line(9), line(1), line(9), line(2), line(9)].concat(),
+    )
+    .unwrap();
+    let mut config = dir.config();
+    match config
+        .sources
+        .get_mut(&Ident::new("app_log_json").unwrap())
+        .unwrap()
+    {
+        SourceConfig::Logs {
+            base_dir,
+            field_map,
+            ..
+        } => {
+            *base_dir = dir.0.to_str().unwrap().to_owned();
+            *field_map = None;
+        }
+        _ => unreachable!(),
+    }
+    let mut query = count();
+    query["source"] = json!({"kind":"logs","name":"app_log_json"});
+    for workers in [1, 2] {
+        let got = answer(&config, &query, workers, 1 << 18);
+        assert_eq!(got["rows"][0]["n"], 2, "{got}");
+        assert_eq!(got["meta"]["rows_scanned"], 5, "{got}");
+    }
+}
+
+/// Parts whose rows do not fit beside what the threads hold are read again one row at a time, and
+/// that run counts what the money policy dropped as the first would have.
+#[test]
+fn a_part_read_again_whole_counts_the_records_it_dropped() {
+    let mut rows: Vec<Value> = (0..80)
+        .map(|i| {
+            json!({"ts":"2026-03-01T00:00:00Z","event":"x","v":format!("{}{i}", "0".repeat(500_000))})
+        })
+        .collect();
+    rows.push(json!({"ts":"2026-03-01T00:00:00Z","event":"x","amount":"lots"}));
+    let dir = Dir::events(&rows);
+    let mut config = dir.config();
+    money(&mut config, false, OnInvalidMoney::SkipRecord);
+    compact(&config);
+    let query =
+        wire(json!({"kind":"aggregate","select":[{"fn":"count_distinct","field":"v","as":"d"}]}));
+    let needed = charged(&config, &query, 1).div_ceil(MB);
+    let mut answered = 0;
+    for memory in (needed..needed * 6).step_by(needed as usize / 4) {
+        config.limits.max_memory_mb = memory;
+        let got = answer(&config, &query, 2, 1 << 18);
+        if got.get("error").is_none() {
+            answered += 1;
+            assert_eq!(got["meta"]["skipped_lines"], 1, "{memory}: {got}");
+            assert_eq!(got["rows"][0]["d"], 80, "{memory}");
+        }
+    }
+    assert!(answered > 0);
+}
+
+#[test]
 fn the_charge_of_a_compacted_part_covers_its_file_and_text() {
     let rows: Vec<Value> = (0..2000)
         .map(|i| {
