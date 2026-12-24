@@ -1,0 +1,86 @@
+# Reading log entries: the `entries` operation and the log viewer
+
+Binding for the engine and the three adapters. The engine reads, filters, masks and pages; an adapter only asks and
+draws. No adapter opens a log file.
+
+## Request
+
+Daemon: `op: "entries"`. CLI: `astrolab entries [--config F]`, the payload on stdin, the result on stdout, like `query`.
+It is query-like (takes a query slot, obeys `timeout_ms` and `max_response_bytes`) and idempotent. The payload is a
+closed object; an unknown member, a wrong type or a value out of range is `spec_invalid`.
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `source` | string, required | A configured source of kind `logs`. Anything else: `source_unknown` |
+| `mode` | `"list"` (default), `"groups"`, `"entry"` | See below |
+| `id` | string | Required in mode `entry`, refused otherwise. An entry's `id` |
+| `from`, `to` | RFC 3339 | `from` included, `to` excluded. Either may be absent |
+| `levels` | list of 1 to 16 names | Any of these levels, whatever their case. Not for nginx |
+| `status_min`, `status_max` | 100 to 599 | nginx only, both ends included |
+| `path` | string, 1 to 512 bytes | nginx only: part of the path |
+| `min_seconds` | number, 0 or more | nginx only: `request_time` at least this |
+| `search` | string, 1 to 200 bytes | Part of what the entry shows, ASCII letters in either case |
+| `limit` | 1 to 200, default 50 | Entries, or groups |
+| `cursor` | string | Mode `list` only: `next` of an earlier answer to the same question |
+
+A filter that the source's parser has no field for is `spec_invalid`.
+
+## Answer
+
+```jsonc
+{ "source": "app_log", "parser": "laravel",        // or "nginx", "jsonl"
+  "entries": [ … ],          // modes list and entry, newest first; entry: one or none
+  "groups": [ … ],           // mode groups, the most recent first
+  "next": "…" ,              // list: how to go on, or null when there is nothing older
+  "complete": true,          // false: stopped after reading its share of bytes, not at the end
+  "reached": "2026-12-24T09:00:00Z",  // the oldest time looked at, or null
+  "unreadable_lines": 0 }    // lines that belong to no entry
+```
+
+A Laravel or JSON entry: `id`, `ts`, `level`, `channel`, `message`, `truncated` (the message was cut to 500 characters, or
+the entry has details). An nginx entry: `id`, `ts`, `method`, `path`, `endpoint`, `status`, `bytes`, `seconds`, `ip`.
+
+Mode `entry` adds, for Laravel and JSON: the whole `message`, `context` (any JSON or null), `trace` (a list of lines, or
+empty) and `exception` (`{"class","message","file","line"}`, each may be null, or null altogether); for nginx: `target`,
+`protocol`, `referer`, `user_agent`, `user`. An id that is no longer there gives an empty `entries`.
+
+A group: `id` (its latest entry), `level`, `channel`, `message` (the latest), `count`, `first`, `last`. Two entries are in
+one group when level and channel agree and the first line of the message agrees after numbers, hexadecimal ids, UUIDs and
+quoted text are taken out. For nginx, the same `status`, `method` and `endpoint`, which are its members instead.
+
+Fields that a non-empty `queryable` of the source leaves out are absent, and `search` does not look at them.
+
+## Reading
+
+- Backwards from the end in blocks, one reader per file, merged by time, newest first. A file whose last change is older
+  than what is still wanted is not opened. Compressed files (`.gz`, `.bz2`, `.xz`, `.zst`) are left out.
+- One request looks at no more than 64 MiB (list) or 256 MiB (groups). If it stops there, `complete` is false; a list then
+  has a `next`, even with no entries.
+- With `to` and no cursor, the place in a file is found by bisection.
+- Laravel: lines that do not start an entry belong to the entry before them. An entry longer than `max_record_bytes` is cut,
+  never held whole.
+- An id and a cursor name a file by its inode and a place in it, never by its name.
+
+## Masking
+
+Before anything leaves the engine, in messages, contexts, traces and nginx targets, referers: the value after a name that
+contains password, passwd, pwd, secret, token, api key, access key, private key, authorization, cookie or cvv; bearer and
+basic credentials; a password in a URL; keys of well-known shape (AWS, GitHub, Slack, Stripe, JWT); PEM private keys.
+Each becomes `[hidden]`. Search looks at the masked text, so it cannot be used to guess. This is pattern matching: it does
+not recognise every secret.
+
+## The pages
+
+Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes the log pages, and their link, only.
+
+- `GET /logs/{source?}`: tabs for the sources; the filters; the chart of what the filters leave out of nothing but time; the
+  list. Query string: `range` (24h, 7d, 30d, 90d), `from`+`to` (a column of the chart was clicked), `level[]`, `status`
+  (`2xx`…`5xx`), `path`, `slow` (seconds), `q`, `view=list|groups`, `cursor`. A bad value is ignored, a bad source is 404.
+- `GET /logs/{source}/{id}`: one entry, full, with the message, the details, the trace. Unknown id: a page that says that it
+  is no longer in the log, with status 404.
+- The list is first; "Repeated" (groups) is one click away. "Older" follows `next`. When `complete` is false and nothing was
+  found: "Nothing found back to <reached>. Keep looking", which follows `next`.
+- It works without JavaScript (a GET form and links). With it: updates itself every 10 s on the first page of the list
+  unless paused, and a click on a chart column goes to its time.
+- Everything is escaped. The page says that secrets are hidden by pattern and that some may remain.
+- An engine that does not know the operation (`unknown_op`, or a usage error from the CLI): "This needs a newer engine".
