@@ -350,7 +350,7 @@ is loaded from another server. There is no token-in-query-string mode.
 
 The log pages show what the log files hold to whoever passes the gate; `ASTROLAB_LOGS_ENABLED=false`
 removes them. There a visitor also chooses a declared log source and filters of fixed kinds: a time,
-levels, a status class, a part of a URL path, a duration and a search text. No file path: an entry is
+levels, a status class, a part of a URL path, a client address, a duration and a search text. No file path: an entry is
 named by an id the engine made, which it looks up only among the source's own files. The engine reads,
 masks and pages ([`log-entries.md`](log-entries.md)). Masking is pattern matching and does not recognise
 every secret, so treat access to these pages as access to the logs.
@@ -397,7 +397,7 @@ What actually enforces this, replacing the false claim:
 
 ## 12. Fuzzing and CI gates
 
-`cargo-fuzz` targets: the nginx parser, the Laravel log parser, the JSON-lines log parser, the
+`cargo-fuzz` targets: the nginx access-log and error-log parsers, the Laravel log parser, the JSON-lines log parser, the
 NDJSON event reader, and the spec deserialiser. Invariants:
 
 - **No panic on any input.** A parser that panics on a corrupt log line is a denial of service
