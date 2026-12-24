@@ -37,6 +37,15 @@ use serde_json::Value;
 /// the rest of the line as message text.
 pub const MAX_CONTEXT_CANDIDATES: usize = 32;
 
+/// What the start of a record says.
+pub(crate) struct Header<'a> {
+    pub ts: Timestamp,
+    pub channel: &'a str,
+    pub level: &'a str,
+    /// Where `message context extra` starts in the text.
+    pub body: usize,
+}
+
 /// Parser for Laravel's default log format.
 #[derive(Debug, Clone)]
 pub struct LaravelParser {
@@ -69,6 +78,20 @@ impl LaravelParser {
     }
 
     fn parse(&self, text: &str) -> Option<LogRecord> {
+        let head = self.header(text)?;
+        let (message, context) = split_message_context(text.get(head.body..).unwrap_or(""));
+        Some(LogRecord {
+            ts: head.ts,
+            level: Some(head.level.to_owned()),
+            channel: Some(head.channel.to_owned()),
+            message: Some(message.to_owned()),
+            context,
+            fields: serde_json::Map::new(),
+        })
+    }
+
+    /// Reads `[<datetime>] <channel>.<LEVEL>:`, which is what makes a line start a record.
+    pub(crate) fn header<'a>(&self, text: &'a str) -> Option<Header<'a>> {
         let rest = text.strip_prefix('[')?;
         let close = rest.find(']')?;
         let ts = self.datetime(rest.get(..close)?)?;
@@ -92,17 +115,11 @@ impl LaravelParser {
         let level_ok = !level.is_empty()
             && level.len() <= 16
             && level.bytes().all(|b| b.is_ascii_alphabetic());
-        if !channel_ok || !level_ok {
-            return None;
-        }
-        let (message, context) = split_message_context(message_part);
-        Some(LogRecord {
+        (channel_ok && level_ok).then_some(Header {
             ts,
-            level: Some(level.to_owned()),
-            channel: Some(channel.to_owned()),
-            message: Some(message.to_owned()),
-            context,
-            fields: serde_json::Map::new(),
+            channel,
+            level,
+            body: text.len() - message_part.len(),
         })
     }
 
@@ -131,7 +148,7 @@ impl LineParser for LaravelParser {
 }
 
 /// Splits `message context extra` into the message and the context.
-fn split_message_context(rest: &str) -> (&str, Option<Value>) {
+pub(crate) fn split_message_context(rest: &str) -> (&str, Option<Value>) {
     let bytes = rest.as_bytes();
     let mut tried = 0usize;
     for (i, &b) in bytes.iter().enumerate() {
