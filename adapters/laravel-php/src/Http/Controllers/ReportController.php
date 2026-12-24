@@ -11,6 +11,7 @@ use Astrolab\Dashboard\Range;
 use Astrolab\Exceptions\UnknownReport;
 use Astrolab\Reports\ReportRegistry;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 final class ReportController
@@ -28,7 +29,8 @@ final class ReportController
         ]);
     }
 
-    public function show(Request $request, string $report, DashboardClient $client, Presenter $presenter): View
+    /** One report's result, for its card. Opened by hand, it leads to that card. */
+    public function show(Request $request, string $report, DashboardClient $client, Presenter $presenter): View|RedirectResponse
     {
         $range = Range::from($request->query('range'));
 
@@ -38,9 +40,11 @@ final class ReportController
             abort(404);
         }
 
-        return view('astrolab::reports.show', [
-            'name' => $report,
-            'range' => $range,
+        if (! $request->ajax()) {
+            return redirect()->to(route('astrolab.reports.index', ['range' => $range->key], false).'#'.$report);
+        }
+
+        return view('astrolab::reports.result', [
             'panel' => Panel::of(static fn (): array => $presenter->present($range->applyTo($query))),
         ]);
     }

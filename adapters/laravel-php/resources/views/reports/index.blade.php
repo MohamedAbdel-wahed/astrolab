@@ -12,11 +12,10 @@
         <x-astrolab::panel :panel="$reports" class="bare">
             <ul class="reports" data-reports>
                 @foreach ($reports->data['reports'] ?? [] as $name => $class)
-                    @php($url = route('astrolab.reports.show', ['report' => $name, 'range' => $range->key], false))
-                    <li class="panel">
-                        <h2><a href="{{ $url }}">{{ \Astrolab\Dashboard\Format::label($name) }}</a><code class="files">{{ $class }}</code></h2>
-                        {{-- Filled by the script from the report's own page. --}}
-                        <div class="result" data-report-from="{{ $url }}" aria-live="polite"><p class="empty"><a href="{{ $url }}">Open this report</a></p></div>
+                    <li class="panel" id="{{ $name }}">
+                        <h2>{{ \Astrolab\Dashboard\Format::label($name) }} <code class="files">{{ $class }}</code></h2>
+                        {{-- Filled by the script. --}}
+                        <div class="result" data-report-from="{{ route('astrolab.reports.show', ['report' => $name, 'range' => $range->key], false) }}" aria-live="polite"><p class="empty">This needs JavaScript.</p></div>
                     </li>
                 @endforeach
             </ul>

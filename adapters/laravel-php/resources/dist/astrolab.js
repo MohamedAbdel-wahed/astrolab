@@ -252,13 +252,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const from = box.dataset.reportFrom;
     let report = null;
     try {
-      const answer = await fetch(from, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+      const answer = await fetch(from, { headers: { Accept: 'text/html', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
       if (!answer.redirected) report = new DOMParser().parseFromString(await answer.text(), 'text/html').querySelector('[data-report]');
     } catch { /* said below */ }
     box.classList.remove('waiting');
     if (!report) {
       const line = html('p', 'empty', 'This report could not be loaded. ');
-      html('a', '', 'Open it on its own page', line).href = from;
+      const again = html('button', 'live', 'Try again', line);
+      again.type = 'button';
+      again.onclick = () => ask(box);
       box.replaceChildren(line);
       return;
     }
@@ -281,11 +283,21 @@ document.addEventListener('DOMContentLoaded', () => {
     waiting.push(one.target);
     next();
   }), { rootMargin: '400px' });
-  document.querySelectorAll('[data-report-from]').forEach((box) => {
+  const ask = (box) => {
     box.classList.add('waiting');
     box.replaceChildren(html('p', 'empty', 'Loading'));
     near.observe(box);
-  });
+  };
+  document.querySelectorAll('[data-report-from]').forEach(ask);
+
+  // Each card is as tall as what it holds, and the next one goes where there is room first: the grid
+  // has rows of one pixel, and a card takes as many as it needs.
+  const cards = document.querySelector('[data-reports]');
+  if (cards) {
+    const fit = new ResizeObserver((sizes) => sizes.forEach(({ target }) => { target.style.gridRowEnd = `span ${Math.ceil(target.offsetHeight) + 18}`; }));
+    cards.classList.add('packed');
+    [...cards.children].forEach((card) => fit.observe(card));
+  }
 
   // A choice above the list acts at once; the button is for the text fields.
   const filters = document.querySelector('[data-filters]');

@@ -96,7 +96,6 @@ main.wide > .panel, main.wide > .head { max-width: 1124px; margin: 28px auto; }
 .live:hover { color: var(--ink); }
 .chip { display: inline-flex; gap: 8px; padding: 4px 11px; border-radius: 8px; background: var(--wash); color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
 .chip:hover { text-decoration: none; }
-.back { margin-bottom: 10px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0 10px; }
 .tabs a { padding: 6px 13px; border-radius: 8px; color: var(--soft); font-weight: 550; }
 .tabs a:hover { background: var(--wash); text-decoration: none; }
@@ -289,11 +288,10 @@ circle.k-notice { fill: var(--k-notice); } circle.k-info { fill: var(--k-info); 
 
 
 .reports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.reports > li { display: flex; flex-direction: column; margin: 0; }
-/* The last one of an odd number takes the row. */
-.reports > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.reports.packed { grid-auto-rows: 1px; grid-auto-flow: row dense; gap: 0 18px; }
+.reports > li { align-self: start; margin: 0; scroll-margin-top: 18px; }
+.reports > li:only-child { grid-column: 1 / -1; }
 .reports h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 16px; }
-.reports h2 a { color: var(--ink); }
 .reports h2 .files { font-weight: 400; }
 /* Two charts of one report stand side by side; everything else has the whole width. */
 .reports .result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-content: start; }
@@ -302,8 +300,8 @@ circle.k-notice { fill: var(--k-notice); } circle.k-info { fill: var(--k-info); 
 .reports .result > figure:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
 .reports .waiting { min-height: 240px; align-content: center; justify-items: center; }
 .reports .result > :last-child { margin-bottom: 0; }
-/* A long table moves inside its card, so that one report does not stretch the row. */
-.reports .data .scroll { max-height: 264px; }
+/* A month of days is shown whole; only a longer table moves inside its card. */
+.reports .data .scroll { max-height: 1300px; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -339,6 +337,7 @@ tbody th { font-weight: 500; }
 .mark.good { color: var(--good); } .mark.warn { color: var(--warn); } .mark.bad { color: var(--bad); }
 
 @media (min-width: 1500px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 2100px) { .reports { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1099px) { .reports { grid-template-columns: minmax(0, 1fr); } }
 /* No room for three columns: the script then opens the entry as a page. */
 @media (max-width: 1199px) { .workbench.reading { grid-template-columns: minmax(0, 1fr); } .reader { display: none; } }

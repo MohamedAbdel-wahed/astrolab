@@ -217,12 +217,14 @@ it('lists the reports and shows one', function () {
     // The page asks the engine nothing itself: each report is fetched from its own page, for the same time.
     $this->get('/astrolab/reports?range=30d')->assertOk()->assertSee('Daily revenue')
         ->assertSee('data-report-from="/astrolab/reports/daily-revenue?range=30d"', false)
-        ->assertSee('<a href="/astrolab/reports/daily-revenue?range=30d">Open this report</a>', false);
+        ->assertSee('id="daily-revenue"', false);
     expect($transport->queries)->toBe([]);
 
-    $html = (string) $this->get('/astrolab/reports/daily-revenue?range=24h')->assertOk()->assertSee('90,071,992,547,409.93 EGP')->getContent();
-    // What the list takes over.
-    expect($html)->toMatch('/<div data-report>\s*<section class="panel">/')->toContain('data-report-note');
+    $card = ['X-Requested-With' => 'XMLHttpRequest'];
+    $html = (string) $this->get('/astrolab/reports/daily-revenue?range=24h', $card)->assertOk()->assertSee('90,071,992,547,409.93 EGP')->getContent();
+    // A piece for its card, not a page; opened by hand it leads to the card.
+    expect($html)->toMatch('/^<div data-report>\s*<section class="panel">/')->toContain('data-report-note')->not->toContain('<html');
+    $this->get('/astrolab/reports/daily-revenue?range=24h')->assertRedirect('/astrolab/reports?range=24h#daily-revenue');
     expect($transport->queries[0]['time']['last'])->toBe(['hours' => 24]);
 
     $this->get('/astrolab/reports/no-such-report')->assertNotFound();
