@@ -74,7 +74,7 @@
                                 </li>
                             @endforeach
                         </ol>
-                        <p class="note">Every log together, by time. Other visitors' entries are among them.</p>
+                        <p class="note">Every log together, by time. Other visitors' entries are among them.@if ($around->data['failed'] !== []) Could not be read: {{ implode(', ', $around->data['failed']) }}.@endif</p>
                     @endif
                 @endif
             </x-astrolab::panel>

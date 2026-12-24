@@ -215,7 +215,6 @@ final class Doctor
 
                 continue;
             }
-            $checks[] = new Check(Check::PASS, $label, 'base_dir readable');
 
             // 4b: ownership, writability, hard links. Warnings: legitimate tools create them.
             $perms = fileperms($dir);
@@ -224,6 +223,7 @@ final class Doctor
                 $checks[] = new Check(Check::WARN, $label.' permissions', 'base_dir is not owned by the app user or is group/other-writable');
             }
             $links = 0;
+            $closed = [];
             foreach (new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS) as $i => $file) {
                 if ($i >= 10_000) {
                     break;
@@ -232,13 +232,43 @@ final class Doctor
                 if ($stat !== false && $stat['nlink'] > 1 && $file->isFile()) {
                     $links++;
                 }
+                if (fnmatch((string) ($source['glob'] ?? '*'), $file->getFilename()) && $file->isFile() && ! $file->isReadable()) {
+                    $closed[] = $file->getPathname();
+                }
             }
+            $checks[] = $closed === []
+                ? new Check(Check::PASS, $label, 'base_dir readable')
+                : new Check(Check::FAIL, $label, $this->closed($closed));
             if ($links > 0) {
                 $checks[] = new Check(Check::WARN, $label.' hard links', sprintf('%d file(s) have a link count above 1 (documented limitation, A19)', $links));
             }
         }
 
         return $checks;
+    }
+
+    /**
+     * Files the source needs and this user may not read, with the command that allows it. A group
+     * that may read them is enough; without one, the directory has to let the user in by name.
+     *
+     * @param  non-empty-list<string>  $files
+     */
+    private function closed(array $files): string
+    {
+        sort($files);
+        $account = function_exists('posix_getpwuid') ? posix_getpwuid(posix_geteuid()) : false;
+        $user = is_array($account) ? $account['name'] : 'PHP_USER';
+        $more = count($files) - 1;
+        $said = sprintf('the user %s may not read %s%s.', $user, $files[0], $more > 0 ? " and $more more" : '');
+
+        $stat = Quiet::call(static fn () => stat($files[0]));
+        $owner = $stat !== false && function_exists('posix_getgrgid') ? posix_getgrgid($stat['gid']) : false;
+        $byGroup = is_array($owner) && $owner['name'] !== 'root' && ($stat['mode'] & 0040) !== 0
+            && ! in_array($stat['gid'], [posix_getegid(), ...(posix_getgroups() ?: [])], true);
+
+        return $said.($byGroup
+            ? sprintf(' Run: sudo usermod -aG %s %s. Then restart PHP.', $owner['name'], $user)
+            : sprintf(' Run: sudo setfacl -R -m u:%1$s:rX -m d:u:%1$s:rX %2$s', $user, dirname($files[0])));
     }
 
     /** @return list<Check> */

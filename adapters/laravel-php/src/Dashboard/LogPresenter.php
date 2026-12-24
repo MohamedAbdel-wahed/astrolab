@@ -16,6 +16,9 @@ final class LogPresenter
     /** What nginx's own words usually mean. The first that is in the message counts. */
     private const MEANINGS = [
         'Connection refused' => 'Nothing was listening where nginx sends requests. PHP was probably stopped or restarting.',
+        '(2: No such file or directory) while connecting to upstream' => 'The socket of PHP was not there. PHP was stopped or restarting, or nginx names another socket than PHP has.',
+        '(13: Permission denied) while connecting to upstream' => 'nginx was not allowed to use the socket of PHP. Look at listen.owner and listen.group in the PHP-FPM pool.',
+        'Address already in use' => 'Another program already used the port, so nginx could not start.',
         'prematurely closed connection' => 'PHP stopped before it had answered. It may have crashed, run out of memory or been restarted.',
         'Connection reset by peer' => 'PHP stopped before it had answered. It may have crashed, run out of memory or been restarted.',
         'timed out' => 'PHP took longer to answer than nginx waits.',

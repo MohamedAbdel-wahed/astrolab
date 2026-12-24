@@ -66,13 +66,13 @@ return [
         'max_properties' => 64,
         'max_value_bytes' => 1_024,
         'max_event_bytes' => 8_192,
-        'on_oversize' => 'truncate_and_warn', // never "throw": analytics must not break checkout
+        'on_oversize' => 'truncate_and_warn', // never "throw": analytics must not break the application
         'writer_id' => env('ASTROLAB_WRITER_ID', 'web-1'),
 
         // Optional per-event property allowlist. Omit an event name to allow any property.
         // Enforced by the core, not here.
         'allowlist' => [
-            // 'order_paid' => ['amount', 'city', 'user_id'],
+            // 'user_registered' => ['plan', 'user_id'],
         ],
 
         'privacy' => [
@@ -89,10 +89,10 @@ return [
             'kind' => 'events',
             'queryable' => [],                // empty = any property; non-empty = strict allowlist
             'on_invalid_money' => 'error',    // error | skip_record | null
-            // Money fields are declared here and NOWHERE else. Values are ALWAYS integer minor
-            // units: 45075 = 450.75 EGP. track() rejects a float for these fields locally.
+            // If you record money, name the field and its currency here and NOWHERE else. Its values
+            // are then ALWAYS integer minor units: 45075 = 450.75. track() refuses a float for them.
             'money' => [
-                'amount' => ['currency' => 'EGP', 'scale' => 2],
+                // 'amount' => ['currency' => 'USD', 'scale' => 2],
             ],
         ],
 

@@ -154,9 +154,19 @@ If you did, replace it yourself with the one in the package's [`config/astrolab.
 The first page of the dashboard shows each problem once, with its count and its place in your code.
 
 nginx's error log says why a request failed before it reached Laravel, such as a 502. To read it,
-remove the `//` before `nginx_error` in `config/astrolab.php`, set `timezone` to the server's, let the
-application's user read the file (often the group `adm`), and run
-`php artisan astrolab:install --engine-config`. nginx's access log is for reports; these pages do not list it.
+remove the `//` before `nginx_error` in `config/astrolab.php`, set `timezone` to the server's, let PHP's
+user read the file (see below), and run `php artisan astrolab:install --engine-config`. nginx's access log is for reports; these pages do not list it.
+
+On many Ubuntu and Debian servers PHP runs as `www-data`, which may read the file already. Where it
+runs as another user, such as `forge`, add that user to the file's group and restart PHP:
+
+```bash
+sudo usermod -aG adm forge          # adm may read other system logs too
+sudo systemctl restart php8.4-fpm   # your version
+```
+
+The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read.
+If the server has several sites, give each its own `error_log`: one shared file shows the errors of all.
 
 The pages work without JavaScript. With it, the first page updates itself every 10 seconds.
 
@@ -184,12 +194,13 @@ In tests, `Astrolab::fake()->fakeEntries(['entries' => [...]])` answers these wi
 ```php
 use Astrolab\Facades\Astrolab;
 
-Astrolab::track('order_paid', [
-    'amount'  => 45075,        // money: integer minor units, 450.75
-    'city'    => 'Cairo',
+Astrolab::track('user_registered', [
+    'plan'    => 'free',
     'user_id' => 42,
 ]);
 ```
+
+The name and the properties are yours to choose.
 
 - `track()` only adds to an in-memory buffer. The batch is sent after the response, after a queue
   job, or when a console command ends. You can also call `Astrolab::flush()`.
@@ -207,7 +218,7 @@ Astrolab::track('order_paid', [
 A report is a named query in `app/Reports`. The caller chooses the time window.
 
 ```bash
-php artisan astrolab:make-report DailyRevenue
+php artisan astrolab:make-report NewUsers
 ```
 
 ```php
@@ -216,24 +227,24 @@ namespace App\Reports;
 use Astrolab\Query;
 use Astrolab\Report;
 
-class DailyRevenue extends Report
+class NewUsers extends Report
 {
     public function query(Query $q): Query
     {
-        return $q->events('order_paid')->sum('amount')->groupBy('city')->daily();
+        return $q->events('user_registered')->count()->groupBy('plan')->daily();
     }
 }
 ```
 
 ```php
-$result = Astrolab::report('daily-revenue')->lastDays(30)->get();
+$result = Astrolab::report('new-users')->lastDays(30)->get();
 ```
 
 The name is the class name in kebab case. Two classes with one name throw
 `ReportNameCollision`. With `reports.auto_discover` off, register classes yourself:
 
 ```php
-app(\Astrolab\Reports\ReportRegistry::class)->register(\App\Reports\DailyRevenue::class);
+app(\Astrolab\Reports\ReportRegistry::class)->register(\App\Reports\NewUsers::class);
 ```
 
 ## Queries
@@ -348,7 +359,13 @@ names come from `security.failed_logins`. Without a source you get `SecurityNotC
 ## Money
 
 A money value is an integer count of minor units: `45075` is 450.75 at scale 2. Declare money
-fields under `sources.events.money`. `track()` throws `InvalidMoney` for a float or a string.
+fields under `sources.events.money`, with your currency; none is declared at first:
+
+```php
+'money' => ['amount' => ['currency' => 'USD', 'scale' => 2]],
+```
+
+Then run `php artisan astrolab:install --engine-config`. For a declared field `track()` throws `InvalidMoney` for a float or a string.
 
 In results, a `money` column is an `int`. `rawRows` keeps the wire string. To print it:
 

@@ -465,7 +465,7 @@ install_php() {
     step "php artisan astrolab:install" php artisan astrolab:install --no-interaction || exit 1
     step "php artisan astrolab:doctor" php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS php artisan astrolab:doctor;"
     NEXT="$NEXT
-    php artisan astrolab:make-report DailyRevenue
+    php artisan astrolab:make-report NewUsers
   and see it in your browser at /astrolab (php artisan serve)."
 }
 

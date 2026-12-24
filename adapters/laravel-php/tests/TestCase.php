@@ -27,6 +27,8 @@ abstract class TestCase extends Orchestra
         $app['config']->set('astrolab.reports.path', __DIR__.'/Fixtures/Reports');
         $app['config']->set('astrolab.cache.store', 'array');
         $app['config']->set('astrolab.schedule.enabled', true);
+        // The package declares no currency; the reports of the fixtures count money.
+        $app['config']->set('astrolab.sources.events.money', ['amount' => ['currency' => 'EGP', 'scale' => 2]]);
         // doctor FAILS on a log source whose directory is missing: keep it inside the temporary storage.
         $app['config']->set('astrolab.sources.app_log.base_dir', $storage);
     }

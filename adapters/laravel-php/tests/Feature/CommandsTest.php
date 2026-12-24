@@ -299,6 +299,30 @@ it('doctor FAILS when a configured source base_dir does not exist', function () 
         ->assertFailed();
 });
 
+it('doctor FAILS when a log file cannot be read, names it and says what to run', function () {
+    if (posix_geteuid() === 0) {
+        $this->markTestSkipped('root may read everything');
+    }
+    $dir = $this->storage.'/closed';
+    mkdir($dir);
+    foreach (['error.log', 'error.log.1', 'other.txt'] as $name) {
+        file_put_contents($dir.'/'.$name, 'x');
+        chmod($dir.'/'.$name, 0);
+    }
+    config(['astrolab.sources.app_log.base_dir' => $dir, 'astrolab.sources.app_log.glob' => 'error.log*']);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+    $user = posix_getpwuid(posix_geteuid())['name'];
+
+    $this->artisan('astrolab:doctor')
+        ->expectsOutputToContain("source app_log: the user $user may not read $dir/error.log and 1 more. Run: sudo setfacl -R -m u:$user:rX")
+        ->assertFailed();
+
+    // Only what the source reads counts.
+    chmod($dir.'/error.log', 0600);
+    chmod($dir.'/error.log.1', 0600);
+    $this->artisan('astrolab:doctor')->expectsOutputToContain('source app_log: base_dir readable');
+});
+
 it('ships a config whose log sources are all inside the application, so a new one passes doctor', function () {
     $sources = (require dirname(__DIR__, 2).'/config/astrolab.php')['sources'];
 
@@ -353,7 +377,8 @@ it('ships a config that mirrors every top-level key of docs/configuration.md', f
         ->and($config['engine']['mode'])->toBe('auto')
         ->and($config['limits']['max_spec_bytes'])->toBe(262_144)
         ->and($config['ingest']['on_oversize'])->toBe('truncate_and_warn')
-        ->and($config['sources']['events']['money']['amount'])->toBe(['currency' => 'EGP', 'scale' => 2])
+        // Neither a currency nor a field of somebody else's application.
+        ->and($config['sources']['events']['money'])->toBe([])
         ->and($config['enabled'])->toBeTrue()
         // On, but open to nobody outside `local` until the application names them (DashboardTest).
         ->and($config['dashboard']['enabled'])->toBeTrue();

@@ -43,6 +43,7 @@ beforeEach(function () {
     $config['storage']['export_dir'] = "$dir/data/exports";
     $config['engine']['config'] = "$dir/astrolab.toml";
     $config['sources']['app_log']['base_dir'] = "$dir/logs";
+    $config['sources']['events']['money'] = ['amount' => ['currency' => 'EGP', 'scale' => 2]];
     $config['sources']['nginx'] = ['kind' => 'logs', 'parser' => 'nginx_combined_request_time', 'base_dir' => "$dir/nginx", 'glob' => 'access.log'];
     $config['sources']['auth'] = ['kind' => 'logs', 'parser' => 'jsonl', 'base_dir' => "$dir/logs", 'glob' => 'auth.log'];
     file_put_contents("$dir/astrolab.toml", EngineConfig::render(new Settings($config, $dir)));

@@ -50,7 +50,7 @@ function logEngine(array|Closure $entries = [], string $day = '2026-12-22T00:00:
         if (isset($payload['spec_version'])) {
             return isset($payload['time']['bucket'])
                 ? ScriptedTransport::result(['bucket' => 'timestamp', 'level' => 'string', 'entries' => 'i64'], [[$day, 'ERROR', 3]])
-                : throw new LogicException('the log pages rank nothing');
+                : ScriptedTransport::result(['events' => 'i64'], []);
         }
 
         return $entries instanceof Closure ? $entries($payload) : logAnswer($entries);
@@ -175,7 +175,7 @@ it('leaves nginx’s access log out: it lists requests, not problems', function 
     $transport = logEngine();
 
     foreach (['/astrolab', '/astrolab/logs', '/astrolab/logs/app_log/81-4096', '/astrolab/health'] as $url) {
-        $this->get($url)->assertDontSee('/astrolab/logs/nginx', false);
+        $this->get($url)->assertOk()->assertDontSee('/astrolab/logs/nginx', false);
     }
     $this->get('/astrolab/logs/nginx')->assertNotFound();
     $this->get('/astrolab/logs/nginx/7-12')->assertNotFound();
@@ -383,14 +383,35 @@ it('explains only what it knows, and only in nginx’s own log', function (strin
     ['upstream timed out (110: Connection timed out) while reading response header from upstream', 'longer to answer than nginx waits'],
     ['client timed out (110: Connection timed out) while waiting for request', null],
     ['client intended to send too large body: 9000000 bytes', 'client_max_body_size'],
+    // As nginx 1.24 wrote them on a server.
+    ['connect() to unix:/run/php/shop.sock failed (2: No such file or directory) while connecting to upstream', 'PHP was stopped or restarting'],
+    ['connect() to unix:/run/php/shop.sock failed (13: Permission denied) while connecting to upstream', 'listen.owner'],
+    ['recv() failed (104: Connection reset by peer) while reading response header from upstream', 'PHP stopped before it had answered'],
+    ['open() "/srv/shop/public/a.png" failed (2: No such file or directory)', null],
     ['something new', null],
 ]);
 
-it('leaves the other logs out of an entry’s page when they cannot be read', function () {
+it('shows what the other logs say when one cannot be read, and names that one', function () {
     withNginx();
-    logEngine(static fn (array $payload): array => $payload['source'] === 'nginx_error' ? throw new \Astrolab\Exceptions\IoError('x', 'io_error') : logAnswer());
+    $refuse = static fn () => throw new \Astrolab\Exceptions\IoError('x', 'io_error');
+    $group = ['id' => '5-1', 'level' => 'ERROR', 'channel' => 'local', 'message' => 'Not charged', 'count' => 3, 'first' => '2026-12-20T01:00:00Z', 'last' => '2026-12-24T10:00:00Z'];
+    $script = static fn (array $groups): Closure => static fn (array $payload): array => match (true) {
+        $payload['source'] === 'nginx_error' => $refuse(),
+        ($payload['mode'] ?? '') === 'groups' => logAnswer(['groups' => $groups]),
+        ($payload['from'] ?? '') === '2026-12-24T08:50:05Z' => logAnswer(['entries' => [logEntry(), logEntry(['id' => '81-1', 'message' => 'Order made', 'ts' => '2026-12-24T09:00:01Z'])]]),
+        ($payload['mode'] ?? '') === 'entry' => logAnswer(),
+        default => logAnswer(['entries' => []]),
+    };
 
-    $this->get('/astrolab/logs/app_log/81-4096')->assertOk()->assertSee('Payment failed')->assertDontSee('What led up to it');
+    logEngine($script([$group]));
+    $this->get('/astrolab')->assertOk()->assertSeeInOrder(['1 problem needs your attention', 'Could not be read', 'Nginx errors', 'Not charged']);
+    $this->get('/astrolab/logs/app_log/81-4096')->assertOk()->assertSeeInOrder(['What led up to it', 'Order made', 'Could not be read: Nginx errors.']);
+    // Not a clean bill of health while one is missing.
+    logEngine($script([]));
+    $this->get('/astrolab')->assertOk()->assertSee('No problems in the logs that could be read, last 7 days');
+
+    logEngine($refuse);
+    $this->get('/astrolab')->assertOk()->assertSee('The engine cannot read this data')->assertDontSee('No problems');
 });
 
 it('names its own logs plainly, says which files they are, and lists them in the menu', function () {

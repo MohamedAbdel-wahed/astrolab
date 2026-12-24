@@ -44,7 +44,7 @@ final class Panel
     {
         return match ($code) {
             'engine_unavailable' => ['The engine did not answer', 'Run php artisan astrolab:doctor. It names what is missing.'],
-            'io_error', 'path_refused' => ['The engine cannot read this data', 'Check that the directory in config/astrolab.php exists and that the application may read it.'],
+            'io_error', 'path_refused' => ['The engine cannot read this data', 'Check that the directory in config/astrolab.php exists and that the application may read it. The Health page names what it cannot read.'],
             'source_unknown' => ['The engine does not know this source', 'Run php artisan astrolab:install --engine-config after a change to config/astrolab.php.'],
             'timeout' => ['This took too long', 'Choose a shorter range, run php artisan astrolab:compact, or raise limits.timeout_ms.'],
             'limit_exceeded', 'result_too_large' => ['There is too much data for this', 'Choose a shorter range, or raise the limit in config/astrolab.php.'],

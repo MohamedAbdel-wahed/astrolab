@@ -4,8 +4,8 @@
     @if ($reports->status === 'empty')
         <section class="panel start">
             <h2>No reports yet</h2>
-            <p>A report is a question you want answered often, such as revenue per day. Create one:</p>
-            <pre>php artisan astrolab:make-report DailyRevenue</pre>
+            <p>A report is a question you want answered often, such as new users per day. Create one:</p>
+            <pre>php artisan astrolab:make-report NewUsers</pre>
             <p>Then open the new file in app/Reports and choose what it counts.</p>
         </section>
     @else

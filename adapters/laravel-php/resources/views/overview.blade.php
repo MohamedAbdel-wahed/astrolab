@@ -19,9 +19,12 @@
                         @elseif (($found['warnings'] ?? 0) > 0)
                             No errors, {{ $found['warnings'] }} {{ $found['warnings'] === 1 ? 'warning' : 'warnings' }} to look at
                         @else
-                            No problems in the {{ strtolower($range->label()) }}
+                            No problems in the {{ ($found['failed'] ?? []) === [] ? '' : 'logs that could be read, ' }}{{ strtolower($range->label()) }}
                         @endif
                     </h2>
+                    @if (($found['failed'] ?? []) !== [])
+                        <p class="meaning">Could not be read, so its problems are missing here: {{ implode(', ', $found['failed']) }}. <a href="{{ route('astrolab.health', absolute: false) }}">See why on the Health page</a></p>
+                    @endif
                     <p class="lead">From your logs, {{ strtolower($range->label()) }}. The same problem is counted once.
                         @if ($found['reached'] ?? null) Read back to {{ $found['reached'] }} only: choose a shorter range for all of it. @endif
                     </p>
@@ -50,11 +53,11 @@
         @if ($totals->status === 'empty' && $newest->status === 'empty' && $event === null)
             <section class="panel start">
                 <h2>No events in the {{ strtolower($range->label()) }}</h2>
-                <p>Record one where something happens in your application, such as a finished payment:</p>
+                <p>Record one where something happens in your application, such as a new user:</p>
                 <pre>use Astrolab\Facades\Astrolab;
 
-Astrolab::track('order_paid', ['amount' => 45075, 'user_id' => $user->id]);</pre>
-                <p>It appears here within seconds. Money is in the smallest unit: 45075 is 450.75.</p>
+Astrolab::track('user_registered', ['user_id' => $user->id]);</pre>
+                <p>The name is yours to choose. It appears here within seconds.</p>
             </section>
         @else
             <section class="panel glance">

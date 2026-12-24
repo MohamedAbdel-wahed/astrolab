@@ -6,10 +6,12 @@ namespace Astrolab\Dashboard;
 
 use Astrolab\Entries;
 use Astrolab\EntryQuery;
+use Astrolab\Exceptions\AstrolabException;
 use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Query;
 use Astrolab\Support\Settings;
 use Carbon\CarbonImmutable;
+use Closure;
 
 /**
  * What the log pages ask of a configured log source. nginx's access log is not among them: it lists
@@ -178,7 +180,7 @@ final class Logs
 
             $cards = [];
             $short = null;
-            foreach ($sources as $source) {
+            $failed = $this->each($sources, function (string $source) use ($ask, $range, $now, $from, &$cards, &$short): void {
                 $answer = $ask($source, $from);
                 if (! $answer->complete) {
                     $short = $answer->reached;
@@ -188,7 +190,7 @@ final class Logs
                 foreach ($answer->groups as $group) {
                     $cards[] = $this->entries->problem($group, $source, $range, $this->timezone, $today[$group['id'] ?? ''] ?? null) + ['label' => $this->label($source), 'source' => $source];
                 }
-            }
+            });
             $rank = ['severe' => 0, 'error' => 1];
             usort($cards, static fn (array $a, array $b): int => [$rank[$a['slot']] ?? 2, $b['number']] <=> [$rank[$b['slot']] ?? 2, $a['number']]);
             $errors = count(array_filter($cards, static fn (array $card): bool => isset($rank[$card['slot']])));
@@ -205,6 +207,7 @@ final class Logs
                 'warnings' => count($cards) - $errors,
                 'cards' => $shown,
                 'rest' => count($cards) - count($shown),
+                'failed' => $failed,
                 'reached' => $short === null ? null : Format::time($short, $this->timezone, 'j M, H:i'),
                 'all' => route('astrolab.logs', ['source' => $sources[0], 'range' => $range->key, 'level' => self::PROBLEMS, 'view' => 'groups'], false),
             ];
@@ -226,7 +229,8 @@ final class Logs
             $moment = CarbonImmutable::parse($at)->utc()->startOfSecond();
             $z = static fn (CarbonImmutable $time): string => $time->format('Y-m-d\TH:i:s\Z');
             $before = $after = [];
-            foreach (array_slice(array_filter($this->sources(), $this->timed(...)), 0, 4) as $name) {
+            $sources = array_slice(array_values(array_filter($this->sources(), $this->timed(...))), 0, 4);
+            $failed = $this->each($sources, function (string $name) use ($moment, $z, $source, $id, &$before, &$after): void {
                 $ask = fn (): EntryQuery => $this->client->astrolab->entries($name);
                 $past = $ask()->since($z($moment->subMinutes(10)))->until($z($moment->addSecond()))->limit(self::AROUND)->get();
                 $next = $ask()->since($z($moment->addSecond()))->until($z($moment->addSeconds(30)))->limit(50)->get();
@@ -237,7 +241,7 @@ final class Logs
                     }
                 }
                 unset($list);
-            }
+            });
             $sort = static fn (array $a, array $b): int => $a['order'] <=> $b['order'];
             usort($before, $sort);
             usort($after, $sort);
@@ -245,8 +249,33 @@ final class Logs
             $before = array_values(array_filter($before, static fn (array $row): bool => ! $row['here']));
             $rows = [...array_slice($before, -self::AROUND), ...$here, ...array_slice($after, 0, 3)];
 
-            return count($rows) <= count($here) ? [] : ['rows' => $rows];
+            return count($rows) <= count($here) ? [] : ['rows' => $rows, 'failed' => $failed];
         });
+    }
+
+    /**
+     * Reads each log. One that cannot be read is named, and the others still count; when none can,
+     * the reason is the answer.
+     *
+     * @param  list<string>  $sources
+     * @param  Closure(string): void  $read
+     * @return list<string>  The names of those that could not be read.
+     */
+    private function each(array $sources, Closure $read): array
+    {
+        $failed = [];
+        foreach ($sources as $source) {
+            try {
+                $read($source);
+            } catch (AstrolabException $e) {
+                $failed[] = $this->label($source);
+                if (count($failed) === count($sources)) {
+                    throw $e;
+                }
+            }
+        }
+
+        return $failed;
     }
 
     /**

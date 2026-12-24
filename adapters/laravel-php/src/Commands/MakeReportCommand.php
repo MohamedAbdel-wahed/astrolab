@@ -11,7 +11,7 @@ use Illuminate\Filesystem\Filesystem;
 
 final class MakeReportCommand extends Command
 {
-    protected $signature = 'astrolab:make-report {name : Report class name, e.g. DailyRevenue} {--force : Overwrite an existing report}';
+    protected $signature = 'astrolab:make-report {name : Report class name, e.g. NewUsers} {--force : Overwrite an existing report}';
 
     protected $description = 'Create a report class in the configured reports directory.';
 
@@ -21,7 +21,7 @@ final class MakeReportCommand extends Command
 
         // A class name, not a path: no separators, no traversal, StudlyCase.
         if (preg_match('/^[A-Z][A-Za-z0-9]{0,63}$/D', $class) !== 1) {
-            $this->components->error('Report name must be a StudlyCase class name such as DailyRevenue.');
+            $this->components->error('Report name must be a StudlyCase class name such as NewUsers.');
 
             return self::FAILURE;
         }
