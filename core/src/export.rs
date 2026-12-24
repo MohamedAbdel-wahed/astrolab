@@ -406,6 +406,13 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_with_a_space_at_either_end_is_quoted() {
+        for (text, written) in [(" a", "\" a\""), ("a ", "\"a \""), ("a b", "a b")] {
+            assert_eq!(quote(text), written);
+        }
+    }
+
+    #[test]
     fn the_extension_picks_the_format() {
         assert!(matches!(
             output_for("a.CSV", Compression::None, false),

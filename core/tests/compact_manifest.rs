@@ -870,3 +870,116 @@ fn each_error_says_what_it_is_and_an_io_kind_survives_conversion() {
         ManifestError::Io(IoKind::NotFound)
     );
 }
+
+#[test]
+fn a_reader_gives_up_after_sixteen_looks_at_a_file_that_keeps_changing() {
+    let tmp = Tmp::new("churn");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    lock.commit(&sample(1)).unwrap();
+    let mut looks = 0;
+    let seen = Manifest::load_with_hook(&tmp.root(), &mut || {
+        looks += 1;
+        // Stops at last, so that a reader without a bound ends too.
+        if looks < 100 {
+            lock.commit(&sample(looks)).unwrap();
+        }
+    });
+    assert_eq!(
+        seen,
+        Err(ManifestError::Refused(PathRefusal::IdentityChanged))
+    );
+    assert_eq!(looks, 16);
+}
+
+#[test]
+fn a_deletion_record_needs_both_a_real_day_and_a_real_writer() {
+    let tmp = Tmp::new("bad-deletion");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    for (writer_id, dt) in [("w1", "2026-13-04"), ("../w1", DT)] {
+        let mut bad = sample(1);
+        bad.deleted.push(RawId {
+            writer_id: writer_id.into(),
+            dt: dt.into(),
+        });
+        assert_eq!(
+            lock.commit(&bad),
+            Err(ManifestError::Invalid),
+            "{writer_id} {dt}"
+        );
+    }
+}
+
+/// A valid manifest that is written as exactly `bytes` bytes.
+fn of_size(bytes: u64) -> Manifest {
+    let entry = |i: usize, len: usize| part(&format!("{i:0width$}.parquet", width = len - 8), 1);
+    let size = |m: &Manifest| serde_json::to_vec(m).unwrap().len() as u64;
+    let mut manifest = Manifest::default();
+    let empty = size(&manifest);
+    manifest.parts.push(entry(0, 255));
+    let one = size(&manifest);
+    manifest.parts.push(entry(1, 255));
+    let each = size(&manifest) - one;
+    assert!(one > empty);
+    let more = (bytes - one) / each - 2;
+    manifest
+        .parts
+        .extend((1..more as usize).map(|i| entry(i + 1, 255)));
+    // Two or three shorter names make up the rest.
+    let overhead = each - 255;
+    let mut left = bytes - size(&manifest);
+    let mut i = manifest.parts.len();
+    while left > 0 {
+        let len = if left <= overhead + 255 {
+            left - overhead
+        } else {
+            (left - 2 * overhead - 20).min(255)
+        };
+        manifest.parts.push(entry(i, len as usize));
+        left -= overhead + len;
+        i += 1;
+    }
+    assert_eq!(size(&manifest), bytes);
+    manifest
+}
+
+#[test]
+fn a_manifest_of_exactly_the_size_limit_is_committed_and_read() {
+    let tmp = Tmp::new("limit");
+    let lock = Compaction::begin(&tmp.root()).unwrap();
+    let mut manifest = of_size(MAX_MANIFEST_BYTES);
+    lock.commit(&manifest).unwrap();
+    assert_eq!(
+        fs::metadata(file(&tmp.root())).unwrap().len(),
+        MAX_MANIFEST_BYTES
+    );
+    assert_eq!(Manifest::load(&tmp.root()).unwrap(), manifest);
+    manifest.parts[0].rows = 10;
+    assert_eq!(lock.commit(&manifest), Err(ManifestError::TooLarge));
+}
+
+#[test]
+fn a_missing_root_is_made_with_its_parents() {
+    let tmp = Tmp::new("nested");
+    let root = tmp.0.join("a/b/storage");
+    let _lock = Compaction::begin(&root).unwrap();
+    for dir in ["a", "a/b", "a/b/storage"] {
+        let mode = fs::metadata(tmp.0.join(dir)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o750, "{dir}");
+    }
+}
+
+#[test]
+fn a_root_that_cannot_be_made_says_why() {
+    // Something already there, here a link to nothing, is for containment to report.
+    let tmp = Tmp::new("root-is-a-link");
+    symlink(tmp.0.join("nowhere"), tmp.root()).unwrap();
+    let error = Compaction::begin(&tmp.root()).unwrap_err();
+    assert_eq!(error, ManifestError::Io(IoKind::NotFound));
+
+    let tmp = Tmp::new("root-denied");
+    let closed = tmp.0.join("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+    let error = Compaction::begin(&closed.join("storage")).unwrap_err();
+    assert_eq!(error, ManifestError::Io(IoKind::PermissionDenied));
+}
