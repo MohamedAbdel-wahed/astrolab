@@ -607,3 +607,90 @@ fn append_locked(path: &Path, data: &[u8]) -> std::io::Result<()> {
     // O_APPEND: the write lands at the end whatever the seek above did.
     file.write_all(&out)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        io::ErrorKind,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    fn root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("astrolab-ingest-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn kind<T>(result: std::io::Result<T>) -> Option<ErrorKind> {
+        result.err().map(|e| e.kind())
+    }
+
+    #[test]
+    fn the_writer_lock_says_absent_held_or_taken() {
+        let root = root("lock");
+        let writer = WriterId::new("w").unwrap();
+        let mark = root.join("events/writers/w.seq");
+        // No mark, and none asked for: nothing to hold, and nothing is created.
+        assert!(matches!(
+            try_lock_writer(&root, &writer, false),
+            Ok(Some(None))
+        ));
+        assert!(!mark.exists());
+        let held = try_lock_writer(&root, &writer, true).unwrap().unwrap();
+        assert!(held.is_some() && mark.is_file());
+        assert!(matches!(try_lock_writer(&root, &writer, false), Ok(None)));
+        drop(held);
+        let held = try_lock_writer(&root, &writer, false).unwrap().unwrap();
+        assert!(held.is_some());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_mark_that_is_not_a_plain_file_is_refused() {
+        let root = root("mark");
+        let writer = WriterId::new("w").unwrap();
+        let writers = root.join("events/writers");
+        std::fs::create_dir_all(writers.join("w.seq")).unwrap();
+        let locked = try_lock_writer(&root, &writer, false);
+        assert_eq!(kind(locked), Some(ErrorKind::InvalidData));
+        std::fs::remove_dir(writers.join("w.seq")).unwrap();
+        std::fs::write(root.join("target"), "").unwrap();
+        symlink(root.join("target"), writers.join("w.seq")).unwrap();
+        let locked = try_lock_writer(&root, &writer, false);
+        assert_eq!(kind(locked), Some(ErrorKind::InvalidData));
+        // A mark that cannot even be looked at is an error, not an absent mark.
+        std::fs::remove_dir_all(&writers).unwrap();
+        std::fs::write(&writers, "").unwrap();
+        let locked = try_lock_writer(&root, &writer, false);
+        assert_eq!(kind(locked), Some(ErrorKind::NotADirectory));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ensure_dir_accepts_what_already_exists_and_reports_other_failures() {
+        let root = root("ensure");
+        let file = root.join("file");
+        std::fs::write(&file, "").unwrap();
+        // The branch for a directory made meanwhile; the open that follows refuses a file.
+        ensure_dir(&file).unwrap();
+        let below = ensure_dir(&file.join("below"));
+        assert_eq!(kind(below), Some(ErrorKind::NotADirectory));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_created_reports_why() {
+        let root = root("denied");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let opened = open_file(&root.join("new"), false);
+        // A privileged user may create it anyway, and then there is nothing to report.
+        if let Err(error) = opened {
+            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        }
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
