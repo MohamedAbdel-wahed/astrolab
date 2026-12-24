@@ -47,7 +47,6 @@ pub(crate) enum Body {
     Time {
         data: ChartData,
         /// Where each column of the chart begins.
-        #[allow(dead_code)]
         starts: Vec<timeline::Point>,
     },
 }
@@ -121,7 +120,6 @@ pub(crate) struct Table {
     pub columns: Vec<(String, bool)>,
     pub rows: Vec<Vec<String>>,
     /// The bucket each row is in, for a result over time.
-    #[allow(dead_code)]
     pub starts: Vec<Option<Timestamp>>,
     /// Where the first cell of each row leads, where a page says so.
     pub links: Vec<Option<String>>,

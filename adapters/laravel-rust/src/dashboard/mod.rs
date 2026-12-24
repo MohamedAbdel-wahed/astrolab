@@ -1,10 +1,14 @@
 //! The dashboard: the same pages as the PHP package's, asked of the core in this process.
 mod access;
 mod ask;
+mod entries;
 mod format;
 mod health;
 mod html;
 mod layout;
+mod log_filter;
+mod log_rows;
+mod logs;
 mod overview;
 mod panel;
 mod presenter;
@@ -34,19 +38,25 @@ pub(crate) fn routes(app: &mut Registrar, gate: Option<Arc<dyn Gate>>) {
     let site = site::Site::new(switches, "", false);
     let domain = switches.domain.clone().filter(|domain| !domain.is_empty());
     let home = site.home();
+    let switches_logs = switches.logs;
     app.routing().web(move |route| {
         let mut group = route.prefix(&home).middleware(access::Access::new(gate));
         if let Some(domain) = &domain {
             group = group.domain(domain);
         }
-        group.group(pages);
+        let logs = switches_logs;
+        group.group(move |route| pages(route, logs));
     });
 }
 
-fn pages(route: &mut Router) {
+fn pages(route: &mut Router, logs: bool) {
     route.get("/", overview::show);
     route.get("/reports", reports::index);
     route.get("/reports/{report}", reports::show);
+    if logs {
+        route.get("/logs/{source?}", logs::index);
+        route.get("/logs/{source}/{*id}", logs::show);
+    }
     route.get("/health", health::show);
     route.get("/assets/{file}", asset);
 }

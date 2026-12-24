@@ -131,7 +131,6 @@ fn resolve(zone: Tz, local: NaiveDateTime) -> Option<Point> {
 }
 
 /// The instant of a point, for a link.
-#[allow(dead_code)]
 pub(crate) fn utc(at: &Point) -> String {
     at.with_timezone(&Utc)
         .format("%Y-%m-%dT%H:%M:%SZ")

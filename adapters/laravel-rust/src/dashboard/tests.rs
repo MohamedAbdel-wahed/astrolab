@@ -421,3 +421,5 @@ async fn links_to_the_logs_only_when_they_are_on() {
         assert_eq!(html.contains("href=\"/astrolab/logs\""), linked, "{html}");
     }
 }
+
+mod logs;
