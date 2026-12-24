@@ -116,9 +116,10 @@ In `phpunit.xml`, `<env name="ASTROLAB_ENABLED" value="false"/>` keeps your test
 
 Open `/astrolab` in your browser.
 
-- **Overview**: events and users over time, the most common events, the newest events. It updates itself.
-- **Reports**: every class in `app/Reports`, drawn by what its query asks for: columns or lines over time,
-  bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
+- **Overview**: the problems in your logs, each once, then events and users over time, the most common events and the
+  newest ones. It updates itself.
+- **Reports**: every class in `app/Reports` with its result, all on one page, drawn by what its query asks for: columns or
+  lines over time, bars for groups, steps for a funnel, a grid for retention. The table is under each chart.
 - **Logs**: read the log sources in `config/astrolab.php`, see [Logs](#logs-pages) below.
 - **Health**: what `astrolab:doctor` finds.
 

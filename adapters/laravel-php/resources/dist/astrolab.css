@@ -302,6 +302,8 @@ circle.k-notice { fill: var(--k-notice); } circle.k-info { fill: var(--k-info); 
 .reports .result > figure:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
 .reports .waiting { min-height: 240px; align-content: center; justify-items: center; }
 .reports .result > :last-child { margin-bottom: 0; }
+/* A long table moves inside its card, so that one report does not stretch the row. */
+.reports .data .scroll { max-height: 264px; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }

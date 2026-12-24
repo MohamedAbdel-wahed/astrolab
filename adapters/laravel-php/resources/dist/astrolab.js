@@ -265,7 +265,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // The zone is the same for nearly all of them, so it is said once, below.
     const zone = report.querySelector('[data-report-note]');
     if (zone && zones && (!zones.textContent || zones.textContent === zone.textContent)) { zones.textContent = zone.textContent; zone.remove(); }
-    report.querySelectorAll('details').forEach((table) => { table.open = false; });
     box.replaceChildren(...[...report.children].flatMap((one) => (one.matches('.panel') ? [...one.childNodes] : [one])));
     box.querySelectorAll('[data-chart]').forEach(draw);
   };
