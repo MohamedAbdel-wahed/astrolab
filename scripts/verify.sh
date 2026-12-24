@@ -151,6 +151,17 @@ check1() {
     else record "1e go test -race" FAIL "see /tmp/ast-go.log"; fail=1; fi
   else record "1e go test -race" SKIP "no Go adapter yet (phase 5)"; fi
 
+  # Without an engine the adapters skip what needs one, so it is run here, with the one just built.
+  if [ -x adapters/laravel-php/vendor/bin/pest ] && command -v go >/dev/null 2>&1; then
+    local engine="$ROOT/target/debug/astrolab"
+    if cargo build -p astrolab-engine --bin astrolab >/tmp/ast-real.log 2>&1 &&
+       (cd adapters/laravel-php && ASTROLAB_ENGINE_BIN=$engine ./vendor/bin/pest --colors=never \
+          tests/Integration tests/Feature/LogViewerEngineTest.php) >>/tmp/ast-real.log 2>&1 &&
+       (cd adapters/go && ASTROLAB_TEST_ENGINE=$engine go test -count=1 ./...) >>/tmp/ast-real.log 2>&1; then
+      record "1j adapters over the real engine" PASS "PHP: $(grep -oE '[0-9]+ passed' /tmp/ast-real.log | tail -1)"
+    else record "1j adapters over the real engine" FAIL "see /tmp/ast-real.log"; fail=1; fi
+  else record "1j adapters over the real engine" SKIP "needs PHP and Go"; fi
+
   # The Laravel Rust adapter is its own workspace, so nothing above compiles it.
   if [ -f adapters/laravel-rust/Cargo.toml ]; then
     if (cd adapters/laravel-rust && cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings &&
