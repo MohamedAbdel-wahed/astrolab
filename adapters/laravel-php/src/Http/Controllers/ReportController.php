@@ -15,9 +15,11 @@ use Illuminate\Http\Request;
 
 final class ReportController
 {
-    public function index(ReportRegistry $reports): View
+    /** Each report is asked for by the page itself, so that a slow one does not hold up the others. */
+    public function index(Request $request, ReportRegistry $reports): View
     {
         return view('astrolab::reports.index', [
+            'range' => Range::from($request->query('range')),
             'reports' => Panel::of(static function () use ($reports): array {
                 $all = $reports->refresh();
 

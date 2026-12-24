@@ -1,4 +1,4 @@
-<x-astrolab::layout title="Overview" live>
+<x-astrolab::layout title="Overview" live full>
     <x-astrolab::head title="Overview" :range="$range" :keep="$event === null ? [] : ['event' => $event]">
         @if ($event !== null)
             <a class="chip" href="?{{ http_build_query(['range' => $range->key]) }}">{{ $event }}<span aria-hidden="true">×</span><span class="hidden">Show every event</span></a>

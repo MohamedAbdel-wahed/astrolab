@@ -1,4 +1,4 @@
-@props(['title', 'live' => false, 'wide' => false])
+@props(['title', 'live' => false, 'wide' => false, 'full' => false])
 @use(Astrolab\Http\Controllers\AssetController)
 @use(Illuminate\Support\Facades\Route)
 @use(Astrolab\Dashboard\Logs)
@@ -65,7 +65,7 @@
             @endforeach
         </nav>
     </header>
-    <main id="main" @class(['wide' => $wide]) @if ($live) data-live="10" @endif>
+    <main id="main" @class(['wide' => $wide, 'full' => $full]) @if ($live) data-live="10" @endif>
         {{ $slot }}
     </main>
 </body>

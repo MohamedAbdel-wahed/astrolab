@@ -82,6 +82,7 @@ body { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
 .menu button[aria-checked=true]::after { content: "✓"; margin-left: auto; }
 
 main { width: 100%; min-width: 0; max-width: 1180px; margin: 0 auto; padding: 32px 28px 72px; }
+main.full { max-width: none; }
 main.wide { max-width: none; padding: 0; }
 main.wide > .panel, main.wide > .head { max-width: 1124px; margin: 28px auto; }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 20px; }
@@ -194,7 +195,7 @@ a.card:hover { border-color: var(--k); text-decoration: none; }
 .calm .entry { background: none; }
 .calm .entry.bad .text { font-weight: 400; }
 a.entry:hover, .calm a.entry:hover { background: var(--wash); text-decoration: none; }
-.entry[aria-current] { background: color-mix(in srgb, var(--k) 22%, transparent) !important; }
+.entry[aria-current] { background: color-mix(in srgb, var(--k) 22%, transparent); }
 a.entry:focus-visible { outline-offset: -2px; }
 .entry time { grid-area: time; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .entry .level { grid-area: level; color: color-mix(in srgb, var(--k) 62%, var(--ink)); font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
@@ -287,12 +288,20 @@ circle.k-notice { fill: var(--k-notice); } circle.k-info { fill: var(--k-info); 
 .newest time { white-space: nowrap; }
 
 
-.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.list a { position: relative; display: block; height: 100%; padding: 18px 18px 18px 62px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); }
-.list a:hover { border-color: var(--accent); text-decoration: none; }
-.list .icon { position: absolute; top: 19px; left: 18px; box-sizing: content-box; padding: 6px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
-.list strong { display: block; margin-bottom: 2px; font-weight: 650; }
-.list span { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.reports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.reports > li { display: flex; flex-direction: column; margin: 0; }
+/* The last one of an odd number takes the row. */
+.reports > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.reports h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 16px; }
+.reports h2 a { color: var(--ink); }
+.reports h2 .files { font-weight: 400; }
+/* Two charts of one report stand side by side; everything else has the whole width. */
+.reports .result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-content: start; }
+.reports .result > * { grid-column: 1 / -1; min-width: 0; }
+.reports .result > figure:not(:only-of-type) { grid-column: auto; margin: 0 0 12px; }
+.reports .result > figure:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+.reports .waiting { min-height: 240px; align-content: center; justify-items: center; }
+.reports .result > :last-child { margin-bottom: 0; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -327,6 +336,8 @@ tbody th { font-weight: 500; }
 .mark { font-weight: 700; text-align: center; }
 .mark.good { color: var(--good); } .mark.warn { color: var(--warn); } .mark.bad { color: var(--bad); }
 
+@media (min-width: 1500px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1099px) { .reports { grid-template-columns: minmax(0, 1fr); } }
 /* No room for three columns: the script then opens the entry as a page. */
 @media (max-width: 1199px) { .workbench.reading { grid-template-columns: minmax(0, 1fr); } .reader { display: none; } }
 @media (max-width: 860px) {
@@ -343,8 +354,9 @@ tbody th { font-weight: 500; }
   html:not(.js) .burger { display: none; }
   main { padding: 24px 16px 48px; }
   .headline { font-size: 30px; }
-  .cards, .two { grid-template-columns: minmax(0, 1fr); }
+  .cards, .two, .reports { grid-template-columns: minmax(0, 1fr); }
   .two { gap: 0; }
+  .reports .result > figure:not(:only-of-type) { grid-column: 1 / -1; }
   .card { grid-template-columns: 84px minmax(0, 1fr); }
   .glance { grid-template-columns: minmax(0, 1fr); }
   .glance .figures { grid-template-columns: 1fr 1fr; }

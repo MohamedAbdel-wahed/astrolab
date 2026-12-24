@@ -214,8 +214,15 @@ it('lists the reports and shows one', function () {
         [['2026-12-01T00:00:00Z', '9007199254740993']],
     ));
 
-    $this->get('/astrolab/reports')->assertOk()->assertSee('Daily revenue')->assertSee('/astrolab/reports/daily-revenue');
-    $this->get('/astrolab/reports/daily-revenue?range=24h')->assertOk()->assertSee('90,071,992,547,409.93 EGP');
+    // The page asks the engine nothing itself: each report is fetched from its own page, for the same time.
+    $this->get('/astrolab/reports?range=30d')->assertOk()->assertSee('Daily revenue')
+        ->assertSee('data-report-from="/astrolab/reports/daily-revenue?range=30d"', false)
+        ->assertSee('<a href="/astrolab/reports/daily-revenue?range=30d">Open this report</a>', false);
+    expect($transport->queries)->toBe([]);
+
+    $html = (string) $this->get('/astrolab/reports/daily-revenue?range=24h')->assertOk()->assertSee('90,071,992,547,409.93 EGP')->getContent();
+    // What the list takes over.
+    expect($html)->toMatch('/<div data-report>\s*<section class="panel">/')->toContain('data-report-note');
     expect($transport->queries[0]['time']['last'])->toBe(['hours' => 24]);
 
     $this->get('/astrolab/reports/no-such-report')->assertNotFound();

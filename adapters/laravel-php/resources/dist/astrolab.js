@@ -233,7 +233,60 @@ document.addEventListener('DOMContentLoaded', () => {
   let resizing;
   // A chart in a closed fold has no width to draw in.
   document.addEventListener('toggle', (event) => { if (event.target.matches?.('[data-fold]')) drawAll(); }, true);
-  addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(drawAll); });
+  // The window, but also a scrollbar that appears when a page grows.
+  let wide = 0;
+  const page = document.querySelector('main');
+  if (page) new ResizeObserver(() => {
+    if (page.clientWidth === wide) return;
+    wide = page.clientWidth;
+    cancelAnimationFrame(resizing);
+    resizing = requestAnimationFrame(drawAll);
+  }).observe(page);
+
+  // The reports, each from its own page. Two at a time, and only those near the screen: the engine
+  // answers a few questions at once, and others ask it too.
+  const waiting = [];
+  let asking = 0;
+  const zones = document.querySelector('[data-reports-note]');
+  const fill = async (box) => {
+    const from = box.dataset.reportFrom;
+    let report = null;
+    try {
+      const answer = await fetch(from, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+      if (!answer.redirected) report = new DOMParser().parseFromString(await answer.text(), 'text/html').querySelector('[data-report]');
+    } catch { /* said below */ }
+    box.classList.remove('waiting');
+    if (!report) {
+      const line = html('p', 'empty', 'This report could not be loaded. ');
+      html('a', '', 'Open it on its own page', line).href = from;
+      box.replaceChildren(line);
+      return;
+    }
+    // The zone is the same for nearly all of them, so it is said once, below.
+    const zone = report.querySelector('[data-report-note]');
+    if (zone && zones && (!zones.textContent || zones.textContent === zone.textContent)) { zones.textContent = zone.textContent; zone.remove(); }
+    report.querySelectorAll('details').forEach((table) => { table.open = false; });
+    box.replaceChildren(...[...report.children].flatMap((one) => (one.matches('.panel') ? [...one.childNodes] : [one])));
+    box.querySelectorAll('[data-chart]').forEach(draw);
+  };
+  const next = async () => {
+    if (asking >= 2 || !waiting.length) return;
+    asking++;
+    await fill(waiting.shift());
+    asking--;
+    next();
+  };
+  const near = new IntersectionObserver((seen) => seen.forEach((one) => {
+    if (!one.isIntersecting) return;
+    near.unobserve(one.target);
+    waiting.push(one.target);
+    next();
+  }), { rootMargin: '400px' });
+  document.querySelectorAll('[data-report-from]').forEach((box) => {
+    box.classList.add('waiting');
+    box.replaceChildren(html('p', 'empty', 'Loading'));
+    near.observe(box);
+  });
 
   // A choice above the list acts at once; the button is for the text fields.
   const filters = document.querySelector('[data-filters]');

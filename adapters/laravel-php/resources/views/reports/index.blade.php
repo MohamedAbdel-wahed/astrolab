@@ -1,5 +1,5 @@
-<x-astrolab::layout title="Reports">
-    <x-astrolab::head title="Reports" />
+<x-astrolab::layout title="Reports" full>
+    <x-astrolab::head title="Reports" :range="$reports->status === 'ok' ? $range : null" />
 
     @if ($reports->status === 'empty')
         <section class="panel start">
@@ -10,14 +10,20 @@
         </section>
     @else
         <x-astrolab::panel :panel="$reports" class="bare">
-            <ul class="list">
+            <ul class="reports" data-reports>
                 @foreach ($reports->data['reports'] ?? [] as $name => $class)
-                    <li><a href="{{ route('astrolab.reports.show', $name, false) }}"><x-astrolab::icon name="reports" /><strong>{{ \Astrolab\Dashboard\Format::label($name) }}</strong><span>{{ $class }}</span></a></li>
+                    @php($url = route('astrolab.reports.show', ['report' => $name, 'range' => $range->key], false))
+                    <li class="panel">
+                        <h2><a href="{{ $url }}">{{ \Astrolab\Dashboard\Format::label($name) }}</a><code class="files">{{ $class }}</code></h2>
+                        {{-- Filled by the script from the report's own page. --}}
+                        <div class="result" data-report-from="{{ $url }}" aria-live="polite"><p class="empty"><a href="{{ $url }}">Open this report</a></p></div>
+                    </li>
                 @endforeach
             </ul>
             @foreach ($reports->data['skipped'] ?? [] as $skipped)
                 <p class="note">Left out: {{ $skipped }}</p>
             @endforeach
+            <p class="note" data-reports-note></p>
         </x-astrolab::panel>
     @endif
 </x-astrolab::layout>
