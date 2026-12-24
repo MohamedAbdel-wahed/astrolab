@@ -11,11 +11,21 @@
 //! `serde_json::Value` (duplicate keys keep the last, as most JSON Schema tooling does) and, if
 //! that fails, the schema side counts as rejecting, because bytes no JSON parser can read are
 //! not a document the schema accepts.
+//!
+//! One case has no schema verdict. `jsonschema` 0.41.0, a dev-dependency only, panics when it
+//! compares a large integer with a number no `f64` holds (`uniqueItems` on an array with both).
+//! The Rust side has to reject every such document anyway, so the invariant is still judged.
 use astrolab::spec::from_slice;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use serde_json::{Map, Number, Value, json};
-use std::{cell::Cell, fs, path::PathBuf, sync::OnceLock};
+use std::{
+    cell::Cell,
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    path::PathBuf,
+    sync::OnceLock,
+};
 
 fn spec_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec")
@@ -518,17 +528,52 @@ fn edit(mut bytes: Vec<u8>, edit: &TextEdit) -> Vec<u8> {
     bytes
 }
 
-fn schema_accepts(validator: &jsonschema::Validator, bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| validator.is_valid(&value))
+/// Whether `value` holds a number that no finite `f64` can, such as `1e30000`.
+fn holds_a_number_beyond_f64(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => n.as_f64().is_none(),
+        Value::Array(items) => items.iter().any(holds_a_number_beyond_f64),
+        Value::Object(map) => map.values().any(holds_a_number_beyond_f64),
+        _ => false,
+    }
 }
 
-/// The single assertion of this file. Returns (rust_accepts, schema_accepts).
-fn check(validator: &jsonschema::Validator, bytes: &[u8]) -> Result<(bool, bool), TestCaseError> {
+/// Runs the validator on `value`. `None` means it hit its known numeric-comparison panic on a
+/// document with a number beyond `f64`; every other panic goes on and fails the test.
+fn verdict(value: &Value, validate: impl FnOnce(&Value) -> bool) -> Option<bool> {
+    catch_unwind(AssertUnwindSafe(|| validate(value)))
+        .map_err(|panic| {
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied());
+            let known = message.is_some_and(|m| m.contains("not parseable as any numeric type"));
+            if !(known && holds_a_number_beyond_f64(value)) {
+                resume_unwind(panic);
+            }
+        })
+        .ok()
+}
+
+/// The schema's answer for `bytes`, or `None` where the validator has none to give.
+fn schema_accepts(validator: &jsonschema::Validator, bytes: &[u8]) -> Option<bool> {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return Some(false);
+    };
+    verdict(&value, |v| validator.is_valid(v))
+}
+
+/// The single assertion of this file. Returns (rust_accepts, schema_accepts); the latter is
+/// `None` where the validator panicked, and there Rust must have rejected.
+fn check(
+    validator: &jsonschema::Validator,
+    bytes: &[u8],
+) -> Result<(bool, Option<bool>), TestCaseError> {
     let parsed = from_slice(bytes);
     let rust = parsed.is_ok();
     let schema = schema_accepts(validator, bytes);
     prop_assert!(
-        !rust || schema,
+        !rust || schema == Some(true),
         "PRINCIPLE II VIOLATION: Rust accepted a document the JSON Schema rejects:\n{}",
         String::from_utf8_lossy(bytes)
     );
@@ -546,7 +591,7 @@ fn check(validator: &jsonschema::Validator, bytes: &[u8]) -> Result<(bool, bool)
             String::from_utf8_lossy(&encoded)
         );
         prop_assert!(
-            schema_accepts(validator, &encoded),
+            schema_accepts(validator, &encoded) == Some(true),
             "re-encoded spec rejected by the schema: {}",
             String::from_utf8_lossy(&encoded)
         );
@@ -585,6 +630,7 @@ fn rust_never_accepts_what_the_schema_rejects() {
     let stricter = Cell::new(0_u32);
     let relative = Cell::new(0_u32);
     let neither = Cell::new(0_u32);
+    let unjudged = Cell::new(0_u32);
     let mut runner = TestRunner::new(Config {
         cases: 6_000,
         ..Config::default()
@@ -593,7 +639,7 @@ fn rust_never_accepts_what_the_schema_rejects() {
         .run(&spec_shaped(), |(seed, mutations, text)| {
             let bytes = build(&seeds, &pool, seed, &mutations, &text);
             match check(validator, &bytes)? {
-                (true, true) => {
+                (true, Some(true)) => {
                     both.set(both.get() + 1);
                     if from_slice(&bytes).is_ok_and(|spec| {
                         matches!(spec.time.window, astrolab::spec::TimeWindow::Relative(_))
@@ -601,9 +647,10 @@ fn rust_never_accepts_what_the_schema_rejects() {
                         relative.set(relative.get() + 1);
                     }
                 }
-                (false, true) => stricter.set(stricter.get() + 1),
-                (false, false) => neither.set(neither.get() + 1),
-                (true, false) => unreachable!("check() fails the case first"),
+                (false, Some(true)) => stricter.set(stricter.get() + 1),
+                (false, Some(false)) => neither.set(neither.get() + 1),
+                (false, None) => unjudged.set(unjudged.get() + 1),
+                (true, _) => unreachable!("check() fails the case first"),
             }
             Ok(())
         })
@@ -630,6 +677,12 @@ fn rust_never_accepts_what_the_schema_rejects() {
         "too few rejected cases: {}",
         neither.get()
     );
+    // At most 1% of the 6000 cases may go without the validator's answer.
+    assert!(
+        unjudged.get() <= 60,
+        "too many cases without a schema verdict: {}",
+        unjudged.get()
+    );
 }
 
 #[test]
@@ -641,7 +694,7 @@ fn every_seed_and_every_single_text_edit_keeps_the_invariant() {
         let base = serde_json::to_vec(&seed).unwrap();
         let (rust, schema) = check(validator, &base).unwrap();
         // Every seed is valid for both sides, relative windows included (section 16).
-        assert!(schema, "seed must be schema-valid: {seed}");
+        assert_eq!(schema, Some(true), "seed must be schema-valid: {seed}");
         assert!(rust, "seed rejected by Rust: {seed}");
         for snippet in SNIPPETS {
             for at in (0..=base.len()).step_by(11) {
@@ -717,8 +770,9 @@ fn regressions_found_by_the_differential_test() {
     cases.push(("integer enum value: bucket", doc));
     for (name, doc) in cases {
         let bytes = serde_json::to_vec(&doc).unwrap();
-        assert!(
-            !schema_accepts(validator, &bytes),
+        assert_eq!(
+            schema_accepts(validator, &bytes),
+            Some(false),
             "{name}: schema should reject"
         );
         assert!(
@@ -729,12 +783,65 @@ fn regressions_found_by_the_differential_test() {
     let mut doc = base;
     doc["query"]["select"][0]["q"] = number("1e-400");
     let bytes = serde_json::to_vec(&doc).unwrap();
-    assert!(!schema_accepts(validator, &bytes));
+    assert_eq!(schema_accepts(validator, &bytes), Some(false));
     assert!(from_slice(&bytes).is_err(), "q=1e-400 is 0 as a double");
     doc["query"]["select"][0]["q"] = number("0.99999999999999999999");
     let bytes = serde_json::to_vec(&doc).unwrap();
-    assert!(!schema_accepts(validator, &bytes));
+    assert_eq!(schema_accepts(validator, &bytes), Some(false));
     assert!(from_slice(&bytes).is_err(), "q=0.999..9 is 1 as a double");
     doc["query"]["select"][0]["q"] = number("0.95");
     assert!(from_slice(&serde_json::to_vec(&doc).unwrap()).is_ok());
+}
+
+/// A case the random run produced once: the text edit drops `1e3` inside one of three large
+/// integers in an array the schema requires to be unique. It fails the same way every time.
+#[test]
+fn the_case_the_validator_cannot_judge_is_rejected_by_rust() {
+    let array = json!([
+        1_000_000_000_000_000_000_u64,
+        1_000_000_000_000_000_001_u64,
+        100_000_000_001_000_001_u64
+    ]);
+    let bytes = build(
+        &seeds(),
+        &pool(),
+        usize::try_from(9_586_461_037_859_969_128_u64).unwrap(),
+        &[
+            Mutation::Set {
+                path: 3_126_267_300,
+                value: 2_810_007_146,
+            },
+            Mutation::Random {
+                path: 2_671_586_534,
+                json: array,
+            },
+            Mutation::Delete {
+                path: 1_503_810_589,
+            },
+        ],
+        &TextEdit::Insert {
+            at: 2_817_136_510,
+            snippet: 3_585_841_687,
+        },
+    );
+    // Rust's parser runs outside any `catch_unwind`: a panic of its own would fail here.
+    assert!(from_slice(&bytes).is_err());
+    // Turns red once the validator answers: remove the work-around then.
+    assert_eq!(schema_accepts(validator(), &bytes), None);
+    assert_eq!(check(validator(), &bytes).unwrap(), (false, None));
+}
+
+#[test]
+#[should_panic(expected = "some other failure")]
+fn an_unknown_validator_panic_still_fails_the_test() {
+    let huge: Value = serde_json::from_str("[1e400]").unwrap();
+    let _ = verdict(&huge, |_| panic!("some other failure"));
+}
+
+#[test]
+#[should_panic(expected = "not parseable")]
+fn the_known_panic_on_ordinary_numbers_still_fails_the_test() {
+    let _ = verdict(&json!([1]), |_| {
+        panic!("Right is not parseable as any numeric type")
+    });
 }
