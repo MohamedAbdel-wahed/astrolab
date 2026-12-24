@@ -158,7 +158,7 @@ Then remove the "not published yet" notes in `README.md`, `adapters/laravel-php/
 
 ## When GitHub Actions works
 
-Pushing a tag `vX.Y.Z` then runs `.github/workflows/release.yml`, which builds, smoke-tests both
+Push a tag `vX.Y.Z`, then start `.github/workflows/release.yml` on that tag by hand. It builds, smoke-tests both
 binaries on their own architecture, signs without a key, attests provenance and creates a **draft**
 release with each file and its `.sigstore.json`. It replaces steps 2, 3 and 5; publish that draft
 in step 8. It stops unless the
