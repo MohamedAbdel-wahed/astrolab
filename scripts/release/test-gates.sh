@@ -12,6 +12,7 @@ cp "$HERE/../go-toolchain.sh" "$TMP/scripts/"
 for suite in cross_adapter daemon_kill crash_recovery concurrency; do
   printf 'exit 0\n' >"$TMP/scripts/tests/${suite}_can_fail.sh"
 done
+printf 'exit 0\n' >"$TMP/scripts/adapters_real_engine.sh"
 
 run() { # description, want status, last lines of the stub, its exit code
   printf '#!/usr/bin/env bash\nprintf "%%b" "%s"\nexit %s\n' "$3" "$4" >"$TMP/scripts/verify.sh"
@@ -29,4 +30,6 @@ run "a skip" 1 "${summary}5 cross-adapter     SKIP   2/3 adapters exist\nRESULT:
 run "a failure" 1 "${summary}5 cross-adapter     FAIL   see /tmp/ast-test-gates.log\nRESULT: FAILURES PRESENT\n" 1
 grep -q "^== /tmp/ast-test-gates.log" "$TMP/log" || { echo "FAIL the log of the failed check is not named"; FAILS=$((FAILS + 1)); }
 run "no result line" 1 "" 0
+printf 'exit 1\n' >"$TMP/scripts/adapters_real_engine.sh"
+run "an adapter fails over the real engine" 1 "${summary}5 cross-adapter     PASS   \nRESULT: OK\n" 0
 [ "$FAILS" -eq 0 ]
