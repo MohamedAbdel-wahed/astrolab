@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,6 +53,7 @@ type Tracker struct {
 
 	sending chan struct{}      // holds a token while a flush runs
 	wake    chan struct{}      // asks the background goroutine to flush early
+	soon    atomic.Bool        // a flush started by flushSoon has not finished
 	stop    context.CancelFunc // stops the background goroutine; nil without one
 	done    chan struct{}      // closed when it has exited
 }
@@ -164,6 +166,19 @@ func (t *Tracker) Flush(ctx context.Context) error {
 		t.warn("batch dropped: "+errorCode(err), len(chunk))
 	}
 	return errors.Join(failures...)
+}
+
+// flushSoon flushes on a goroutine of its own, at most one at a time, so that the caller does not
+// wait. A Flush at shutdown waits for one that is sending.
+func (t *Tracker) flushSoon() {
+	if !t.soon.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer t.soon.Store(false)
+		// Nobody receives this error; Flush has already logged what it dropped.
+		_ = t.Flush(context.Background())
+	}()
 }
 
 // Close refuses further events, stops the background goroutine, waits for it, and flushes the

@@ -107,7 +107,7 @@ the timed call every 2,000 calls, so every call takes the full path.
 | Rust, 8 threads at once (`record`, see below) | 1.83 | 44.9 | 1,045 | 2,888 |
 | Go, one caller | 3.23 | 17.4 | 75 | 427 |
 | Go, 8 goroutines at once | 6.34 | 35.0 | 3,072 | 8,525 |
-| Go, one caller, nothing flushing from outside | 3.23 | 16.8 | 72 | **43,969** |
+| Go, one caller, nothing flushing from outside (before the fix below) | 3.23 | 16.8 | 72 | **43,969** |
 
 **p99 is under 1 ms everywhere, by a factor of 20 or more.** The long tail of the concurrent rows is
 more runnable threads or processes than the 2 CPUs.
@@ -117,11 +117,12 @@ Rust: the application context does not follow a spawned thread, so the concurren
 
 ## The call that flushes
 
-- **Go, a miss.** `astrolab.Track` sends the batch itself when the buffer is half full (2,500 events),
-  in a server too. 40 of 100,000 calls did, each taking **41.6 ms** (median; max 44 ms) with the
-  engine run as a child process (`cli` mode; the daemon was not measured), with process start, file
-  writes and `fdatasync` inside the call. It happens only when more than 2,500 events arrive between
-  two flushes. `Tracker.Track`, the method, never does this. p99 is not affected.
+- **Go: a miss when this was measured, fixed since.** `astrolab.Track` sent the batch itself when the
+  buffer was half full (2,500 events), in a server too: 40 of 100,000 calls each took **41.6 ms**
+  (median; max 44 ms) with the engine run as a child process (`cli` mode; the daemon was not
+  measured). In a server or worker the batch is now sent beside the call, which does not wait; a test
+  holds the engine still and requires every call to return. The table's last row was not measured
+  again. A one-off command still sends inside the call that fills the buffer, so that it loses nothing.
 - **PHP** and **Rust** never flush inside `track()`. PHP flushes after the response or job, Rust on a
   tick. In both, events beyond 5,000 between flushes are **dropped** and counted, so a long command
   that tracks more without flushing loses them.

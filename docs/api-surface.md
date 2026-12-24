@@ -258,8 +258,9 @@ func Pay(r *web.Request) *web.Response {
 
 A server, a queue worker or a command with ticks buffers events and sends them from the
 `astrolab:flush` tick, which also runs during a graceful shutdown. Elsewhere they are sent when
-the command or job finishes. A `Track` that finds the buffer half full sends it itself. A batch
-that cannot be sent is logged and dropped. The framework
+the command or job finishes. A buffer that is half full is sent early: in a server or worker beside
+the call, which does not wait; in a one-off command by the call itself. A batch that cannot be sent
+is logged and dropped. The framework
 has no hook for a package at process exit, so a process that is killed, or whose background work
 outlasts `SERVER_SHUTDOWN_TIMEOUT`, loses what is still buffered.
 
