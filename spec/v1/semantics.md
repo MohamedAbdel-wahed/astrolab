@@ -7,6 +7,9 @@ settled in one place. Each item is normative for the core and asserted by a conf
 ## 1. Time
 
 - `time.from` is **inclusive**, `time.to` is **exclusive**. A row exactly at `to` is excluded.
+- Second `60` is accepted only where RFC 3339 has a leap second, `23:59:60` **in UTC** after the
+  offset is applied, and means the first instant of the next minute. In any other minute the
+  timestamp is invalid, in a spec and in an event's `ts`.
 - `from < to` is required. **JSON Schema cannot express this**, so Rust enforces it and returns
   `spec_invalid`. This is the general rule: the Rust validator may be *strictly stricter* than
   the schema on cross-field semantics, never looser. The differential fuzz target asserts that

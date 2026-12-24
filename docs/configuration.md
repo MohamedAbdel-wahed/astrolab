@@ -55,7 +55,9 @@ max_record_bytes        = 1_048_576 # a single log line / event record. A row-co
                                     # raising it later does not bring back lines already
                                     # compacted as too long.
 max_distinct_states     = 10_000_000 # accumulated aggregation state (count_distinct sets, funnel
-                                     # identities, cohort members, live sliding windows)
+                                     # identities, cohort members, live sliding windows).
+                                     # A quantile's samples are not states: each is 8 bytes,
+                                     # charged to max_memory_mb as held.
 max_partitions_scanned  = 5_000      # bounds PLANNING work: an all-time window with
                                      # bucket=minute could otherwise plan ~3.65M partitions
 max_response_bytes      = 8_388_608 # a larger result errors; it is never truncated silently

@@ -169,9 +169,11 @@ report, and assert `doctor` catches each misconfiguration when deliberately intr
 - **SC-009**: All CI gates green: clippy `-D warnings`, cargo audit/deny, composer audit,
   govulncheck, fmt, and the no-shell-string grep.
 
-**Note on SC-003 to SC-005**: these are the brief's targets, and they are **unverified** until
-measured. Per Constitution Principle VII, whatever the benchmark actually produces is what the
-README will report, including a miss.
+**Note on SC-003 to SC-005**: these are the brief's targets. Measured on one physical core with two
+threads and a 125 MB/s disk: SC-003 **met** (worst 1.96 s cold, compacted store), SC-005 **met**
+(309 MB), SC-004 **missed** (worst 40.46 s cold, 21.99 s warm, with `timeout_ms` raised because the
+default 5 s refuses the query). The full figures are in the README. Per Constitution Principle VII the
+miss is published as one.
 
 ## Assumptions
 

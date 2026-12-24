@@ -8,6 +8,7 @@ mod value;
 use crate::plan::predicate::Diagnostics;
 use crate::{
     Error,
+    error::LimitName,
     limits::{
         CancellationToken,
         runtime::{Budget, Permit},
@@ -80,19 +81,58 @@ fn run(
     first_seen: Option<&dyn FirstSeenIndex>,
     started: std::time::Instant,
 ) -> Result<QueryResult, Error> {
-    let mut b = Budget::new(plan.limits.clone(), token);
+    let mut b = Budget::new(plan.limits.clone(), token.clone());
+    let outcome = run_as(plan, &mut b, first_seen, started);
+    let Err(error) = outcome else {
+        return outcome;
+    };
+    // Threads ahead hold memory a scan on one thread does not, and a part read by column does not
+    // charge its rows as a whole read does: where that can have decided, an exact scan does.
+    let again = match error {
+        Error::Timeout => false,
+        Error::LimitExceeded {
+            limit: LimitName::MaxMemoryMb,
+            ..
+        } => b.ahead_mattered,
+        _ => b.approximate,
+    };
+    if !again {
+        return Err(error);
+    }
+    let mut exact = Budget::new(plan.limits.clone(), token);
+    exact.exact = true;
+    match run_as(plan, &mut exact, first_seen, started) {
+        Err(Error::Timeout) => Err(error),
+        outcome => outcome,
+    }
+}
+
+/// Test seam: [`execute`] without the retries, saying what the query was charged at most.
+#[doc(hidden)]
+pub fn execute_measured(plan: &Plan) -> Result<(QueryResult, u64), Error> {
+    let mut b = Budget::new(plan.limits.clone(), CancellationToken::default());
+    let result = run_as(plan, &mut b, None, crate::clock::monotonic_start())?;
+    Ok((result, b.peak_bytes))
+}
+
+fn run_as(
+    plan: &Plan,
+    b: &mut Budget,
+    first_seen: Option<&dyn FirstSeenIndex>,
+    started: std::time::Instant,
+) -> Result<QueryResult, Error> {
     b.since(started);
     b.check()?;
     let mut d = Diagnostics::default();
     let (mut rows, stats, skipped) = match &plan.spec.query {
         Query::Aggregate(q) => {
-            let (r, s) = aggregate::aggregate(plan, q, &mut b, &mut d)?;
+            let (r, s) = aggregate::aggregate(plan, q, b, &mut d)?;
             (r, s, 0)
         }
-        Query::Funnel(q) => funnel::funnel(plan, q, &mut b, &mut d)?,
-        Query::Retention(q) => retention::retention(plan, q, first_seen, &mut b, &mut d)?,
+        Query::Funnel(q) => funnel::funnel(plan, q, b, &mut d)?,
+        Query::Retention(q) => retention::retention(plan, q, first_seen, b, &mut d)?,
         Query::Threshold(q) => {
-            let (r, s) = threshold::threshold(plan, q, &mut b, &mut d)?;
+            let (r, s) = threshold::threshold(plan, q, b, &mut d)?;
             (r, s, 0)
         }
     };

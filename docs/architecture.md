@@ -228,6 +228,9 @@ goes only when it is wholly compacted and every part made from it is whole; the 
 lock is held between that check and the unlink. A day's parts go only past the parquet retention,
 after its raw files, and only if the first-seen index covers them; the index is never pruned. It
 holds the compaction lock. A query that a prune overtakes is planned again inside the engine.
+A raw file that comes back with the bytes of one already compacted is that file restored, and is not
+counted again. Ingest never writes such a file, because it uses no `ingest_seq` twice; another
+program that writes raw files must not repeat one either.
 Details: `core/src/compact/prune.rs`.
 
 **Compaction commit.** The manifest `checkpoints/compact.json` is the single commit point. It

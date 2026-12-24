@@ -877,12 +877,14 @@ fn lines_appended_during_a_run_are_never_lost() {
     let config = config(&tmp);
     tmp.append(DAY, "a", &lines("a", 0..5));
     let mut seq = 5;
-    run_with_hook(&config, &CancellationToken::default(), 2, &mut |_| {
+    let report = run_with_hook(&config, &CancellationToken::default(), 2, &mut |_| {
         tmp.append(DAY, "a", &lines("a", seq..seq + 1));
         seq += 1;
         Ok(())
     })
     .unwrap();
+    // Five, and the one appended before the file was opened: the later ones are the next run's.
+    assert_eq!(report.rows, 6);
     assert_accounted(&tmp, 1 << 20);
     compact(&config);
     assert_accounted(&tmp, 1 << 20);
@@ -947,4 +949,127 @@ fn the_report_is_counts_only() {
         ])
     );
     assert!(object.values().all(serde_json::Value::is_u64));
+}
+
+#[test]
+fn a_part_takes_lines_up_to_exactly_its_byte_bound() {
+    let tmp = Tmp::new();
+    let config = config_with(&tmp, 2 << 20);
+    for seq in 0..16 {
+        tmp.append(DAY, "a", &padded(seq, 1 << 20));
+    }
+    tmp.append(DAY, "a", &lines("a", 16..17));
+    let report = compact(&config);
+    assert_eq!((report.parts_written, report.rows), (2, 17));
+    let rows: Vec<u64> = manifest(&tmp).parts.iter().map(|p| p.rows).collect();
+    assert_eq!(rows, [16, 1]);
+}
+
+#[test]
+fn a_line_longer_than_the_part_bound_is_a_part_of_its_own() {
+    let tmp = Tmp::new();
+    let config = config_with(&tmp, 32 << 20);
+    tmp.append(DAY, "a", &padded(0, 17 << 20));
+    let report = compact(&config);
+    assert_eq!((report.parts_written, report.rows), (1, 1));
+    assert_accounted(&tmp, 32 << 20);
+}
+
+#[test]
+fn replaced_and_orphaned_index_files_are_removed_and_counted() {
+    let tmp = Tmp::new();
+    let config = config(&tmp);
+    let indexes = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(tmp.root().join("indexes"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let identified = |seq: u64| {
+        format!(
+            "{{\"event\":\"hit\",\"ingest_seq\":{seq},\"ts\":\"2026-12-04T09:30:17Z\",\
+             \"user_id\":\"u{seq}\",\"writer_id\":\"a\"}}\n"
+        )
+    };
+    for seq in 0..2 {
+        tmp.append(DAY, "a", identified(seq).as_bytes());
+        compact(&config);
+        let listed = manifest(&tmp).first_seen.unwrap().name;
+        assert_eq!(indexes(), [listed], "after run {seq}");
+    }
+    let listed = indexes();
+    for name in ["first_seen-00.parquet", "first_seen-01.parquet"] {
+        fs::write(tmp.root().join("indexes").join(name), b"left by a crash").unwrap();
+    }
+    assert_eq!(compact(&config).orphans_removed, 2);
+    assert_eq!(indexes(), listed);
+}
+
+#[test]
+fn a_later_run_counts_and_batches_only_the_bytes_it_reads() {
+    let tmp = Tmp::new();
+    let config = config(&tmp);
+    for writer in ["a", "b"] {
+        tmp.append(DAY, writer, &lines(writer, 0..100));
+    }
+    compact(&config);
+    let mut new = 0;
+    for writer in ["a", "b"] {
+        let appended = lines(writer, 100..102);
+        new += appended.len() as u64;
+        tmp.append(DAY, writer, &appended);
+    }
+    let mut commits = 0;
+    // Room for both files' new lines, and not for what was consumed before.
+    let report = run_with_bounds(
+        &config,
+        &CancellationToken::default(),
+        MAX_PART_ROWS,
+        new + 1,
+        &mut |step| {
+            commits += u64::from(step == Step::Committed);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!((report.bytes_read, commits), (new, 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_part_being_written_is_not_inherited_and_follows_no_symlink() {
+    let tmp = Tmp::new();
+    let config = config(&tmp);
+    tmp.append(DAY, "a", &lines("a", 1..3));
+    let wanted = (rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NOFOLLOW).bits();
+    let ours = fs::canonicalize(tmp.root()).unwrap();
+    let mut seen = Vec::new();
+    run_with_hook(
+        &config,
+        &CancellationToken::default(),
+        MAX_PART_ROWS,
+        &mut |step| {
+            if step == Step::WriteTemp {
+                for entry in fs::read_dir("/proc/self/fd")? {
+                    let entry = entry?;
+                    let Ok(target) = fs::read_link(entry.path()) else {
+                        continue;
+                    };
+                    let name = target.to_string_lossy();
+                    if target.starts_with(&ours) && name.ends_with(".parquet.tmp") {
+                        let info = Path::new("/proc/self/fdinfo").join(entry.file_name());
+                        let info = fs::read_to_string(info)?;
+                        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap();
+                        seen.push(u32::from_str_radix(flags.trim(), 8).unwrap());
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0] & wanted, wanted, "{:o}", seen[0]);
 }

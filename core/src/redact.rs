@@ -975,6 +975,29 @@ mod tests {
     }
 
     #[test]
+    fn an_email_ends_before_the_dots_and_hyphens_that_follow_it() {
+        let hidden = |s: &str| {
+            let mut out = s.to_owned();
+            for (a, b) in email_spans(s).into_iter().rev() {
+                out.replace_range(a..b, "*");
+            }
+            out
+        };
+        for (text, expected) in [
+            ("a@b.co", "*"),
+            ("a@b.co.", "*."),
+            ("a@b.co-", "*-"),
+            ("a@b.co..", "*.."),
+            ("to a@b.co-. ok", "to *-. ok"),
+            ("a@b.co, c.d@e-f.org.", "*, *."),
+            ("a@.", "a@."),
+            ("a@-.", "a@-."),
+        ] {
+            assert_eq!(hidden(text), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn phones_found_dates_ips_and_ids_spared() {
         let hit = |s: &str| {
             phone_spans(s)
@@ -1048,5 +1071,301 @@ mod tests {
         ] {
             assert!(case(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_set_key_variable_is_never_read_as_unset_and_debug_hides_the_key() {
+        // `PATH` is set wherever tests run: whatever its length, it is not "no key".
+        assert!(!matches!(HashKey::from_env("PATH"), Ok(None)));
+        assert!(matches!(
+            HashKey::from_env("ASTROLAB_NO_SUCH_VARIABLE"),
+            Ok(None)
+        ));
+        let key = HashKey::from_bytes(&[b'k'; 32]).unwrap();
+        assert_eq!(format!("{key:?}"), "HashKey(<redacted>)");
+    }
+
+    #[test]
+    fn a_value_under_an_ip_name_is_dropped_even_if_it_does_not_parse_as_one() {
+        let config = Config::from_toml("[sources.events]\nkind = \"events\"\n").unwrap();
+        let redactor = Redactor::new(&config, "events", None).unwrap();
+        // An address with a port, and a `Forwarded` element: no list of `IpAddr`s.
+        for value in ["203.0.113.7:443", "for=203.0.113.7"] {
+            for name in [
+                "ip",
+                "IP_Address",
+                "ipaddress",
+                "client_ip",
+                "remote_ip",
+                "remote_addr",
+                "user_ip",
+                "ipv4",
+                "ipv6",
+                "x_forwarded_for",
+                "forwarded_for",
+            ] {
+                let incoming = IncomingEvent {
+                    event: "e".into(),
+                    ts: Some("2026-12-04T09:00:00Z".into()),
+                    properties: serde_json::from_value(serde_json::json!(
+                        {name: value, "net": {name: value}, "note": "kept"}
+                    ))
+                    .unwrap(),
+                    ..IncomingEvent::default()
+                };
+                let clock = crate::clock::FixedClock::parse("2026-12-04T10:00:00Z").unwrap();
+                let event = redactor.prepare(incoming, &clock).unwrap().unwrap();
+                assert_eq!(
+                    Value::Object(event.properties),
+                    serde_json::json!({"net": {}, "note": "kept"}),
+                    "{name} = {value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_jsonl_record_keeps_its_fields_when_no_money_is_declared() {
+        use crate::parsers::{
+            LineParser, ParseStats,
+            jsonl::{JsonlFieldMap, JsonlParser},
+        };
+        let map = JsonlFieldMap::new("ts", "level", "channel", "message", "meta").unwrap();
+        let parser = JsonlParser::new(map, MoneyPolicy::none());
+        let line = br#"{"ts":"2026-12-04T09:00:00Z","context":{"a":1}}"#;
+        let record = parser
+            .parse_line(line, &mut ParseStats::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.context, None);
+        assert_eq!(
+            record.fields.get("context"),
+            Some(&serde_json::json!({"a": 1}))
+        );
+    }
+
+    fn redactor(ingest: &str, key: Option<HashKey>) -> Redactor {
+        let config = Config::from_toml(&format!(
+            "[ingest]\n{ingest}\n[sources.events]\nkind = \"events\"\n"
+        ))
+        .unwrap();
+        Redactor::new(&config, "events", key).unwrap()
+    }
+
+    fn prepared(redactor: &Redactor, incoming: serde_json::Value) -> PreparedEvent {
+        let incoming: IncomingEvent = serde_json::from_value(incoming).unwrap();
+        let clock = crate::clock::FixedClock::parse("2026-12-04T10:00:00Z").unwrap();
+        redactor.prepare(incoming, &clock).unwrap().unwrap()
+    }
+
+    fn warned(of: &[(WarningKind, u64)]) -> BTreeMap<WarningKind, u64> {
+        of.iter().copied().collect()
+    }
+
+    #[test]
+    fn numbers_and_addresses_are_hidden_exactly_where_they_are() {
+        let redactor = redactor("", None);
+        for (text, expected) in [
+            // Nine to fifteen digits, at the start, in the middle and at the end.
+            ("12345678", "12345678"),
+            ("123456789", "[phone]"),
+            ("123456789012345", "[phone]"),
+            ("1234567890123456", "1234567890123456"),
+            ("call 5551234567", "call [phone]"),
+            ("5551234567 now", "[phone] now"),
+            ("a 555-123-4567. b", "a [phone]. b"),
+            ("x 5551234567) y", "x [phone] y"),
+            ("(5551234567)", "[phone]"),
+            ("(415) 555-2671 - ", "[phone] - "),
+            ("+20 100 123 4567", "[phone]"),
+            ("12345 x 67890", "12345 x 67890"),
+            // Part of a longer word, or an address.
+            ("id_5551234567", "id_5551234567"),
+            ("ORD5551234567", "ORD5551234567"),
+            ("at 192.168.100.200 ok", "at 192.168.100.200 ok"),
+            ("+", "+"),
+            ("( x", "( x"),
+            // Addresses.
+            ("a@b.co", "[email]"),
+            ("to a@b.co and c@d.io", "to [email] and [email]"),
+            ("a@.co", "a@.co"),
+            ("a@.b.co", "a@.b.co"),
+        ] {
+            let (out, hits) = redactor.scrub(text);
+            assert_eq!(out, expected, "{text}");
+            let marks = out.matches("[phone]").count() + out.matches("[email]").count();
+            assert_eq!(hits, marks as u64, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_keyed_token_is_the_mac_of_the_normalised_match() {
+        let key = HashKey::from_bytes(&[5u8; 32]).unwrap();
+        let redactor = redactor("", Some(key.clone()));
+        let phone = format!("[phone:{}]", key.hex(b"+201001234567", 16));
+        let email = format!("[email:{}]", key.hex(b"bob@corp.example", 16));
+        assert_eq!(redactor.scrub("+20 (100) 123-4567").0, phone);
+        assert_eq!(redactor.scrub("Bob@Corp.Example").0, email);
+        let event = prepared(
+            &redactor,
+            serde_json::json!({"event": "e", "user_id": "Bob@Corp.Example",
+                "session_id": "s-1", "anon_id": "call 555 123 4567",
+                "properties": {"n": {"list": ["Bob@Corp.Example"]}}}),
+        );
+        let token = |whole: &str| Some(format!("h:{}", key.hex(whole.as_bytes(), 16)));
+        assert_eq!(event.user_id, token("Bob@Corp.Example"));
+        assert_eq!(event.session_id.as_deref(), Some("s-1"));
+        assert_eq!(event.anon_id, token("call 555 123 4567"));
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"n": {"list": [email]}})
+        );
+        assert_eq!(event.warnings, warned(&[(WarningKind::PiiRedacted, 3)]));
+    }
+
+    #[test]
+    fn each_value_is_kept_at_its_limit_and_cut_or_dropped_one_past_it() {
+        let small = redactor("max_value_bytes = 8", None);
+        let event = prepared(
+            &small,
+            serde_json::json!({"event": "e", "properties": {
+                "fits": "abcdefgh", "long": "abcdefghi",
+                // A three-byte character across the cut.
+                "wide": "abcdefg€", "wider": "€€€€",
+                "list": ["abcd"], "longlist": ["abcde"],
+                "map": {"a": ""}, "longmap": {"a": "b"},
+            }}),
+        );
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"fits": "abcdefgh", "long": "abcdefgh", "wide": "abcdefg",
+                "wider": "€€", "list": ["abcd"], "map": {"a": ""}})
+        );
+        assert_eq!(
+            event.warnings,
+            warned(&[
+                (WarningKind::ValueTruncated, 3),
+                (WarningKind::ValueDropped, 2)
+            ])
+        );
+
+        // Identities are cut at 256 bytes.
+        let plain = redactor("", None);
+        for (id, kept, cuts) in [
+            ("u".repeat(256), "u".repeat(256), 0),
+            ("u".repeat(257), "u".repeat(256), 1),
+            ("u".repeat(255) + "é", "u".repeat(255), 1),
+        ] {
+            let event = prepared(&plain, serde_json::json!({"event": "e", "user_id": id}));
+            assert_eq!(event.user_id, Some(kept));
+            let expected: &[_] = if cuts == 0 {
+                &[]
+            } else {
+                &[(WarningKind::ValueTruncated, 1)]
+            };
+            assert_eq!(event.warnings, warned(expected));
+        }
+
+        // Eight containers around a value are kept; in a ninth it is dropped.
+        for wrap in [
+            (|v| serde_json::json!([v])) as fn(Value) -> Value,
+            |v| serde_json::json!({"a": v}),
+        ] {
+            let nest = |levels, core: Value| (0..levels).fold(core, |v, _| wrap(v));
+            let event = prepared(
+                &plain,
+                serde_json::json!({"event": "e", "properties": {"d": nest(8, "x".into())}}),
+            );
+            assert_eq!(event.properties["d"], nest(8, "x".into()));
+            assert_eq!(event.warnings, warned(&[]));
+            let event = prepared(
+                &plain,
+                serde_json::json!({"event": "e", "properties": {"d": nest(9, "x".into())}}),
+            );
+            let mut empty = wrap(Value::Null);
+            match &mut empty {
+                Value::Array(a) => a.clear(),
+                Value::Object(o) => o.clear(),
+                _ => {}
+            }
+            assert_eq!(event.properties["d"], nest(8, empty));
+            assert_eq!(event.warnings, warned(&[(WarningKind::ValueDropped, 1)]));
+        }
+
+        let event = prepared(
+            &plain,
+            serde_json::json!({"event": "e", "properties": {"bad name": 1, "also!": 2, "ok": 3}}),
+        );
+        assert_eq!(
+            event.warnings,
+            warned(&[(WarningKind::PropertyNameInvalid, 2)])
+        );
+    }
+
+    /// `max_event_bytes` less the 128 reserved for `writer_id` and `ingest_seq` is compared with:
+    /// 104 and the event name, each identity as JSON and 16, each property's name, JSON and 6.
+    #[test]
+    fn an_event_is_trimmed_exactly_when_it_passes_max_event_bytes() {
+        let run = |max: usize, incoming: serde_json::Value| {
+            let event = prepared(
+                &redactor(&format!("max_event_bytes = {max}"), None),
+                incoming,
+            );
+            let ids = [&event.session_id, &event.anon_id, &event.user_id].map(|id| id.is_some());
+            let names: Vec<String> = event.properties.keys().cloned().collect();
+            let dropped = event.warnings.get(&WarningKind::EventTruncated).copied();
+            (ids, names.join(","), dropped.unwrap_or(0))
+        };
+        let id = |n: usize| "i".repeat(n);
+        let all = |n: usize| {
+            serde_json::json!({"event": "pay", "session_id": id(n), "anon_id": id(n),
+                "user_id": id(n)})
+        };
+        // Three identities of 100: 107 + 3 * 118 = 461. Properties of 50: 60 each.
+        let mut full = all(100);
+        full["properties"] = serde_json::json!({"p1": id(50), "p2": id(50), "p3": id(50)});
+        let ids = [true; 3];
+        assert_eq!(run(641 + 128, full.clone()), (ids, "p1,p2,p3".into(), 0));
+        assert_eq!(run(640 + 128, full.clone()), (ids, "p1,p2".into(), 1));
+        assert_eq!(run(581 + 128, full.clone()), (ids, "p1,p2".into(), 1));
+        assert_eq!(run(580 + 128, full), (ids, "p1".into(), 2));
+
+        // Identities go only when they alone are too much: session, then anonymous, then user.
+        let none = String::new();
+        assert_eq!(run(461 + 128, all(100)), (ids, none.clone(), 0));
+        assert_eq!(
+            run(460 + 128, all(100)),
+            ([false, true, true], none.clone(), 1)
+        );
+        assert_eq!(run(512, all(200)), ([false, false, true], none.clone(), 2));
+        let two = serde_json::json!({"event": "pay", "anon_id": id(150), "user_id": id(150)});
+        assert_eq!(run(442 + 128, two), ([false, false, true], none.clone(), 1));
+        let one = serde_json::json!({"event": "e".repeat(30), "user_id": id(256)});
+        assert_eq!(run(512, one), ([false; 3], none, 1));
+    }
+
+    #[test]
+    fn an_object_with_nothing_allowed_in_it_is_one_dropped_property() {
+        let names =
+            |of: &[&str]| -> Vec<Ident> { of.iter().map(|n| Ident::new(*n).unwrap()).collect() };
+        let redactor =
+            redactor("", None).with_property_allowlist(Ident::new("e").unwrap(), &names(&["a.b"]));
+        let event = prepared(
+            &redactor,
+            serde_json::json!({"event": "e", "properties": {
+                "a": {"b": 1, "c": 2},
+                "other": {"x": 1, "y": 2, "z": 3},
+                "empty": {},
+            }}),
+        );
+        assert_eq!(
+            Value::Object(event.properties),
+            serde_json::json!({"a": {"b": 1}})
+        );
+        // `a.c`, `other` and `empty`.
+        assert_eq!(
+            event.warnings,
+            warned(&[(WarningKind::PropertyNotAllowlisted, 3)])
+        );
     }
 }

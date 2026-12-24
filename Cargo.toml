@@ -14,3 +14,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false          # dependencies never need debug info for our own backtraces
+
+# The released engine. An application that uses the Rust crate is built with its own profile.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

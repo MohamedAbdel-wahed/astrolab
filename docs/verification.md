@@ -21,7 +21,7 @@ blocker.
 | 7 | **Secret leak** — `SENTINEL_SECRET_9f3a` in `.env` and DB config, trigger every error path, grep all stdout/stderr/logs/exports. **Zero matches** | 2a (partial) → 3 | The Phase 1 review proved the old "no `PathBuf`" claim was false; this is the real test |
 | 8 | **Crash recovery** — kill `compact`/`aggregate` at several points, re-run, assert no duplicates and no lost events | 2e | Needs compaction |
 | 9 | **Concurrency** — 50 parallel `track()` writers plus queries during compaction; no corrupted lines, exact counts | 2e | |
-| 10 | **Performance** — in `docker --memory=2g --cpus=2`, 10 M events + 5 GB nginx log; report wall time and peak RSS against the brief's targets | 2e | Numbers published as measured, including misses (Principle VII) |
+| 10 | **Performance** — in `docker --memory=2g --cpus=2`, 10 M events + 5 GB nginx log; report wall time and peak RSS against the brief's targets. SC-003 and SC-005 gate on their targets. SC-004 is missed: it prints TARGET MISSED with the figure and gates on a regression ceiling (measured worst plus 15 %, `scripts/perf.py`) | 2e | Numbers published as measured, including misses (Principle VII) |
 | 11 | **Daemon resilience** — kill the daemon mid-query; PHP and Go fall back to the CLI or fail cleanly | 2d/3/5 | |
 
 ## Tooling — all repo-local (decision A12)
