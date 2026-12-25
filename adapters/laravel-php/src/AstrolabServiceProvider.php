@@ -14,6 +14,7 @@ use Astrolab\Commands\DaemonCommand;
 use Astrolab\Commands\DoctorCommand;
 use Astrolab\Commands\InstallCommand;
 use Astrolab\Commands\MakeReportCommand;
+use Astrolab\Commands\NginxCommand;
 use Astrolab\Commands\PasswordCommand;
 use Astrolab\Commands\PruneCommand;
 use Astrolab\Commands\UpdateCommand;
@@ -102,6 +103,7 @@ final class AstrolabServiceProvider extends ServiceProvider
                 PruneCommand::class,
                 DaemonCommand::class,
                 DoctorCommand::class,
+                NginxCommand::class,
                 PasswordCommand::class,
                 UpdateCommand::class,
             ]);

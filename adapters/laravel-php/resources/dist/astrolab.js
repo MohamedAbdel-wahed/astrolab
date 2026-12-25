@@ -386,8 +386,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (opened === null || event.target.matches('input')) return;
     if (event.key === 'Escape') { shut(); return; }
     const row = document.activeElement?.closest('.stream a.entry');
-    const next = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[event.key];
-    const other = next && row?.closest('li')[next]?.querySelector('a.entry');
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    // Not what is folded away.
+    const rows = [...split.querySelectorAll('.stream a.entry')].filter((one) => !one.closest('details:not([open])'));
+    const other = step && row && rows[rows.indexOf(row) + step];
     if (!other) return;
     event.preventDefault();
     other.focus();
@@ -407,9 +409,65 @@ document.addEventListener('DOMContentLoaded', () => {
     addEventListener('resize', place);
   }
 
+  // The parts that change are taken from the page as it is now. False: it is another page by now.
+  const parts = [...document.querySelectorAll('main [data-live-part]')];
+  const renew = async () => {
+    const answer = await fetch(location.href, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+    if (!answer.ok || answer.redirected) throw new Error('no answer');
+    const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    const next = page.querySelectorAll('[data-live-part]');
+    if (parts.length !== next.length) return false;
+    parts.forEach((part, i) => part.replaceChildren(...next[i].children));
+    page.querySelectorAll('[data-count]').forEach((count) => {
+      const mine = document.querySelector(`[data-count="${CSS.escape(count.dataset.count)}"]`);
+      if (mine) mine.textContent = count.textContent;
+    });
+    mark();
+    drawAll();
+    return true;
+  };
+
+  // Marked as done: the page stays where it is, and says how to take the mark away.
+  const marks = document.querySelector('#astrolab-done');
+  if (marks) {
+    const said = html('div', 'said', undefined, document.body);
+    said.setAttribute('role', 'status');
+    said.hidden = true;
+    let hiding;
+    const say = (text, undo) => {
+      said.replaceChildren(html('span', '', text));
+      if (undo) {
+        const button = html('button', '', 'Undo', said);
+        button.type = 'button';
+        button.onclick = () => send('undo', undo);
+      }
+      said.hidden = false;
+      clearTimeout(hiding);
+      hiding = setTimeout(() => { said.hidden = true; }, 9000);
+    };
+    const send = async (name, value) => {
+      const body = new FormData(marks);
+      body.append(name, value);
+      try {
+        const answer = await fetch(marks.action, { method: 'POST', body, headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        const { message } = await answer.json();
+        if (!answer.ok) { say(answer.status === 409 ? message : 'Not saved. Reload the page and try again.'); return; }
+        if (name === 'done') say('Marked as done. It shows again if it happens again.', value);
+        else said.hidden = true;
+        if (!parts.length) { location.reload(); return; }
+        if (reader && !reader.hidden) shut();
+        if (!await renew()) location.reload();
+      } catch { say('Not saved. Reload the page and try again.'); }
+    };
+    marks.addEventListener('submit', (event) => {
+      if (!event.submitter?.name) return;
+      event.preventDefault();
+      send(event.submitter.name, event.submitter.value);
+    });
+  }
+
   // A live page asks for itself again and takes over the new numbers.
   const main = document.querySelector('[data-live]');
-  const parts = [...(main?.querySelectorAll('[data-live-part]') ?? [])];
   const toggle = main?.querySelector('[data-live-toggle]');
   if (!main || !toggle) return;
 
@@ -427,21 +485,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (paused || busy || document.hidden || here.some((one) => one.querySelector('.tip, details[open]') || one.contains(document.activeElement)) || !getSelection().isCollapsed) return;
     busy = true;
     try {
-      const answer = await fetch(location.href, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
-      if (!answer.ok || answer.redirected) throw new Error('no answer');
-      const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
-      const next = page.querySelectorAll('[data-live-part]');
-      if (parts.length && next.length === parts.length) {
-        parts.forEach((part, i) => part.replaceChildren(...next[i].children));
-        page.querySelectorAll('[data-count]').forEach((count) => {
-          const mine = document.querySelector(`[data-count="${CSS.escape(count.dataset.count)}"]`);
-          if (mine) mine.textContent = count.textContent;
-        });
-        mark();
-        drawAll();
-      } else if (parts.length !== next.length) {
-        location.reload();
-      }
+      if (!await renew()) location.reload();
     } catch {
       paused = true;
       toggle.hidden = false;

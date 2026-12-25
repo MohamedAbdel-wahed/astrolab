@@ -469,6 +469,12 @@ ask_password() {
     Choose the password that opens Astrolab:  php artisan astrolab:password"
 }
 
+# nginx's errors on the log pages: the command finds the log and asks.
+ask_nginx() {
+    [ "$YES" = 0 ] && [ -f .env ] && [ -d /etc/nginx ] && [ -z "$(env_value ASTROLAB_NGINX_LOG)" ] || return 0
+    php artisan astrolab:nginx --if-found </dev/tty >/dev/tty 2>&1 || true
+}
+
 install_php() {
     # shellcheck disable=SC2016 # PHP, not shell
     have=$(php -r '$c = json_decode((string) file_get_contents("composer.json"), true); echo $c["require"][$argv[1]] ?? "";' "$PHP_PACKAGE" </dev/null)
@@ -484,6 +490,7 @@ install_php() {
     step "php artisan astrolab:doctor" php artisan astrolab:doctor --no-interaction || PROBLEMS="$PROBLEMS php artisan astrolab:doctor;"
     QUIET=
     ask_password
+    ask_nginx
     path=$(env_value ASTROLAB_DASHBOARD_PATH)
     OPEN="Open /${path:-astrolab} on your site."
 }

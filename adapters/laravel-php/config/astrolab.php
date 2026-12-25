@@ -113,7 +113,7 @@ return [
         //     ],
         // ],
 
-        // nginx's error log: why a request failed.
+        // nginx's error log. `php artisan astrolab:nginx` finds and adds it; write it out here only to change more.
         // 'nginx_error' => [
         //     'kind' => 'logs',
         //     'parser' => 'nginx_error',
@@ -184,5 +184,9 @@ return [
         'gate' => 'viewAstrolab',
         'password' => env('ASTROLAB_PASSWORD'),           // a hash; set by `astrolab:password`
         'timezone' => env('ASTROLAB_DASHBOARD_TIMEZONE'), // null = app.timezone
+        // nginx's error log on the log pages: why a request failed before it reached Laravel. Set by `astrolab:nginx`.
+        'nginx_log' => env('ASTROLAB_NGINX_LOG'),
+        // Of the server: nginx writes its times without a zone.
+        'nginx_timezone' => env('ASTROLAB_NGINX_TIMEZONE'),
     ],
 ];

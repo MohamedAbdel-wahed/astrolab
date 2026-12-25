@@ -16,6 +16,13 @@
             $sources[$name] = app(Logs::class)->label($name);
         }
     }
+    // On a server with nginx, the way to add its log stands where the log will.
+    $offer = Route::has('astrolab.nginx') && app(Logs::class)->nginxSource() === null && app(\Astrolab\Support\Nginx::class)->isHere();
+    if ($offer && $sources === []) {
+        foreach (app(Logs::class)->sources() as $name) {
+            $sources[$name] = app(Logs::class)->label($name);
+        }
+    }
     $inLogs = request()->routeIs('astrolab.logs*');
     $shown = $inLogs ? (request()->route('source') ?? array_key_first($sources)) : null;
     // The time chosen for one log is kept for the next.
@@ -59,6 +66,9 @@
                         @foreach ($sources as $name => $title)
                             <a href="{{ route('astrolab.logs', ['source' => $name] + $range, false) }}" @if ($name === $shown) aria-current="page" @endif>{{ $title }}</a>
                         @endforeach
+                        @if ($offer)
+                            <a href="{{ route('astrolab.nginx', absolute: false) }}" @if (request()->routeIs('astrolab.nginx')) aria-current="page" @endif>Nginx errors <small>Set up</small></a>
+                        @endif
                     </div>
                 @endif
             @endforeach
@@ -69,7 +79,17 @@
         @unless (request()->routeIs('astrolab.health'))
             <div data-health="{{ route('astrolab.health', absolute: false) }}" role="status"></div>
         @endunless
+        @if (request()->hasSession() && session('astrolab-trouble'))
+            <p class="warning" role="alert">{{ session('astrolab-trouble') }}</p>
+        @endif
         {{ $slot }}
     </main>
+    @if (request()->hasSession() && Route::has('astrolab.done'))
+        {{-- For the buttons that mark a problem as done, wherever they stand on the page. --}}
+        <form id="astrolab-done" method="post" action="{{ route('astrolab.done', absolute: false) }}" hidden>
+            <input type="hidden" name="_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="back" value="{{ request()->getRequestUri() }}">
+        </form>
+    @endif
 </body>
 </html>

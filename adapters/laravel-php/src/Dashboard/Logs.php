@@ -9,6 +9,7 @@ use Astrolab\EntryQuery;
 use Astrolab\Exceptions\AstrolabException;
 use Astrolab\Exceptions\InvalidSpec;
 use Astrolab\Query;
+use Astrolab\Support\Access;
 use Astrolab\Support\Settings;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -45,6 +46,7 @@ final class Logs
         private readonly Presenter $presenter,
         private readonly LogPresenter $entries,
         private readonly Settings $settings,
+        private readonly Marks $marks,
     ) {
         $timezone = $settings->get('dashboard.timezone');
         $this->timezone = is_string($timezone) && $timezone !== '' ? $timezone : (string) config('app.timezone', 'UTC');
@@ -76,6 +78,28 @@ final class Logs
     public function nginxErrors(string $source): bool
     {
         return $this->settings->get('sources.'.$source.'.parser') === 'nginx_error';
+    }
+
+    /** The first log of nginx's errors there is. */
+    public function nginxSource(): ?string
+    {
+        return array_values(array_filter($this->sources(), $this->nginxErrors(...)))[0] ?? null;
+    }
+
+    /**
+     * A file of nginx that the website may not read, with the command that allows it.
+     *
+     * @return ?array{file: string, missing: array{user: string, run: string, restart: bool}}
+     */
+    public function closed(string $source): ?array
+    {
+        if (! $this->nginxErrors($source)) {
+            return null;
+        }
+        $file = rtrim($this->files($source), '*');
+        $missing = Access::missing($file);
+
+        return $missing === null ? null : ['file' => $file, 'missing' => $missing];
     }
 
     /** Whether a question may name a time: a `queryable` list can leave the time out. */
@@ -158,8 +182,29 @@ final class Logs
                 return []; // the engine never made this id
             }
 
-            return $entry === null ? [] : $this->entries->entry($entry, $this->nginxErrors($source), $this->timezone);
+            return $entry === null ? [] : $this->entries->entry($entry, $this->nginxErrors($source), $this->timezone)
+                + ['mark' => $this->marks->state($source, $entry, $entry['ts'] ?? null), 'which' => $source.'/'.$id];
         });
+    }
+
+    /**
+     * Marks what an entry is about as done, or takes the mark away.
+     *
+     * @return ?string  Why it could not be done.
+     */
+    public function mark(string $source, string $id, bool $done): ?string
+    {
+        try {
+            $entry = strlen($id) > 1024 || ! mb_check_encoding($id, 'UTF-8') ? null : $this->client->astrolab->entries($source)->find($id);
+        } catch (InvalidSpec) {
+            $entry = null;
+        }
+
+        return match (true) {
+            $entry === null => 'This entry is no longer in the log, so nothing was marked.',
+            ! $this->marks->set($source, $entry, $done) => 'The mark could not be saved: the website cannot write in storage/app.',
+            default => null,
+        };
     }
 
     /**
@@ -192,6 +237,8 @@ final class Logs
                     $cards[] = $this->entries->problem($group, $source, $range, $this->timezone, $today[$group['id'] ?? ''] ?? null) + ['label' => $this->label($source), 'source' => $source];
                 }
             });
+            $all = count($cards);
+            $cards = array_values(array_filter($cards, static fn (array $card): bool => $card['mark'] !== 'done'));
             $rank = ['severe' => 0, 'error' => 1];
             usort($cards, static fn (array $a, array $b): int => [$rank[$a['slot']] ?? 2, $b['number']] <=> [$rank[$b['slot']] ?? 2, $a['number']]);
             $errors = count(array_filter($cards, static fn (array $card): bool => isset($rank[$card['slot']])));
@@ -206,6 +253,7 @@ final class Logs
             return [
                 'errors' => $errors,
                 'warnings' => count($cards) - $errors,
+                'done' => $all - count($cards),
                 'cards' => $shown,
                 'rest' => count($cards) - count($shown),
                 'failed' => $failed,

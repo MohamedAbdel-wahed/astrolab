@@ -82,12 +82,12 @@ it('adds only the switch of the log pages to the config of 0.2.0', function () {
     $plan = planFor($mine);
     $new = loaded((string) $plan->code);
 
-    expect($plan->added)->toBe(['dashboard.logs', 'dashboard.password'])
+    expect($plan->added)->toBe(['dashboard.logs', 'dashboard.password', 'dashboard.nginx_log', 'dashboard.nginx_timezone'])
         ->and($plan->left)->toBe([])
         ->and($new['dashboard']['logs'])->toBeTrue()
         ->and(keepsLines($mine, (string) $plan->code))->toBeTrue();
 
-    unset($new['dashboard']['logs'], $new['dashboard']['password']);
+    unset($new['dashboard']['logs'], $new['dashboard']['password'], $new['dashboard']['nginx_log'], $new['dashboard']['nginx_timezone']);
     expect($new)->toBe(loaded($mine));
 });
 

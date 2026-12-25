@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use Astrolab\Http\Controllers\AssetController;
+use Astrolab\Http\Controllers\DoneController;
 use Astrolab\Http\Controllers\HealthController;
 use Astrolab\Http\Controllers\LogController;
+use Astrolab\Http\Controllers\NginxController;
 use Astrolab\Http\Controllers\OverviewController;
 use Astrolab\Http\Controllers\ReportController;
 use Astrolab\Http\Controllers\SignInController;
@@ -20,6 +22,8 @@ Route::get('/reports/{report}', [ReportController::class, 'show'])->where('repor
 if ((new Settings((array) config('astrolab')))->logsEnabled()) {
     Route::get('/logs/{source?}', [LogController::class, 'index'])->where('source', '[^/]+')->name('logs');
     Route::get('/logs/{source}/{id}', [LogController::class, 'show'])->where(['source' => '[^/]+', 'id' => '.+'])->name('logs.entry');
+    Route::post('/done', DoneController::class)->name('done');
+    Route::get('/nginx', NginxController::class)->name('nginx');
 }
 Route::get('/health', HealthController::class)->name('health');
 // No .css or .js in the address: many nginx sites answer those themselves, with 404 if there is no such file.

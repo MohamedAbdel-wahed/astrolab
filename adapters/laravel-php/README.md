@@ -173,17 +173,18 @@ If you did, replace it yourself with the one in the package's [`config/astrolab.
 
 The first page of the dashboard shows each problem once, with its count and its place in your code.
 
-nginx's error log says why a request failed before it reached Laravel, such as a 502. To read it,
-remove the `//` before `nginx_error` in `config/astrolab.php`, set `timezone` to the server's, let PHP's
-user read the file (see below), and run `php artisan astrolab:install --engine-config`. nginx's access log is for reports; these pages do not list it.
+- The tick beside an entry marks it as done, with everything that is the same: it is folded away, and leaves the first
+  page. If it happens again after that, it shows again, as "Came back". Everyone who opens the dashboard shares the marks.
 
-On many Ubuntu and Debian servers PHP runs as `www-data`, which may read the file already. Where it
-runs as another user, such as `forge`, add that user to the file's group and restart PHP:
+nginx's error log says why a request failed before it reached Laravel, such as a 502. To add it:
 
 ```bash
-sudo usermod -aG adm forge          # adm may read other system logs too
-sudo systemctl restart php8.4-fpm   # your version
+php artisan astrolab:nginx            # finds the log and asks; or name it: astrolab:nginx /path/to/error.log
+php artisan astrolab:nginx --remove   # takes it away again
 ```
+
+On many Ubuntu and Debian servers PHP runs as `www-data`, which may read the file already. Where it may not, the page
+"Nginx errors" under Logs gives the one command that allows it. nginx's access log is for reports; these pages do not list it.
 
 The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read.
 If the server has several sites, give each its own `error_log`: one shared file shows the errors of all.

@@ -27,6 +27,8 @@ final class LogPresenter
         'no live upstreams' => 'nginx had stopped sending requests to PHP because the ones before had failed.',
     ];
 
+    public function __construct(private readonly Marks $marks) {}
+
     /** @return array<string, mixed> */
     public function list(Entries $answer, string $source, LogFilter $filter, string $timezone): array
     {
@@ -164,7 +166,33 @@ final class LogPresenter
             'last' => is_string($group['last'] ?? null) ? CarbonImmutable::parse($group['last'])->locale('en')->diffForHumans() : '',
             'at' => $this->time($group['last'] ?? null, $timezone, 'D j M Y, H:i:s'),
             'first' => $this->time($group['first'] ?? null, $timezone, 'j M, H:i'),
+            'mark' => $id === '' ? null : $this->marks->state($source, $group, $group['last'] ?? null),
+            'which' => $source.'/'.$id,
         ];
+    }
+
+    /**
+     * The rows as they are drawn: what is marked as done is folded away, where it stands in the list
+     * and after the others among groups, whose order is not that of one time.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array{done: bool, rows: list<array<string, mixed>>}>
+     */
+    public static function runs(array $rows, bool $grouped): array
+    {
+        if ($grouped) {
+            usort($rows, static fn (array $a, array $b): int => ($a['mark'] === 'done') <=> ($b['mark'] === 'done'));
+        }
+        $runs = [];
+        foreach ($rows as $row) {
+            $done = $row['mark'] === 'done';
+            if ($runs === [] || $runs[array_key_last($runs)]['done'] !== $done) {
+                $runs[] = ['done' => $done, 'rows' => []];
+            }
+            $runs[array_key_last($runs)]['rows'][] = $row;
+        }
+
+        return $runs;
     }
 
     /**
@@ -290,6 +318,8 @@ final class LogPresenter
             'text' => $this->text($entry),
             'details' => implode(' · ', $details),
             'more' => (bool) ($entry['truncated'] ?? false),
+            'mark' => $id === '' ? null : $this->marks->state($source, $entry, $entry['ts'] ?? null),
+            'which' => $source.'/'.$id,
         ];
     }
 

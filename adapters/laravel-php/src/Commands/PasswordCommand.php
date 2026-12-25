@@ -6,6 +6,7 @@ namespace Astrolab\Commands;
 
 use Astrolab\Dashboard\Password;
 use Astrolab\Support\Settings;
+use Astrolab\Update\Env;
 use Astrolab\Update\Files;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
@@ -40,7 +41,7 @@ final class PasswordCommand extends Command
                 return self::FAILURE;
             }
             // Single quotes: a hash is full of $, which .env would read as names.
-            $line = "ASTROLAB_PASSWORD='".password_hash($password, PASSWORD_BCRYPT)."'";
+            $line = "'".password_hash($password, PASSWORD_BCRYPT)."'";
         }
 
         $file = $this->laravel->environmentFilePath();
@@ -48,15 +49,12 @@ final class PasswordCommand extends Command
         if ($text === null) {
             $this->components->error('There is no .env here to keep it in. Nothing was changed.');
             if ($line !== '') {
-                $this->line('  Set this in the application\'s environment:  '.$line);
+                $this->line('  Set this in the application\'s environment:  ASTROLAB_PASSWORD='.$line);
             }
 
             return self::FAILURE;
         }
-        $text = (string) preg_replace('/^ASTROLAB_PASSWORD=.*(\R|\z)/m', '', $text);
-        if ($line !== '') {
-            $text .= ($text === '' || str_ends_with($text, "\n") ? '' : "\n").$line."\n";
-        }
+        $text = Env::with($text, ['ASTROLAB_PASSWORD' => $line === '' ? null : $line]);
         if (! Files::replace($file, $text)) {
             $this->components->error('.env could not be written. Nothing was changed.');
 

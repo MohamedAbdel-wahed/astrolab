@@ -145,3 +145,35 @@ it('reads nginx\'s errors, whatever the zone of the server, and not its access l
 });
 
 afterEach(fn () => date_default_timezone_set('UTC'));
+
+it('calls the same what the engine counts together', function () {
+    $binary = getenv('ASTROLAB_ENGINE_BIN');
+    if ($binary === false || ! is_executable($binary)) {
+        $this->markTestSkipped('ASTROLAB_ENGINE_BIN does not name an engine binary');
+    }
+    $dir = Dirs::dir();
+    mkdir($dir.'/logs');
+    mkdir($dir.'/data', 0750);
+    config([
+        'astrolab.engine.binary' => $binary, 'astrolab.engine.mode' => 'cli', 'astrolab.engine.config' => $dir.'/astrolab.toml',
+        'astrolab.storage.root' => $dir.'/data', 'astrolab.storage.export_dir' => $dir.'/data/exports', 'astrolab.sources.app_log.base_dir' => $dir.'/logs',
+    ]);
+    $this->app->forgetInstance(Settings::class);
+    file_put_contents($dir.'/astrolab.toml', EngineConfig::render($this->app->make(Settings::class)));
+    $messages = ['Order 1 failed', 'Order 22 failed', 'Order 3.50 failed', 'Order x failed', "Can't open 'a.txt' now", "Can't open 'other name.txt' now", "Can't open it", 'User "Ann" left', 'User "Bob 7" left', 'User "Bob left',
+        'id 9f86d081-884c-4d65-9a2f-feaa0c55ad01 gone', 'id 1f86d081-884c-4d65-9a2f-feaa0c55ad02 gone', 'job7b done', 'job8b done', 'beef done', 'v1,250 é 10.0.0.1:80', 'v2 é 10.0.0.2:443', "Two\nlines", "Two\nother lines", 'Ünï "x" 5', 'Ünï "y z" 6', 'a - 5 -b- 6', 'a - 7 -b- 8', "it's 5 o'clock", "it's 6 o'clock",
+        'SQL '.str_repeat('column, ', 80).'9', 'SQL '.str_repeat('column, ', 80).'10'];
+    foreach ($messages as $i => $message) {
+        file_put_contents($dir.'/logs/laravel.log', sprintf("[%s] local.ERROR: %s  \n", gmdate('Y-m-d H:i:s', time() - 100 + $i), $message), FILE_APPEND);
+    }
+
+    $kinds = array_count_values(array_map(Astrolab\Dashboard\Marks::kind(...), $messages));
+    $groups = Astrolab\Facades\Astrolab::entries('app_log')->limit(200)->groups()->groups;
+    $engine = [];
+    foreach ($groups as $group) {
+        $engine[Astrolab\Dashboard\Marks::kind($group['message'])] = $group['count'];
+    }
+    ksort($kinds);
+    ksort($engine);
+    expect($engine)->toBe($kinds)->and($groups)->toHaveCount(count($kinds));
+});

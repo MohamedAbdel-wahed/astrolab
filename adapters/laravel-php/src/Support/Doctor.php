@@ -26,6 +26,7 @@ final class Doctor
         private readonly ReportRegistry $reports,
         private readonly ?Schedule $schedule = null,
         private readonly ?string $publicPath = null,
+        private readonly bool $console = PHP_SAPI === 'cli',
     ) {}
 
     /**
@@ -228,6 +229,14 @@ final class Doctor
             $dir = $this->settings->path((string) $source['base_dir']);
             $label = 'source '.$name;
 
+            // Added by astrolab:nginx. Whoever types a command is often not the user the website runs as.
+            $other = $name === 'nginx_error' && $this->nginxIsTheWebsites();
+            $file = $other ? (string) $this->settings->get('dashboard.nginx_log') : '';
+            if ($other && Access::missing($file) !== null) {
+                $checks[] = new Check(Check::WARN, $label, sprintf('this user may not read %s; whether the website may, its page under Logs says', $file));
+
+                continue;
+            }
             if (! is_dir($dir) || ! is_readable($dir)) {
                 $checks[] = new Check(Check::FAIL, $label, 'base_dir does not exist or is not readable');
 
@@ -274,19 +283,11 @@ final class Doctor
     private function closed(array $files): string
     {
         sort($files);
-        $account = function_exists('posix_getpwuid') ? posix_getpwuid(posix_geteuid()) : false;
-        $user = is_array($account) ? $account['name'] : 'PHP_USER';
         $more = count($files) - 1;
-        $said = sprintf('the user %s may not read %s%s.', $user, $files[0], $more > 0 ? " and $more more" : '');
+        $missing = Access::missing($files[0]);
 
-        $stat = Quiet::call(static fn () => stat($files[0]));
-        $owner = $stat !== false && function_exists('posix_getgrgid') ? posix_getgrgid($stat['gid']) : false;
-        $byGroup = is_array($owner) && $owner['name'] !== 'root' && ($stat['mode'] & 0040) !== 0
-            && ! in_array($stat['gid'], [posix_getegid(), ...(posix_getgroups() ?: [])], true);
-
-        return $said.($byGroup
-            ? sprintf(' Run: sudo usermod -aG %s %s. Then restart PHP.', $owner['name'], $user)
-            : sprintf(' Run: sudo setfacl -R -m u:%1$s:rX -m d:u:%1$s:rX %2$s', $user, dirname($files[0])));
+        return sprintf('the user %s may not read %s%s.', $missing['user'] ?? 'PHP_USER', $files[0], $more > 0 ? " and $more more" : '')
+            .($missing === null ? '' : ' Run: '.$missing['run'].($missing['restart'] ? '. Then restart PHP.' : ''));
     }
 
     /** @return list<Check> */
@@ -430,6 +431,9 @@ final class Doctor
     {
         // Made with the first export.
         $meant = ['storage\.export_dir does not exist'];
+        if ($this->nginxIsTheWebsites()) {
+            $meant[] = 'source nginx_error: .*';
+        }
         if ($this->rootIsYetToCome()) {
             array_push($meant, 'storage\.root does not exist', 'source events: IO failure for source events');
         } elseif ($this->rootIsAnothers()) {
@@ -446,6 +450,11 @@ final class Doctor
         $lines = (array) preg_grep('/^\d+ failed, \d+ warnings$/', $lines, PREG_GREP_INVERT);
 
         return [implode("\n", $lines), count((array) preg_grep('/^\[FAIL\]/', $lines))];
+    }
+
+    private function nginxIsTheWebsites(): bool
+    {
+        return $this->console && is_string($this->settings->get('dashboard.nginx_log')) && $this->settings->get('dashboard.nginx_log') !== '';
     }
 
     /** Closed to this user: the website made it with its first event, and this is the one who installed. */

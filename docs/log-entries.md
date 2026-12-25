@@ -126,6 +126,14 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
 - `GET /logs/{source}/{id}`: one entry, full, with the message, the request, the trace. Below it, what every log said from
   ten minutes before to half a minute after, in order. That goes by time alone, so other visitors' requests are among it.
   Unknown id: a page that says that it is no longer in the log, with status 404.
+- `POST /done` with `done` or `undo` = `{source}/{id}`: marks what that entry is about as done, or takes the mark away. A mark
+  covers all that the engine counts as the same (level, channel and kind of message), up to the moment of the mark. Marked
+  entries are folded where they stand in the list, come last among "Repeated", and are left out of the overview. One that
+  happens after its mark shows again, as "Came back". Kept in `storage/app/astrolab-marks.json`, for everyone who opens the
+  dashboard, as hashes and times: no text of the log. The kind of a message is `Marks::kind()`, a copy of `kind_of` in
+  `core/src/entries/shape.rs`; `LogViewerEngineTest.php` checks that the two agree.
+- `GET /nginx`: how to add nginx's error log, in the menu as "Nginx errors, Set up" where there is an nginx and the log is not
+  added. It finds the log in nginx's settings by the site's `root`, and says whether the website may read it.
 - nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
   read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.
 - Everything above the entries stays in place while they scroll. In a low window its upper part gives way, so that some

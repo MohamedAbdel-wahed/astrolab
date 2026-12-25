@@ -18,6 +18,8 @@
                             {{ $found['errors'] }} {{ $found['errors'] === 1 ? 'problem needs' : 'problems need' }} your attention
                         @elseif (($found['warnings'] ?? 0) > 0)
                             No errors, {{ $found['warnings'] }} {{ $found['warnings'] === 1 ? 'warning' : 'warnings' }} to look at
+                        @elseif (($found['done'] ?? 0) > 0)
+                            Nothing new to look at
                         @else
                             No problems in the {{ ($found['failed'] ?? []) === [] ? '' : 'logs that could be read, ' }}{{ strtolower($range->label()) }}
                         @endif
@@ -26,20 +28,22 @@
                         <p class="meaning">Could not be read, so its problems are missing here: {{ implode(', ', $found['failed']) }}. <a href="{{ route('astrolab.health', absolute: false) }}">See why on the Health page</a></p>
                     @endif
                     <p class="lead">From your logs, {{ strtolower($range->label()) }}. The same problem is counted once.
+                        @if (($found['done'] ?? 0) > 0) {{ $found['done'] }} marked as done {{ $found['done'] === 1 ? 'is' : 'are' }} left out. <a href="{{ $found['all'] }}">Show {{ $found['done'] === 1 ? 'it' : 'them' }}</a>. @endif
                         @if ($found['reached'] ?? null) Read back to {{ $found['reached'] }} only: choose a shorter range for all of it. @endif
                     </p>
                     @if (($found['cards'] ?? []) !== [])
                         <ul class="cards">
                             @foreach ($found['cards'] as $card)
-                                <li>
+                                <li class="line">
                                     <{{ $card['url'] === null ? 'div' : 'a' }} class="card k-{{ $card['slot'] }}" @if ($card['url'] !== null) href="{{ $card['url'] }}" @endif>
                                         <span class="times"><b>{{ $card['count'] }}</b>{{ $card['number'] === 1 ? 'time' : 'times' }}</span>
                                         <span class="about">
                                             <strong>{{ $card['text'] }}</strong>
                                             @if ($card['where'] !== '')<code>{{ $card['where'] }}</code>@endif
-                                            <span class="when"><span title="{{ $card['at'] }}">{{ ucfirst(strtolower($card['level'])) }}, last seen {{ $card['last'] }}</span>@if ($card['today'] !== null)<em>{{ $card['today'] }} in the last 24 hours</em>@endif</span>
+                                            <span class="when"><span title="{{ $card['at'] }}">{{ ucfirst(strtolower($card['level'])) }}, last seen {{ $card['last'] }}</span>@if ($card['today'] !== null)<em>{{ $card['today'] }} in the last 24 hours</em>@endif @if ($card['mark'] === 'again')<em class="again" title="It was marked as done, and happened again after that">Came back</em>@endif</span>
                                         </span>
                                     </{{ $card['url'] === null ? 'div' : 'a' }}>
+                                    <x-astrolab::tick :mark="$card['mark']" :which="$card['which']" />
                                 </li>
                             @endforeach
                         </ul>

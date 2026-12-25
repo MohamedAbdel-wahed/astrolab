@@ -12,14 +12,46 @@ use Astrolab\Exceptions\ConfigurationError;
  */
 final class Settings
 {
+    /** @var array<string, mixed> */
+    private readonly array $config;
+
     /**
      * @param  array<string, mixed>  $config  The `astrolab` config array.
      * @param  string  $basePath  Relative paths in config are resolved against this.
      */
     public function __construct(
-        private readonly array $config,
+        array $config,
         private readonly string $basePath = '',
-    ) {}
+    ) {
+        $this->config = self::withNginx($config);
+    }
+
+    /**
+     * `astrolab:nginx` keeps one path in .env; here it becomes a source like the others. One that is
+     * written out under `sources` counts instead.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private static function withNginx(array $config): array
+    {
+        $file = $config['dashboard']['nginx_log'] ?? null;
+        $sources = $config['sources'] ?? [];
+        if (! is_string($file) || ! Nginx::isFile($file) || ! is_array($sources)
+            || in_array('nginx_error', array_column(array_filter($sources, is_array(...)), 'parser'), true) || isset($sources['nginx_error'])) {
+            return $config;
+        }
+        $zone = $config['dashboard']['nginx_timezone'] ?? null;
+        $config['sources'] = $sources + ['nginx_error' => [
+            'kind' => 'logs',
+            'parser' => 'nginx_error',
+            'base_dir' => dirname($file),
+            'glob' => basename($file).'*',
+            'timezone' => is_string($zone) && $zone !== '' ? $zone : 'UTC',
+        ]];
+
+        return $config;
+    }
 
     /** @return array<string, mixed> */
     public function all(): array

@@ -19,6 +19,12 @@
                         @if (($data['channel'] ?? '') !== '')
                             <span>channel {{ $data['channel'] }}</span>
                         @endif
+                        @if ($data['mark'] === 'again')
+                            <em class="again" title="It was marked as done, and happened again after that">Came back</em>
+                        @elseif ($data['mark'] === 'done')
+                            <span>Marked as done</span>
+                        @endif
+                        <x-astrolab::tick :mark="$data['mark']" :which="$data['which']" words />
                     </p>
                     <pre class="message" tabindex="0">{{ $data['message'] }}</pre>
 

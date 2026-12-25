@@ -75,15 +75,34 @@
             </div>
 
             <div class="stream" data-live-part>
+                @if ($closed !== null)
+                    <section class="panel start">
+                        <h2>The website may not read this log yet</h2>
+                        <x-astrolab::allow :missing="$closed['missing']" :file="$closed['file']" />
+                    </section>
+                @endif
                 <x-astrolab::panel :panel="$list" class="log">
                     @if ($list->status === 'ok')
                         @php($rows = $list->data[$filter->grouped ? 'groups' : 'entries'])
                         @if ($rows !== [])
                             <ul @class(['entries', 'calm' => $calm])>
-                                @foreach ($rows as $row)
-                                    <li>
-                                        <x-astrolab::entry :row="$row" :grouped="$filter->grouped" />
-                                    </li>
+                                @foreach (\Astrolab\Dashboard\LogPresenter::runs($rows, $filter->grouped) as $run)
+                                    @if ($run['done'])
+                                        <li>
+                                            <details class="done">
+                                                <summary><x-astrolab::icon name="done" />{{ count($run['rows']) }} marked as done</summary>
+                                                <ul>
+                                                    @foreach ($run['rows'] as $row)
+                                                        <x-astrolab::line :row="$row" :grouped="$filter->grouped" />
+                                                    @endforeach
+                                                </ul>
+                                            </details>
+                                        </li>
+                                    @else
+                                        @foreach ($run['rows'] as $row)
+                                            <x-astrolab::line :row="$row" :grouped="$filter->grouped" />
+                                        @endforeach
+                                    @endif
                                 @endforeach
                             </ul>
                         @endif

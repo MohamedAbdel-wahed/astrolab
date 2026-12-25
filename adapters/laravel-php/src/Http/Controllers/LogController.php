@@ -26,6 +26,7 @@ final class LogController
             'files' => $source === null ? '' : $logs->files($source),
             // Every line of it is an error: colouring them all would point at none.
             'calm' => $source !== null && $logs->nginxErrors($source),
+            'closed' => $source === null ? null : $logs->closed($source),
             'filter' => $filter,
             'timezone' => $logs->timezone,
             'chart' => $chart,

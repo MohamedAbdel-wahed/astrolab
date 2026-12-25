@@ -11,6 +11,7 @@ use Astrolab\Client\CliTransport;
 use Astrolab\Client\SocketTransport;
 use Astrolab\Client\Transport;
 use Astrolab\Dashboard\DashboardClient;
+use Astrolab\Dashboard\Marks;
 use Astrolab\Http\Middleware\Authorize;
 use Astrolab\Reports\ReportRegistry;
 use Astrolab\Support\Settings;
@@ -23,6 +24,8 @@ final class DashboardServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // Not in storage.root: that is the engine's, and on an old layout the website cannot write there.
+        $this->app->bind(Marks::class, static fn (Application $app): Marks => new Marks($app->storagePath('app/astrolab-marks.json')));
         $this->app->bind(DashboardClient::class, function (Application $app): DashboardClient {
             $client = $app->make(AstrolabClient::class);
 
