@@ -87,19 +87,13 @@ final class Logs
     }
 
     /**
-     * A file of nginx that the website may not read, with the command that allows it.
+     * nginx's log when the website may not read it, with what allows it.
      *
-     * @return ?array{file: string, missing: array{user: string, run: string, restart: bool}}
+     * @return ?array{user: string, file: string, run: string, keep: string, tool: bool}
      */
     public function closed(string $source): ?array
     {
-        if (! $this->nginxErrors($source)) {
-            return null;
-        }
-        $file = rtrim($this->files($source), '*');
-        $missing = Access::missing($file);
-
-        return $missing === null ? null : ['file' => $file, 'missing' => $missing];
+        return $this->nginxErrors($source) ? Access::missing(rtrim($this->files($source), '*')) : null;
     }
 
     /** Whether a question may name a time: a `queryable` list can leave the time out. */

@@ -75,10 +75,11 @@ it('names the fix', function (string $status, string $name, string $message, str
 ]);
 
 it('takes the command for a closed log from doctor', function () {
-    expect(advice([new Check('FAIL', 'source nginx_error', 'the user forge may not read /var/log/nginx/error.log. Run: sudo usermod -aG adm forge. Then restart PHP.')])[0]->steps)
-        ->toBe([['Allow it:', 'sudo usermod -aG adm forge'], ['Then restart PHP.', null]])
-        ->and(advice([new Check('FAIL', 'source nginx_error', 'the user forge may not read /x/a.log. Run: sudo setfacl -R -m u:forge:rX -m d:u:forge:rX /x')])[0]->steps)
-        ->toBe([['Allow it:', 'sudo setfacl -R -m u:forge:rX -m d:u:forge:rX /x']]);
+    expect(advice([new Check('FAIL', 'source nginx_error', 'the user forge may not read /x/a.log. Run: sudo setfacl -m u:forge:r /x/a.log For files made there later: sudo setfacl -d -m u:forge:r /x')])[0]->steps)
+        ->toBe([
+            ['Allow reading it, and nothing else:', 'sudo setfacl -m u:forge:r /x/a.log'],
+            ['A rotated log gets a new file, which is closed again. This also opens every file made in that folder from now on:', 'sudo setfacl -d -m u:forge:r /x'],
+        ]);
 });
 
 it('writes paths as they are typed in the application’s folder, quoted where a shell needs it', function (string $dir, string $command) {

@@ -265,7 +265,7 @@ final class Doctor
             }
             $checks[] = $closed === []
                 ? new Check(Check::PASS, $label, 'base_dir readable')
-                : new Check(Check::FAIL, $label, $this->closed($closed));
+                : new Check(Check::FAIL, $label, $this->closed($closed, (string) ($source['glob'] ?? '*')));
             if ($links > 0) {
                 $checks[] = new Check(Check::WARN, $label.' hard links', sprintf('%d file(s) have a link count above 1 (documented limitation, A19)', $links));
             }
@@ -275,19 +275,19 @@ final class Doctor
     }
 
     /**
-     * Files the source needs and this user may not read, with the command that allows it. A group
-     * that may read them is enough; without one, the directory has to let the user in by name.
+     * Files the source needs and this user may not read, with the command that allows it.
      *
      * @param  non-empty-list<string>  $files
      */
-    private function closed(array $files): string
+    private function closed(array $files, string $glob): string
     {
         sort($files);
         $more = count($files) - 1;
-        $missing = Access::missing($files[0]);
+        $start = rtrim($glob, '*');
+        $allow = Access::allow($files, null, strpbrk($start, '*?[') === false ? dirname($files[0]).'/'.$start : null);
 
-        return sprintf('the user %s may not read %s%s.', $missing['user'] ?? 'PHP_USER', $files[0], $more > 0 ? " and $more more" : '')
-            .($missing === null ? '' : ' Run: '.$missing['run'].($missing['restart'] ? '. Then restart PHP.' : ''));
+        return sprintf('the user %s may not read %s%s.', $allow['user'], $files[0], $more > 0 ? " and $more more" : '')
+            .' Run: '.$allow['run'].' For files made there later: '.$allow['keep'];
     }
 
     /** @return list<Check> */

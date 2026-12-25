@@ -19,7 +19,7 @@
                     @if ($missing === null)
                         <p class="fine"><x-astrolab::icon name="done" />Nothing to do: the website may read it already.</p>
                     @else
-                        <x-astrolab::allow :missing="$missing" :file="$found['file']" />
+                        <x-astrolab::allow :missing="$missing" />
                     @endif
                 </li>
             </ol>

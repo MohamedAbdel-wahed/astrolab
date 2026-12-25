@@ -91,7 +91,7 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
 
     chmod($log, 0);
     if (! is_readable($log)) { // root reads everything
-        $this->get('/astrolab/nginx')->assertOk()->assertSee('may not read')->assertSee('sudo ');
+        $this->get('/astrolab/nginx')->assertOk()->assertSee('may not read')->assertSee('sudo setfacl -m u:')->assertSee(":r $log</pre>", false)->assertDontSee('usermod');
         config(['astrolab.dashboard.nginx_log' => $log]);
         app()->forgetInstance(Settings::class);
         $this->get('/astrolab/nginx')->assertRedirect('/astrolab/logs/nginx_error');
@@ -102,6 +102,26 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
     app()->forgetInstance(Settings::class);
     app()->instance(Nginx::class, new Nginx($this->dir.'/none.conf'));
     $this->get('/astrolab/health')->assertDontSee('<small>Add</small>', false);
+});
+
+it('names only the files of this log', function () {
+    $files = array_map(fn (string $end): string => $this->dir.'/log/site.log'.$end, ['', '.1', '.2.gz']);
+    array_map(touch(...), [...$files, $this->dir.'/log/other.log']);
+    foreach ([...$files, $this->dir.'/log/other.log'] as $file) {
+        chmod($file, 0);
+    }
+    if (is_readable($files[0])) {
+        $this->markTestSkipped('root reads everything');
+    }
+    $missing = Access::missing($files[0]);
+    expect($missing['run'])->toBe("sudo setfacl -m u:{$missing['user']}:r $files[0] $files[1]")
+        ->and($missing['keep'])->toBe("sudo setfacl -d -m u:{$missing['user']}:r {$this->dir}/log");
+    // The live one is open and an older one is not: the engine reads neither then.
+    chmod($files[0], 0644);
+    expect(Access::missing($files[0])['run'])->toEndWith(":r $files[1]");
+    chmod($this->dir.'/log', 0);
+    expect(Access::missing($files[0])['run'])->toStartWith("sudo setfacl -m u:{$missing['user']}:rx {$this->dir}/log\n");
+    chmod($this->dir.'/log', 0755);
 });
 
 it('says nothing is missing for a file that can be read or is not there', function () {

@@ -117,11 +117,11 @@ final class Advice
     {
         $name = substr($check->name, 7);
         [$why, $run] = explode(' Run: ', $check->message, 2);
-        $restart = str_ends_with($run, '. Then restart PHP.');
+        [$run, $keep] = explode(' For files made there later: ', $run, 2) + [1 => null];
 
         return new Problem($check->status, 'source '.$name, '“'.$this->label($name).'” cannot be read', ucfirst($why), [
-            ['Allow it:', $restart ? substr($run, 0, -strlen('. Then restart PHP.')) : $run],
-            ...($restart ? [['Then restart PHP.', null]] : []),
+            ['Allow reading it, and nothing else:', $run],
+            ...($keep === null ? [] : [['A rotated log gets a new file, which is closed again. This also opens every file made in that folder from now on:', $keep]]),
         ]);
     }
 

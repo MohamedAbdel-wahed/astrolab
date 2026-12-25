@@ -78,7 +78,7 @@
                 @if ($closed !== null)
                     <section class="panel start">
                         <h2>The website may not read this log yet</h2>
-                        <x-astrolab::allow :missing="$closed['missing']" :file="$closed['file']" />
+                        <x-astrolab::allow :missing="$closed" />
                     </section>
                 @endif
                 <x-astrolab::panel :panel="$list" class="log">

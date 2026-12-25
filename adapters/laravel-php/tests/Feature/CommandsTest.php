@@ -317,7 +317,7 @@ it('doctor FAILS when a log file cannot be read, names it and says what to run',
     $user = posix_getpwuid(posix_geteuid())['name'];
 
     $this->artisan('astrolab:doctor')
-        ->expectsOutputToContain("source app_log: the user $user may not read $dir/error.log and 1 more. Run: sudo setfacl -R -m u:$user:rX")
+        ->expectsOutputToContain("source app_log: the user $user may not read $dir/error.log and 1 more. Run: sudo setfacl -m u:$user:r $dir/error.log $dir/error.log.1 For files made there later: sudo setfacl -d -m u:$user:r $dir")
         ->assertFailed();
 
     // Only what the source reads counts.

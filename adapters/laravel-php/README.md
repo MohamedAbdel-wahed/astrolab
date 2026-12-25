@@ -184,7 +184,8 @@ php artisan astrolab:nginx --remove   # takes it away again
 ```
 
 On many Ubuntu and Debian servers PHP runs as `www-data`, which may read the file already. Where it may not, the page
-"Nginx errors" under Logs gives the one command that allows it. nginx's access log is for reports; these pages do not list it.
+"Nginx errors" under Logs gives the command that opens this one log for reading, and says what happens when it is rotated. Do not add
+the user to the group `adm`: it may read nearly every log of the server. nginx's access log is for reports; these pages do not list it.
 
 The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read.
 If the server has several sites, give each its own `error_log`: one shared file shows the errors of all.
