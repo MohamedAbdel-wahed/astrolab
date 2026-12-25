@@ -87,11 +87,11 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
     touch($log);
     nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log $log; }"]);
     $this->get('/astrolab/health')->assertOk()->assertSee('<small>Add</small>', false)->assertSee('href="/astrolab/nginx"', false);
-    $this->get('/astrolab/nginx')->assertOk()->assertSee($log)->assertSee('php artisan astrolab:nginx')->assertSee('may read it already');
+    $this->get('/astrolab/nginx')->assertOk()->assertSee($log)->assertSee('php artisan astrolab:nginx')->assertDontSee('setfacl');
 
     chmod($log, 0);
     if (! is_readable($log)) { // root reads everything
-        $this->get('/astrolab/nginx')->assertOk()->assertSee('may not read')->assertSee('sudo setfacl -m u:')->assertSee(":r $log</pre>", false)->assertDontSee('usermod');
+        $this->get('/astrolab/nginx')->assertOk()->assertSee('read this log only')->assertSee('sudo setfacl -m u:')->assertSee(":r $log</pre>", false)->assertDontSee('usermod');
         config(['astrolab.dashboard.nginx_log' => $log]);
         app()->forgetInstance(Settings::class);
         $this->get('/astrolab/nginx')->assertRedirect('/astrolab/logs/nginx_error');
