@@ -70,6 +70,7 @@ Read each with `git show <commit> -- adapters/laravel-php docs`. Its tests say w
 | `c40ce63` | Everything above a log's entries stays in place while they scroll | Missing |
 | 0.3.2 | A tick marks a problem as done until it happens again (`src/Dashboard/Marks.php`, `DoneController.php`) | Missing |
 | 0.3.2 | `astrolab:nginx` finds nginx's error log, the page `/nginx` guides, `install.sh` asks (`src/Support/Nginx.php`, `Access.php`) | Missing |
+| 0.3.2 | "Sign out" at the foot of the menu, for the dashboard's own password only (`SignInController::destroy`); Reports stands below Overview | Missing |
 | `53d8177`, `d641e9e`, `3296219` | The Reports page shows every report whole, in cards of any height packed together, each fetched on its own, two at a time. A report has no page of its own: its address leads to its card. This and the first page use the whole width | Missing: a list of links, and a page for each |
 | `6a282ea`, `843a9d0` | Health is out of the menu; a warning at the top of every page when a check fails, asked for by the script | Health is in the menu, no warning |
 
