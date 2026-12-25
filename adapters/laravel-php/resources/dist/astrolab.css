@@ -342,21 +342,16 @@ main.wide .warning { margin: 24px 28px 0; }
 
 .side .under a { gap: 8px; }
 .under small { margin-left: auto; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 20px; color: var(--accent); font-size: 12px; font-weight: 600; line-height: 20px; }
-/* Commands to run, one after the other. */
-.steps { counter-reset: step; max-width: 860px; }
-.step { position: relative; padding: 0 0 26px 54px; counter-increment: step; }
-.step::before { box-sizing: border-box; content: counter(step); position: absolute; top: 0; left: 0; z-index: 1; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--on); font-size: 15px; font-weight: 700; }
-.step:not(:last-child)::after { content: ""; position: absolute; top: 34px; bottom: 0; left: 16px; width: 2px; background: var(--line); }
-.step > p { max-width: none; margin: 0; padding: 6px 0 12px; font-size: 16px; font-weight: 550; }
-.step > p code { padding: 1px 6px; border-radius: 5px; background: var(--wash); font-size: 14px; }
-.command { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.command pre { flex: 1; min-width: 0; margin: 0; padding: 15px 18px; border-radius: 0; background: none; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.command button { display: flex; flex: none; align-items: center; gap: 7px; padding: 0 16px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.command button[hidden] { display: none; }
-.command button:hover { background: var(--wash); color: var(--ink); }
-.command button.copied { color: var(--good); }
-.command :focus-visible { outline-offset: -2px; border-radius: 11px; }
-@media (max-width: 600px) { .step { padding-left: 0; } .step::before { position: static; margin-bottom: 4px; } .step::after { display: none; } .command button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+/* One command to run: what it does, the command, and a button that copies it. */
+.ask { display: grid; justify-items: center; gap: 20px; padding: 56px 32px; text-align: center; }
+.ask .sign { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
+.ask .sign svg { width: 28px; height: 28px; }
+.ask p { max-width: 46ch; margin: 0; font-size: 18px; line-height: 1.5; text-wrap: balance; }
+.ask pre { max-width: 100%; margin: 0; padding: 14px 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask button { display: none; align-items: center; gap: 9px; height: 42px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 650; cursor: pointer; }
+.js .ask button { display: flex; }
+.ask button:hover { filter: brightness(1.08); }
+@media (max-width: 600px) { .ask { padding: 36px 18px; } }
 /* What is marked as done. */
 .line { position: relative; }
 .line:has(> .tick) .entry { padding-right: 56px; }

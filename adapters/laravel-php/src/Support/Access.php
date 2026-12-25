@@ -16,7 +16,7 @@ final class Access
 
     /**
      * @param  string  $file  The live log. Its rotated files count too: the engine reads them as one.
-     * @return ?array{user: string, file: string, run: string, keep: string, tool: bool}  Null: it can be read already, or is not there.
+     * @return ?array{user: string, file: string, run: string, keep: string}  Null: it can be read already, or is not there.
      */
     public static function missing(string $file): ?array
     {
@@ -33,10 +33,32 @@ final class Access
     }
 
     /**
+     * What lets a user read a log of nginx: the files there are, and those that rotation makes in its folder.
+     *
+     * @return non-empty-list<non-empty-list<string>>
+     */
+    public static function grant(string $file, string $user): array
+    {
+        $dir = dirname($file);
+        $files = array_values(array_filter(
+            Quiet::call(static fn () => glob(addcslashes($file, '*?[]\\').'*')) ?: [],
+            static fn (string $one): bool => preg_match('/\.(gz|bz2|xz|zst)$/D', $one) !== 1 && Quiet::call(static fn (): bool => is_file($one)) === true,
+        ));
+        $mode = Quiet::call(static fn () => fileperms($dir));
+
+        return [
+            // Into the folder, when it is not open to everyone.
+            ...(is_int($mode) && ($mode & 5) === 5 ? [] : [['setfacl', '-m', "u:$user:rx", $dir]]),
+            ['setfacl', '-m', "u:$user:r", ...($files === [] ? [$file] : $files)],
+            ['setfacl', '-d', '-m', "u:$user:r", $dir],
+        ];
+    }
+
+    /**
      * @param  non-empty-list<string>  $files
      * @param  ?string  $closed  Their folder, when it does not let the user in either.
      * @param  ?string  $common  What they are rotated files of.
-     * @return array{user: string, file: string, run: string, keep: string, tool: bool}
+     * @return array{user: string, file: string, run: string, keep: string}
      */
     public static function allow(array $files, ?string $closed = null, ?string $common = null): array
     {
@@ -52,7 +74,6 @@ final class Access
             'run' => ($closed === null ? '' : "sudo setfacl -m u:$user:rx ".$word($closed)."\n")."sudo setfacl -m u:$user:r $named",
             // For what is made there later: rotation makes a new file, which has none of the old one's permissions.
             'keep' => "sudo setfacl -d -m u:$user:r $dir",
-            'tool' => Quiet::call(static fn (): bool => is_file('/usr/bin/setfacl') || is_file('/bin/setfacl')) === true,
         ];
     }
 }

@@ -87,13 +87,18 @@ final class Logs
     }
 
     /**
-     * nginx's log when the website may not read it, with what allows it.
-     *
-     * @return ?array{user: string, file: string, run: string, keep: string, tool: bool}
+     * The command that lets the website read nginx's log. Null: it may already, or it is another log.
      */
-    public function closed(string $source): ?array
+    public function closed(string $source): ?string
     {
-        return $this->nginxErrors($source) ? Access::missing(rtrim($this->files($source), '*')) : null;
+        if (! $this->nginxErrors($source)) {
+            return null;
+        }
+        $file = rtrim($this->files($source), '*');
+        $missing = Access::missing($file);
+
+        // A source written out in the config is not the one the command would find by itself.
+        return $missing === null ? null : 'php artisan astrolab:nginx '.($this->settings->get('dashboard.nginx_log') === $file ? '' : $file.' ').'--user='.$missing['user'];
     }
 
     /** Whether a question may name a time: a `queryable` list can leave the time out. */

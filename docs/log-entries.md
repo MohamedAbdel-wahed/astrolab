@@ -134,7 +134,7 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
   `core/src/entries/shape.rs`; `LogViewerEngineTest.php` checks that the two agree.
 - `GET /nginx`: how to add nginx's error log, in the menu as "Nginx errors, Add" where there is an nginx and the log is not
   added. It finds the log in nginx's settings by the site's `root`, and says whether the website may read it.
-  The command it gives opens the files of this log for reading, and what is made in its folder later, since rotation makes
+  With `--user=` it shows, asks, and then runs with sudo what opens the files of this log for reading, and what is made in its folder later, since rotation makes
   a new file (`Access.php`); its reach is said. Never a group such as `adm`: it may read nearly every log.
 - nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
   read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.

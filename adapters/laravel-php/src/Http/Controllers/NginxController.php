@@ -20,6 +20,9 @@ final class NginxController
         }
         $found = $nginx->errorLog(public_path());
 
-        return view('astrolab::nginx', ['found' => $found, 'missing' => $found === null ? null : Access::missing($found['file'])]);
+        $missing = $found === null ? null : Access::missing($found['file']);
+
+        // Named only when the website may not read it: then the command allows that as well.
+        return view('astrolab::nginx', ['found' => $found, 'user' => $missing === null ? '' : ' --user='.$missing['user']]);
     }
 }

@@ -76,9 +76,8 @@
 
             <div class="stream" data-live-part>
                 @if ($closed !== null)
-                    <h2>The website may not read this log yet</h2>
-                    <ol class="steps"><x-astrolab::allow :missing="$closed" /></ol>
-                @endif
+                    <x-astrolab::command :run="$closed">Lets the website read this log. It asks you before it changes anything.</x-astrolab::command>
+                @else
                 <x-astrolab::panel :panel="$list" class="log">
                     @if ($list->status === 'ok')
                         @php($rows = $list->data[$filter->grouped ? 'groups' : 'entries'])
@@ -126,6 +125,7 @@
                         @endif
                     @endif
                 </x-astrolab::panel>
+                @endif
 
                 <p class="note">Times are in {{ $timezone }}. Secrets are hidden by pattern matching; some may remain.</p>
             </div>

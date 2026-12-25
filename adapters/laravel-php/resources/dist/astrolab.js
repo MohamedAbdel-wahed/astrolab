@@ -43,21 +43,20 @@ document.addEventListener('DOMContentLoaded', () => {
     show();
   }
 
-  document.querySelectorAll('[data-copy]').forEach((button) => {
+  // On the document: the log page draws itself again while it is open.
+  document.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-copy]');
+    if (!button) return;
     const command = button.parentElement.querySelector('pre');
     const word = button.querySelector('span');
-    button.hidden = false;
-    button.onclick = async () => {
-      let done = true;
-      // Without https there is no clipboard to write to: then the command is selected, ready to copy.
-      try { await navigator.clipboard.writeText(command.textContent); } catch {
-        done = false;
-        getSelection().selectAllChildren(command);
-      }
-      word.textContent = done ? 'Copied' : 'Press Ctrl+C';
-      button.classList.toggle('copied', done);
-      setTimeout(() => { word.textContent = 'Copy'; button.classList.remove('copied'); }, 2500);
-    };
+    let said = 'Copied';
+    // Without https there is no clipboard to write to: then the command is selected, ready to copy.
+    try { await navigator.clipboard.writeText(command.textContent); } catch {
+      said = 'Press Ctrl+C';
+      getSelection().selectAllChildren(command);
+    }
+    word.textContent = said;
+    setTimeout(() => { word.textContent = 'Copy command'; }, 2500);
   });
 
   // On a phone the pages are behind a button.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Astrolab\Support\Access;
 use Astrolab\Support\Nginx;
 use Astrolab\Support\Settings;
+use Astrolab\Support\Sudo;
 use Astrolab\Tests\Support\Engine;
 
 beforeEach(function () {
@@ -87,21 +88,74 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
     touch($log);
     nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log $log; }"]);
     $this->get('/astrolab/health')->assertOk()->assertSee('<small>Add</small>', false)->assertSee('href="/astrolab/nginx"', false);
-    $this->get('/astrolab/nginx')->assertOk()->assertSee('Finds your nginx error log')->assertSee('php artisan astrolab:nginx')->assertDontSee('setfacl');
+    $this->get('/astrolab/nginx')->assertOk()->assertSee('Finds your nginx error log')->assertSee('php artisan astrolab:nginx</pre>', false);
 
     chmod($log, 0);
     if (! is_readable($log)) { // root reads everything
-        $this->get('/astrolab/nginx')->assertOk()->assertSee('read this log, and every new log')->assertSee('sudo setfacl -m u:')->assertSee(":r $log &amp;&amp;\nsudo setfacl -d -m u:", false)->assertDontSee('usermod');
+        $user = posix_getpwuid(posix_geteuid())['name'];
+        $this->get('/astrolab/nginx')->assertOk()->assertSee("php artisan astrolab:nginx --user=$user</pre>", false)->assertDontSee('setfacl');
         config(['astrolab.dashboard.nginx_log' => $log]);
         app()->forgetInstance(Settings::class);
         $this->get('/astrolab/nginx')->assertRedirect('/astrolab/logs/nginx_error');
-        $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('may not read this log yet')->assertSee('sudo ')->assertDontSee('<small>Add</small>', false);
+        $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee("php artisan astrolab:nginx --user=$user</pre>", false)->assertDontSee('<small>Add</small>', false);
     }
 
     config(['astrolab.dashboard.nginx_log' => null]);
     app()->forgetInstance(Settings::class);
     app()->instance(Nginx::class, new Nginx($this->dir.'/none.conf'));
     $this->get('/astrolab/health')->assertDontSee('<small>Add</small>', false);
+});
+
+it('lets the website read it: shows what it runs as root, asks, and runs only that', function () {
+    $sudo = new class extends Sudo
+    {
+        public array $ran = [];
+
+        public bool $works = true;
+
+        public function run(array $command): bool
+        {
+            $this->ran[] = implode(' ', $command);
+
+            return $this->works;
+        }
+
+        public function has(string $tool): bool
+        {
+            return true;
+        }
+    };
+    app()->instance(Sudo::class, $sudo);
+    [$log, $user] = [$this->dir.'/log/error.log', posix_getpwuid(posix_geteuid())['name']];
+    array_map(touch(...), [$log, $log.'.1', $log.'.2.gz', $this->dir.'/log/other.log']);
+    chmod($this->dir.'/log', 0755);
+    file_put_contents($this->dir.'/.env', "APP_NAME=x\n");
+    app()->useEnvironmentPath($this->dir);
+    config(['astrolab.engine.config' => $this->dir.'/astrolab.toml']);
+    app()->forgetInstance(Settings::class);
+    nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log $log; }"]);
+    $all = ["setfacl -m u:$user:r $log $log.1", "setfacl -d -m u:$user:r {$this->dir}/log"];
+
+    $this->artisan('astrolab:nginx', ['--user' => $user])->expectsConfirmation('Show its errors on the Logs page?', 'yes')
+        ->expectsOutputToContain('sudo '.$all[0])->expectsConfirmation('Run it now?', 'no')->assertSuccessful();
+    expect($sudo->ran)->toBe([])->and(file_get_contents($this->dir.'/.env'))->toContain($log);
+
+    // Shown already: only the permission is left to ask about.
+    $this->artisan('astrolab:nginx', ['--user' => $user])->expectsConfirmation('Run it now?', 'yes')->assertSuccessful();
+    expect($sudo->ran)->toBe($all);
+    $this->artisan('astrolab:nginx', ['--user' => $user, '--no-interaction' => true])->assertSuccessful();
+    expect($sudo->ran)->toBe($all);
+
+    // A closed folder is opened first, and the first failure stops it.
+    chmod($this->dir.'/log', 0700);
+    [$sudo->ran, $sudo->works] = [[], false];
+    $this->artisan('astrolab:nginx', ['--user' => $user])->expectsConfirmation('Run it now?', 'yes')->assertFailed();
+    expect($sudo->ran)->toBe(["setfacl -m u:$user:rx {$this->dir}/log"]);
+
+    foreach (['no-such-user-here', 'root; id', '-x'] as $bad) {
+        $this->artisan('astrolab:nginx', ['--user' => $bad])->assertFailed();
+    }
+    expect($sudo->ran)->toHaveCount(1);
 });
 
 it('names only the files of this log', function () {

@@ -265,7 +265,7 @@ final class Doctor
             }
             $checks[] = $closed === []
                 ? new Check(Check::PASS, $label, 'base_dir readable')
-                : new Check(Check::FAIL, $label, $this->closed($closed, (string) ($source['glob'] ?? '*')));
+                : new Check(Check::FAIL, $label, $this->closed($closed, $dir, $source));
             if ($links > 0) {
                 $checks[] = new Check(Check::WARN, $label.' hard links', sprintf('%d file(s) have a link count above 1 (documented limitation, A19)', $links));
             }
@@ -278,16 +278,21 @@ final class Doctor
      * Files the source needs and this user may not read, with the command that allows it.
      *
      * @param  non-empty-list<string>  $files
+     * @param  array<array-key, mixed>  $source
      */
-    private function closed(array $files, string $glob): string
+    private function closed(array $files, string $dir, array $source): string
     {
         sort($files);
         $more = count($files) - 1;
-        $start = rtrim($glob, '*');
+        $start = rtrim((string) ($source['glob'] ?? '*'), '*');
         $allow = Access::allow($files, null, strpbrk($start, '*?[') === false ? dirname($files[0]).'/'.$start : null);
 
-        return sprintf('the user %s may not read %s%s.', $allow['user'], $files[0], $more > 0 ? " and $more more" : '')
-            .' Run: '.$allow['run'].' For files made there later: '.$allow['keep'];
+        $why = sprintf('the user %s may not read %s%s.', $allow['user'], $files[0], $more > 0 ? " and $more more" : '');
+        if (($source['parser'] ?? null) === 'nginx_error') {
+            return $why.' Run: php artisan astrolab:nginx '.rtrim($dir, '/')."/$start --user=".$allow['user'];
+        }
+
+        return $why.' Run: '.$allow['run'].' For files made there later: '.$allow['keep'];
     }
 
     /** @return list<Check> */
