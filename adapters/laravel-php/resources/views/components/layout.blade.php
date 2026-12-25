@@ -67,7 +67,7 @@
                             <a href="{{ route('astrolab.logs', ['source' => $name] + $range, false) }}" @if ($name === $shown) aria-current="page" @endif>{{ $title }}</a>
                         @endforeach
                         @if ($offer)
-                            <a href="{{ route('astrolab.nginx', absolute: false) }}" @if (request()->routeIs('astrolab.nginx')) aria-current="page" @endif>Nginx errors <small>Set up</small></a>
+                            <a href="{{ route('astrolab.nginx', absolute: false) }}" @if (request()->routeIs('astrolab.nginx')) aria-current="page" @endif>Nginx errors <small>Add</small></a>
                         @endif
                     </div>
                 @endif

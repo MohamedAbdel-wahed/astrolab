@@ -86,7 +86,7 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
     $log = $this->dir.'/log/error.log';
     touch($log);
     nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log $log; }"]);
-    $this->get('/astrolab/health')->assertOk()->assertSee('Set up')->assertSee('href="/astrolab/nginx"', false);
+    $this->get('/astrolab/health')->assertOk()->assertSee('<small>Add</small>', false)->assertSee('href="/astrolab/nginx"', false);
     $this->get('/astrolab/nginx')->assertOk()->assertSee($log)->assertSee('php artisan astrolab:nginx')->assertSee('may read it already');
 
     chmod($log, 0);
@@ -95,13 +95,13 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
         config(['astrolab.dashboard.nginx_log' => $log]);
         app()->forgetInstance(Settings::class);
         $this->get('/astrolab/nginx')->assertRedirect('/astrolab/logs/nginx_error');
-        $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('may not read this log yet')->assertSee('sudo ')->assertDontSee('Set up');
+        $this->get('/astrolab/logs/nginx_error')->assertOk()->assertSee('may not read this log yet')->assertSee('sudo ')->assertDontSee('<small>Add</small>', false);
     }
 
     config(['astrolab.dashboard.nginx_log' => null]);
     app()->forgetInstance(Settings::class);
     app()->instance(Nginx::class, new Nginx($this->dir.'/none.conf'));
-    $this->get('/astrolab/health')->assertDontSee('Set up');
+    $this->get('/astrolab/health')->assertDontSee('<small>Add</small>', false);
 });
 
 it('says nothing is missing for a file that can be read or is not there', function () {

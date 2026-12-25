@@ -132,7 +132,7 @@ Under the dashboard's own path and gate. `ASTROLAB_LOGS_ENABLED=false` removes t
   happens after its mark shows again, as "Came back". Kept in `storage/app/astrolab-marks.json`, for everyone who opens the
   dashboard, as hashes and times: no text of the log. The kind of a message is `Marks::kind()`, a copy of `kind_of` in
   `core/src/entries/shape.rs`; `LogViewerEngineTest.php` checks that the two agree.
-- `GET /nginx`: how to add nginx's error log, in the menu as "Nginx errors, Set up" where there is an nginx and the log is not
+- `GET /nginx`: how to add nginx's error log, in the menu as "Nginx errors, Add" where there is an nginx and the log is not
   added. It finds the log in nginx's settings by the site's `root`, and says whether the website may read it.
 - nginx's access log is not on these pages: it lists requests, nearly all of them fine. `Astrolab::entries()` and reports
   read it. An entry of nginx's error log has its request, and what nginx's words usually mean when they are known ones.
