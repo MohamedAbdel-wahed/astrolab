@@ -51,12 +51,11 @@ final class NginxCommand extends Command
         }
 
         $this->newLine();
-        $this->line('  nginx keeps its errors in  '.$file);
-        $this->line('  They say why a request failed before it reached Laravel, such as a 502.');
+        $this->line('  '.($this->argument('file') === null ? 'Found: ' : 'Log: ').$file);
         if (! $own) {
-            $this->line('  Other sites on this server may write there too, so their errors would be shown as well.');
+            $this->line('  Other sites may write to it too, so you would see their errors as well.');
         }
-        if (! $this->confirm('Show them on the Logs page?', true)) {
+        if (! $this->confirm('Show its errors on the Logs page?', true)) {
             $this->line('  Nothing was changed. Later: php artisan astrolab:nginx');
 
             return self::SUCCESS;

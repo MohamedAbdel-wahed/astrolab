@@ -66,10 +66,10 @@ it('finds it, asks, and keeps it in .env and in the engine’s settings', functi
     app()->forgetInstance(Settings::class);
     nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log {$this->dir}/log/error.log; }"]);
 
-    $this->artisan('astrolab:nginx')->expectsConfirmation('Show them on the Logs page?', 'no')->assertSuccessful();
+    $this->artisan('astrolab:nginx')->expectsConfirmation('Show its errors on the Logs page?', 'no')->assertSuccessful();
     expect(file_get_contents($this->dir.'/.env'))->toContain('/old.log');
 
-    $this->artisan('astrolab:nginx')->expectsConfirmation('Show them on the Logs page?', 'yes')->expectsOutputToContain('/logs/nginx_error')->assertSuccessful();
+    $this->artisan('astrolab:nginx')->expectsConfirmation('Show its errors on the Logs page?', 'yes')->expectsOutputToContain('/logs/nginx_error')->assertSuccessful();
     expect(file_get_contents($this->dir.'/.env'))->toContain("APP_NAME=x\nASTROLAB_NGINX_LOG={$this->dir}/log/error.log\nASTROLAB_NGINX_TIMEZONE=")->not->toContain('/old.log')
         ->and(file_get_contents($this->dir.'/astrolab.toml'))->toContain('nginx_error')->toContain('error.log*');
 
@@ -87,7 +87,7 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
     touch($log);
     nginxConf($this->dir, ['a' => 'server { root '.public_path()."; error_log $log; }"]);
     $this->get('/astrolab/health')->assertOk()->assertSee('<small>Add</small>', false)->assertSee('href="/astrolab/nginx"', false);
-    $this->get('/astrolab/nginx')->assertOk()->assertSee($log)->assertSee('php artisan astrolab:nginx')->assertDontSee('setfacl');
+    $this->get('/astrolab/nginx')->assertOk()->assertSee('Finds your nginx error log')->assertSee('php artisan astrolab:nginx')->assertDontSee('setfacl');
 
     chmod($log, 0);
     if (! is_readable($log)) { // root reads everything

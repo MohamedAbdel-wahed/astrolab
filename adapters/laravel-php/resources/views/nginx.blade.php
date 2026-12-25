@@ -5,7 +5,7 @@
             <p>Shows this nginx error log here. Put in the path of yours:</p>
             <pre>php artisan astrolab:nginx /var/log/nginx/error.log</pre>
         @else
-            <p>Shows the errors from <code>{{ $found['file'] }}</code> here{{ $found['own'] ? '' : ', other sites’ errors in it too' }}:</p>
+            <p>Finds your nginx error log, asks you if it is the right one, then shows its errors here:</p>
             <pre>php artisan astrolab:nginx</pre>
             @if ($missing !== null)
                 <x-astrolab::allow :missing="$missing" />
