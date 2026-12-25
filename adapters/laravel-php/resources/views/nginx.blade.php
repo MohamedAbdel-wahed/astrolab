@@ -9,9 +9,9 @@
         @else
             <ol class="steps">
                 <li>
-                    <h3>Add it</h3>
-                    <p>Found: <code>{{ $found['file'] }}</code>@if (! $found['own']). Other sites on this server may write there too, so their errors would be shown as well.@endif</p>
-                    <p>Run this in the application’s folder on the server. It asks before it changes anything:</p>
+                    <h3>Turn it on</h3>
+                    <p>Your log is probably <code>{{ $found['file'] }}</code>. Astrolab has only looked for it: it is not shown yet.@if (! $found['own']) Other sites on this server may write there too, so their errors would be shown as well.@endif</p>
+                    <p>To show it here, run this in the application’s folder on the server. It asks first, then saves the log’s place in <code>.env</code>, which the website itself may not change. Nginx stays as it is:</p>
                     <pre>php artisan astrolab:nginx</pre>
                 </li>
                 <li>
