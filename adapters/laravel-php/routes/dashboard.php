@@ -31,3 +31,4 @@ Route::get('/assets/{file}', AssetController::class)->where('file', 'style|scrip
 // The way in, so open to all.
 Route::get('/sign-in', [SignInController::class, 'show'])->withoutMiddleware(Authorize::class)->name('sign-in');
 Route::post('/sign-in', [SignInController::class, 'store'])->withoutMiddleware(Authorize::class);
+Route::post('/sign-out', [SignInController::class, 'destroy'])->withoutMiddleware(Authorize::class)->name('sign-out');

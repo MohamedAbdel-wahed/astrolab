@@ -44,6 +44,15 @@ final class SignInController
         return new RedirectResponse(route('astrolab.overview', absolute: false));
     }
 
+    public function destroy(Request $request): RedirectResponse
+    {
+        if ($request->hasSession()) {
+            $this->password->signOut($request->session());
+        }
+
+        return new RedirectResponse(route('astrolab.sign-in', absolute: false));
+    }
+
     /** An answer and not an exception: the application's own error handling must not replace it. */
     public static function door(int $status, bool $password, ?string $error = null): Response
     {

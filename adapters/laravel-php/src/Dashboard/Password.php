@@ -44,6 +44,13 @@ final class Password
         return true;
     }
 
+    /** Out of the dashboard only: whoever is logged in to the application stays so. */
+    public function signOut(Session $session): void
+    {
+        $session->forget(self::KEY);
+        $session->migrate(true);
+    }
+
     /** A new password signs everyone out: the session names the one it was given for. */
     public function signedIn(Session $session): bool
     {

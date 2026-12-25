@@ -72,6 +72,13 @@
                     </div>
                 @endif
             @endforeach
+            {{-- For the dashboard's own password: a login of the application is the application's to end. --}}
+            @if (request()->hasSession() && app(\Astrolab\Dashboard\Password::class)->signedIn(request()->session()))
+                <form class="out" method="post" action="{{ route('astrolab.sign-out', absolute: false) }}">
+                    <input type="hidden" name="_token" value="{{ csrf_token() }}">
+                    <button type="submit"><x-astrolab::icon name="out" />Sign out</button>
+                </form>
+            @endif
         </nav>
     </header>
     <main id="main" @class(['wide' => $wide, 'full' => $full]) @if ($live) data-live="10" @endif>

@@ -43,6 +43,21 @@ it('asks for the password once there is one, and opens with it', function () {
     $this->get('/astrolab/health')->assertRedirect('/astrolab/sign-in');
 });
 
+it('signs out of the dashboard, and of nothing else', function () {
+    withPassword();
+    $this->withSession(['the application' => 'its own']);
+    $this->post('/astrolab/sign-in', ['password' => 'correct horse'])->assertRedirect('/astrolab');
+    $this->get('/astrolab/health')->assertOk()->assertSee('Sign out');
+
+    $this->post('/astrolab/sign-out')->assertRedirect('/astrolab/sign-in')->assertSessionHas('the application', 'its own');
+    $this->get('/astrolab/health')->assertRedirect('/astrolab/sign-in');
+    $this->post('/astrolab/sign-out')->assertRedirect('/astrolab/sign-in');
+
+    // Let in without the password: there is nothing of ours to sign out of.
+    app()->instance('env', 'local');
+    $this->get('/astrolab/health')->assertOk()->assertDontSee('Sign out');
+});
+
 it('stops guessing after five tries', function () {
     withPassword();
     foreach (range(1, 5) as $ignored) {

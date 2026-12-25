@@ -56,7 +56,7 @@ ul, ol, dl, dd, figure { margin: 0; padding: 0; list-style: none; }
 
 .js .theme[hidden], .theme[hidden], .menu[hidden], .live[hidden], .reader[hidden] { display: none; }
 body { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
-.side { position: sticky; top: 0; z-index: 3; height: 100vh; overflow-y: auto; padding: 18px 14px; border-right: 1px solid var(--line); background: var(--surface); }
+.side { display: flex; flex-direction: column; position: sticky; top: 0; z-index: 3; height: 100vh; overflow-y: auto; padding: 18px 14px; border-right: 1px solid var(--line); background: var(--surface); }
 .side-top { display: flex; align-items: center; gap: 8px; margin-bottom: 22px; padding-left: 8px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.2; }
 .brand:hover { text-decoration: none; }
@@ -64,8 +64,11 @@ body { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
 .brand span { min-width: 0; }
 .brand small { display: block; overflow: hidden; color: var(--soft); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .brand { flex: 1; }
-.side nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.side nav { display: flex; flex: 1; flex-direction: column; gap: 4px; }
 .side nav a { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 10px; color: var(--soft); font-weight: 550; }
+.out { margin-top: auto; padding-top: 12px; }
+.out button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--soft); font: inherit; font-weight: 550; cursor: pointer; }
+.out button:hover { background: var(--wash); color: var(--ink); }
 .side nav a:hover { color: var(--ink); text-decoration: none; }
 /* Where you are: lifted a little and in full ink; only its icon has a colour. */
 .side nav a[aria-current] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); color: var(--ink); font-weight: 650; }
@@ -391,7 +394,7 @@ details.done .entry { background: none; opacity: .72; }
   .burger { display: grid; }
   .square { width: 42px; height: 42px; }
   .menu { top: 48px; }
-  .menu button, .side nav a, .side .under a { min-height: 44px; }
+  .menu button, .side nav a, .side .under a, .out button { min-height: 44px; }
   .side nav { padding: 10px 0 4px; }
   /* Without the script the pages stay in sight. */
   .js .side:not(.open) nav { display: none; }
