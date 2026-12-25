@@ -56,7 +56,7 @@ document.addEventListener('DOMContentLoaded', () => {
       getSelection().selectAllChildren(command);
     }
     word.textContent = said;
-    setTimeout(() => { word.textContent = 'Copy command'; }, 2500);
+    setTimeout(() => { word.textContent = 'Copy'; }, 2500);
   });
 
   // On a phone the pages are behind a button.

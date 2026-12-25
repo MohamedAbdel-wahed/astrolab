@@ -342,16 +342,25 @@ main.wide .warning { margin: 24px 28px 0; }
 
 .side .under a { gap: 8px; }
 .under small { margin-left: auto; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 20px; color: var(--accent); font-size: 12px; font-weight: 600; line-height: 20px; }
-/* One command to run: what it does, the command, and a button that copies it. */
-.ask { display: grid; justify-items: center; gap: 20px; padding: 56px 32px; text-align: center; }
-.ask .sign { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
-.ask .sign svg { width: 28px; height: 28px; }
-.ask p { max-width: 46ch; margin: 0; font-size: 18px; line-height: 1.5; text-wrap: balance; }
-.ask pre { max-width: 100%; margin: 0; padding: 14px 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask button { display: none; align-items: center; gap: 9px; height: 42px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 650; cursor: pointer; }
-.js .ask button { display: flex; }
-.ask button:hover { filter: brightness(1.08); }
-@media (max-width: 600px) { .ask { padding: 36px 18px; } }
+/* One command to run, beside an example of what it brings. */
+.ask { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: center; gap: 40px clamp(32px, 5vw, 88px); max-width: 1240px; margin: 0 auto; padding: clamp(24px, 9vh, 104px) 0 40px; }
+.ask h1 { margin: 0 0 18px; font-size: clamp(36px, 4.4vw, 60px); font-weight: 750; line-height: 1.04; letter-spacing: -.035em; }
+.ask p { max-width: 52ch; margin: 0 0 30px; color: var(--soft); font-size: 18px; line-height: 1.55; text-wrap: pretty; }
+.run { display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 20px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 9%, transparent); }
+.run pre { flex: 1; min-width: 0; margin: 0; padding: 8px 0; border-radius: 4px; background: none; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run button { display: none; flex: none; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border: 0; border-radius: 11px; background: var(--accent); color: var(--on); font: inherit; font-weight: 650; cursor: pointer; }
+.js .run button { display: flex; }
+.run button:hover { filter: brightness(1.08); }
+.sample { position: relative; }
+.sample::before { content: ""; position: absolute; inset: -8% -6%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--bad) 20%, transparent), transparent); }
+.sample b { position: absolute; top: -28px; right: 4px; color: var(--soft); font-size: 13px; font-weight: 550; }
+.sample ul { position: relative; display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; -webkit-mask-image: linear-gradient(#000 45%, transparent 104%); mask-image: linear-gradient(#000 45%, transparent 104%); }
+.sample li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 16px 18px; border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 14px; background: var(--surface); font-weight: 600; }
+.sample strong { color: var(--bad); font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.sample small { display: block; margin-top: 2px; color: var(--soft); font: 13px var(--mono, ui-monospace, monospace); }
+.sample time { color: var(--soft); font-size: 13px; font-weight: 500; }
+@media (max-width: 1080px) { .ask { grid-template-columns: minmax(0, 1fr); padding-top: 24px; } .sample { margin-top: 28px; } }
+@media (max-width: 600px) { .run { flex-direction: column; align-items: stretch; padding: 12px; } .run pre { padding: 6px 8px; } .run button { justify-content: center; } }
 /* What is marked as done. */
 .line { position: relative; }
 .line:has(> .tick) .entry { padding-right: 56px; }
