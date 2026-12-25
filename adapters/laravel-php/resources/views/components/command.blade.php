@@ -1,7 +1,7 @@
 {{-- One step: what a command does, then the command, with a button that copies it. --}}
-@props(['run', 'optional' => false])
-<li @class(['step', 'optional' => $optional])>
-    <p>{{ $slot }}@if ($optional) <em>Optional</em>@endif</p>
+@props(['run'])
+<li class="step">
+    <p>{{ $slot }}</p>
     <div class="command">
         <pre tabindex="0">{{ $run }}</pre>
         {{-- Needs the script, which shows it. --}}

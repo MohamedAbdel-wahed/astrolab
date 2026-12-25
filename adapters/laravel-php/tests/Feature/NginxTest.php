@@ -91,7 +91,7 @@ it('offers it in the menu on a server with nginx, and says what is missing', fun
 
     chmod($log, 0);
     if (! is_readable($log)) { // root reads everything
-        $this->get('/astrolab/nginx')->assertOk()->assertSee('read this log only')->assertSee('sudo setfacl -m u:')->assertSee(":r $log</pre>", false)->assertDontSee('usermod');
+        $this->get('/astrolab/nginx')->assertOk()->assertSee('read this log, and every new log')->assertSee('sudo setfacl -m u:')->assertSee(":r $log &amp;&amp;\nsudo setfacl -d -m u:", false)->assertDontSee('usermod');
         config(['astrolab.dashboard.nginx_log' => $log]);
         app()->forgetInstance(Settings::class);
         $this->get('/astrolab/nginx')->assertRedirect('/astrolab/logs/nginx_error');

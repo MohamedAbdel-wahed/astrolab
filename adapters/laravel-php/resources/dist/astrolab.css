@@ -349,8 +349,6 @@ main.wide .warning { margin: 24px 28px 0; }
 .step:not(:last-child)::after { content: ""; position: absolute; top: 34px; bottom: 0; left: 16px; width: 2px; background: var(--line); }
 .step > p { max-width: none; margin: 0; padding: 6px 0 12px; font-size: 16px; font-weight: 550; }
 .step > p code { padding: 1px 6px; border-radius: 5px; background: var(--wash); font-size: 14px; }
-.step em { margin-left: 6px; padding: 2px 9px; border-radius: 6px; background: var(--wash); color: var(--soft); font-size: 12px; font-style: normal; font-weight: 650; }
-.step.optional::before { border: 2px solid var(--line); background: var(--surface); color: var(--soft); }
 .command { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .command pre { flex: 1; min-width: 0; margin: 0; padding: 15px 18px; border-radius: 0; background: none; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .command button { display: flex; flex: none; align-items: center; gap: 7px; padding: 0 16px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
