@@ -386,11 +386,18 @@ main.wide .warning { margin: 24px 28px 0; }
   /* A path is one long word: without this the number stands alone on its line. */
   .trace div { word-break: break-all; }
 }
-.door { display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 20px; }
-.door .panel { width: 100%; max-width: 380px; margin: 0; }
+/* The page has no sidebar, so it takes the sidebar's column too. */
+.door { grid-column: 1 / -1; display: grid; justify-items: center; align-content: center; gap: 20px; width: 100%; max-width: none; min-height: 100vh; margin: 0; padding: 24px 20px 10vh; }
+.door .brand { font-size: 19px; }
+.door .brand small { font-size: 13px; }
+.door .panel { width: 100%; max-width: 420px; margin: 0; padding: 28px; }
+.door .panel > :last-child { margin-bottom: 0; }
+.door pre { white-space: pre-wrap; }
 .door h1 { margin-bottom: 16px; }
 .door label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 650; }
 .door input[type=password] { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--ink); font: inherit; }
+/* A browser that fills the password in paints the field yellow or blue. */
+.door input:autofill { filter: none; box-shadow: inset 0 0 0 100px var(--page); -webkit-text-fill-color: var(--ink); }
 .door input[aria-invalid] { border-color: var(--bad); }
 .door .wrong { margin: 8px 0 0; color: var(--bad); font-size: 14px; }
 .door button { width: 100%; height: 42px; margin-top: 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on); font: inherit; font-weight: 650; cursor: pointer; }
