@@ -64,14 +64,15 @@ body { display: grid; grid-template-columns: 232px minmax(0, 1fr); }
 .brand span { min-width: 0; }
 .brand small { display: block; overflow: hidden; color: var(--soft); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .brand { flex: 1; }
-.side nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-.side nav a { display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 0 11px; border-radius: 9px; color: var(--soft); font-weight: 550; }
-.side nav a:hover { background: var(--wash); color: var(--ink); text-decoration: none; }
-/* Blue, so that where you are is not the colour of what you can press. */
-.side nav a[aria-current] { background: var(--l1); color: var(--l6); font-weight: 650; }
-.side nav a[aria-current] small { background: var(--l6); color: var(--l1); }
-.under { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 6px 20px; padding-left: 10px; border-left: 1px solid var(--line); }
-.side .under a { min-height: 34px; font-size: 14px; }
+.side nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.side nav a { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 10px; color: var(--soft); font-weight: 550; }
+.side nav a:hover { color: var(--ink); text-decoration: none; }
+/* Where you are: lifted a little and in full ink; only its icon has a colour. */
+.side nav a[aria-current] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); color: var(--ink); font-weight: 650; }
+.side nav a[aria-current] .icon { color: var(--accent); }
+/* Under the word Logs, not under its icon. */
+.under { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: -2px 0 6px 30px; }
+.side .under a { gap: 8px; min-height: 34px; font-size: 14px; }
 .square { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--soft); cursor: pointer; }
 .square:hover, .square[aria-expanded=true] { background: var(--wash); color: var(--ink); }
 .burger { display: none; }
@@ -337,7 +338,7 @@ main.wide .warning { margin: 24px 28px 0; }
 .fixes pre { margin: 0; user-select: all; }
 
 .side .under a { gap: 8px; }
-.under small { margin-left: auto; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, var(--surface)); color: var(--accent); font-size: 12px; }
+.under small { margin-left: auto; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 20px; color: var(--accent); font-size: 12px; font-weight: 600; line-height: 20px; }
 /* Commands to run, one after the other. */
 .steps { counter-reset: step; max-width: 860px; }
 .step { position: relative; padding: 0 0 26px 54px; counter-increment: step; }

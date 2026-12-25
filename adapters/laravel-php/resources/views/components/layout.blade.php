@@ -6,8 +6,8 @@
 @php
     $links = [
         ['Overview', 'overview', 'astrolab.overview', 'astrolab.overview'],
-        ...(Route::has('astrolab.logs') ? [['Logs', 'logs', 'astrolab.logs', 'astrolab.logs*']] : []),
         ['Reports', 'reports', 'astrolab.reports.index', 'astrolab.reports.*'],
+        ...(Route::has('astrolab.logs') ? [['Logs', 'logs', 'astrolab.logs', 'astrolab.logs*']] : []),
     ];
     // Each log by its name, when there is more than one to choose from.
     $sources = [];
