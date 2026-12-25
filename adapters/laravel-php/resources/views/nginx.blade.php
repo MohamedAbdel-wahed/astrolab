@@ -1,15 +1,13 @@
 <x-astrolab::layout title="Nginx errors">
     <x-astrolab::head title="Nginx errors" />
-    <section class="panel start">
+    <ol class="steps">
         @if ($found === null)
-            <p>Shows this nginx error log here. Put in the path of yours:</p>
-            <pre>php artisan astrolab:nginx /var/log/nginx/error.log</pre>
+            <x-astrolab::command run="php artisan astrolab:nginx /var/log/nginx/error.log">Shows this nginx error log here. Put in the path of yours</x-astrolab::command>
         @else
-            <p>Finds your nginx error log, asks you if it is the right one, then shows its errors here:</p>
-            <pre>php artisan astrolab:nginx</pre>
+            <x-astrolab::command run="php artisan astrolab:nginx">Finds your nginx error log, asks you if it is the right one, then shows its errors here</x-astrolab::command>
             @if ($missing !== null)
                 <x-astrolab::allow :missing="$missing" />
             @endif
         @endif
-    </section>
+    </ol>
 </x-astrolab::layout>

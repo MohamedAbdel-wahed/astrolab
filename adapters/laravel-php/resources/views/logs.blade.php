@@ -76,10 +76,8 @@
 
             <div class="stream" data-live-part>
                 @if ($closed !== null)
-                    <section class="panel start">
-                        <h2>The website may not read this log yet</h2>
-                        <x-astrolab::allow :missing="$closed" />
-                    </section>
+                    <h2>The website may not read this log yet</h2>
+                    <ol class="steps"><x-astrolab::allow :missing="$closed" /></ol>
                 @endif
                 <x-astrolab::panel :panel="$list" class="log">
                     @if ($list->status === 'ok')

@@ -43,6 +43,23 @@ document.addEventListener('DOMContentLoaded', () => {
     show();
   }
 
+  document.querySelectorAll('[data-copy]').forEach((button) => {
+    const command = button.parentElement.querySelector('pre');
+    const word = button.querySelector('span');
+    button.hidden = false;
+    button.onclick = async () => {
+      let done = true;
+      // Without https there is no clipboard to write to: then the command is selected, ready to copy.
+      try { await navigator.clipboard.writeText(command.textContent); } catch {
+        done = false;
+        getSelection().selectAllChildren(command);
+      }
+      word.textContent = done ? 'Copied' : 'Press Ctrl+C';
+      button.classList.toggle('copied', done);
+      setTimeout(() => { word.textContent = 'Copy'; button.classList.remove('copied'); }, 2500);
+    };
+  });
+
   // On a phone the pages are behind a button.
   const side = document.querySelector('[data-side]');
   const burger = side?.querySelector('[data-menu]');
