@@ -17,7 +17,7 @@
 
 VERSION=0.3.0
 # The PHP package can have a newer patch release than the engine.
-PHP_VERSION=0.3.1
+PHP_VERSION=0.3.2
 # The newest Laravel Rust and Laravel Go packages, and the engine that the Go one expects.
 RUST_GO_VERSION=0.1.0
 RELEASES=https://github.com/MohamedAbdel-wahed/laravel-astrolab/releases/download

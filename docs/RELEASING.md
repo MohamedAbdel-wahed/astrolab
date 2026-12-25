@@ -138,7 +138,7 @@ must agree; `scripts/release/test-composer-root.sh` checks it.
 
 A fix to the PHP package alone needs no new engine: tag the commit `vX.Y.Z+1`, set `PHP_VERSION` in
 `install.sh`, and make a release `vX.Y.Z+1` with that `install.sh` alone: it is then the newest, and still takes the
-engine from the release that has it. 0.3.1 is made this way.
+engine from the release that has it. 0.3.1 and 0.3.2 are made this way.
 
 ### 7. Rust: crates.io
 

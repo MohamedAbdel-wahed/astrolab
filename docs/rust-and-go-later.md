@@ -10,7 +10,7 @@ The engine (`core`, `engine`) was not frozen, as PHP runs on it.
 
 | | Laravel PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| Published | 0.3.0; 0.3.1 is ready | 0.1.0, no dashboard | 0.1.0, no dashboard |
+| Published | 0.3.2 | 0.1.0, no dashboard | 0.1.0, no dashboard |
 | Events, reports, export, doctor, prune | yes | yes | yes |
 | Dashboard, switches in the environment, `astrolab:update` | yes | written, not published | written, not published |
 | Log pages | today's design | the design of commit `a97ebca` | the design of commit `a97ebca` |
@@ -21,7 +21,7 @@ With step 1 applied in a temporary copy, all three gave the same results and err
 
 ## Version numbers until then
 
-The engine is 0.3.0 and the PHP package 0.3.1. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
+The engine is 0.3.0 and the PHP package 0.3.2. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
 
 - `install.sh` gives Rust and Go projects `RUST_GO_VERSION`, and Go the engine of that release. Raise it when they are
   published.
