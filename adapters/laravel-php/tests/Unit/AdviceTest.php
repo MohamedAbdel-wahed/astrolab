@@ -40,11 +40,10 @@ it('says once what two checks found, as bad as the worse', function () {
 it('leaves out what is normal on a Laravel server', function (string $name, string $message) {
     expect(advice([new Check('WARN', $name, $message)]))->toBe([]);
 })->with([
-    ['engine signature', 'astrolab.engine.signature is not set'],
+    ['engine signature', 'configured, but Astrolab does not check it: use cosign or minisign'],
     ['engine', 'engine.signature is not set; the signature cannot be checked'],
-    ['daemon socket', 'not present; mode = auto will use the CLI'],
     ['engine', 'no daemon socket exists; engine.mode auto will use the CLI'],
-    ['source app_log permissions', 'base_dir is not owned by the app user or is group/other-writable'],
+    ['source app_log permissions', 'any user of the server may write in base_dir'],
     ['engine', 'app_log: directory is group- or other-writable (mode 0775)'],
     ['engine', 'nginx: directory is not owned by the running user'],
 ]);
@@ -69,7 +68,8 @@ it('names the fix', function (string $status, string $name, string $message, str
     ['FAIL', 'engine', 'max_group_cardinality exceeds max_distinct_states', 'Max_group_cardinality', 'config/astrolab.php'],
     ['WARN', 'engine', 'max_concurrent_queries x max_memory_mb is 4096 MiB, more than this host\'s 2048 MiB of RAM', 'more memory', 'max_memory_mb'],
     ['FAIL', 'engine', 'ip_strategy is hash but $ASTROLAB_HASH_KEY is not set', 'random_bytes(32)', 'ASTROLAB_HASH_KEY='],
-    ['WARN', 'reports', 'none discovered in app/Reports', 'php artisan astrolab:make-report'],
+    ['WARN', 'source app_log size', '/srv/app/storage/logs/laravel.log is 1.2 GB. LOG_STACK=daily', 'laravel.log is 1.2 GB', "LOG_STACK=daily\nLOG_DAILY_DAYS=14", 'php artisan config:cache', 'rm storage/logs/laravel.log'],
+    ['WARN', 'source app_log size', '/srv/app/storage/logs/laravel.log is 1.2 GB. It is from before there was a file for each day', 'very big', 'rm storage/logs/laravel.log'],
     ['WARN', 'astrolab', 'switched off (ASTROLAB_ENABLED): events are not recorded', 'ASTROLAB_ENABLED=true'],
     ['FAIL', 'something new', 'went wrong', 'Something new', 'went wrong', 'astrolab:doctor'],
 ]);

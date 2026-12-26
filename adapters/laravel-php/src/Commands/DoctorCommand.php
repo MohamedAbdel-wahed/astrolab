@@ -21,7 +21,7 @@ final class DoctorCommand extends Command
     {
         $failed = 0;
 
-        foreach ((new Doctor($settings, $reports, $schedule, public_path()))->run() as $check) {
+        foreach ((new Doctor($settings, $reports, $schedule, public_path(), dailyLogs: Doctor::dailyLogs((array) config('logging'))))->run() as $check) {
             $line = sprintf('%s: %s', $check->name, $check->message);
 
             match ($check->status) {

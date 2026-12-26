@@ -405,3 +405,19 @@ it('leaves the directory of an engine binary outside storage alone when installi
         rmdir($shared);
     }
 })->with(['absolute path' => '', 'path that climbs out of storage' => 'climb']);
+
+it('doctor notes a Laravel log that has grown very big, and only the one that keeps growing', function () {
+    $dir = $this->storage.'/big';
+    mkdir($dir);
+    foreach (['laravel.log' => 600_000_000, 'laravel-2026-01-02.log' => 600_000_000, 'small.log' => 10] as $name => $size) {
+        $file = fopen($dir.'/'.$name, 'w');
+        ftruncate($file, $size); // takes no space
+        fclose($file);
+    }
+    config(['astrolab.sources.app_log.base_dir' => $dir, 'astrolab.sources.app_log.glob' => '*.log', 'logging.default' => 'stack', 'logging.channels.stack.channels' => ['single']]);
+    app()->forgetInstance(\Astrolab\Support\Settings::class);
+
+    $this->artisan('astrolab:doctor')->expectsOutputToContain("$dir/laravel.log is 0.6 GB. LOG_STACK=daily")->doesntExpectOutputToContain('laravel-2026-01-02.log is')->doesntExpectOutputToContain('signature');
+    expect(\Astrolab\Support\Doctor::dailyLogs(['default' => 'single']))->toBe('LOG_CHANNEL=daily')
+        ->and(\Astrolab\Support\Doctor::dailyLogs(['default' => 'daily']))->not->toContain('=');
+});

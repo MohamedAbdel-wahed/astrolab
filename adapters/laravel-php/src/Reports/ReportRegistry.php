@@ -120,6 +120,16 @@ final class ReportRegistry
         return $this->skipped;
     }
 
+    /** Whether there is anything to show, also when it is that two have the same name. */
+    public function any(): bool
+    {
+        try {
+            return $this->all() !== [] || $this->skipped() !== [];
+        } catch (ReportNameCollision) {
+            return true;
+        }
+    }
+
     public function has(string $name): bool
     {
         return isset($this->all()[$name]);

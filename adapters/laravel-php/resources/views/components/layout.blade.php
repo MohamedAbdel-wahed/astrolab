@@ -4,9 +4,11 @@
 @use(Astrolab\Dashboard\Logs)
 @use(Astrolab\Dashboard\Range)
 @php
+    // Many applications only want their logs: Reports is in the menu once there is one, or while its page is open.
+    $reports = request()->routeIs('astrolab.reports.*') || app(\Astrolab\Reports\ReportRegistry::class)->any();
     $links = [
         ['Overview', 'overview', 'astrolab.overview', 'astrolab.overview'],
-        ['Reports', 'reports', 'astrolab.reports.index', 'astrolab.reports.*'],
+        ...($reports ? [['Reports', 'reports', 'astrolab.reports.index', 'astrolab.reports.*']] : []),
         ...(Route::has('astrolab.logs') ? [['Logs', 'logs', 'astrolab.logs', 'astrolab.logs*']] : []),
     ];
     // Each log by its name, when there is more than one to choose from.

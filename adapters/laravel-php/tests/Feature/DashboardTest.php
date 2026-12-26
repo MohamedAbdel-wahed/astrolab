@@ -258,7 +258,7 @@ it('has Health out of the menu, and tells the other pages how much needs fixing'
 
     foreach (['/astrolab', '/astrolab/reports'] as $url) {
         $page = (string) $this->get($url)->assertOk()->assertSee('data-health="/astrolab/health"', false)->getContent();
-        expect((string) strstr((string) strstr($page, '<nav id="pages"'), '</nav>', true))->toContain('Reports')->not->toContain('Health');
+        expect((string) strstr((string) strstr($page, '<nav id="pages"'), '</nav>', true))->toContain('Overview')->not->toContain('Health');
     }
     // Its own page has the whole answer already.
     $page = (string) $this->get('/astrolab/health')->assertOk()->assertDontSee('data-health', false)->getContent();
@@ -266,6 +266,24 @@ it('has Health out of the menu, and tells the other pages how much needs fixing'
     $answer = $this->get('/astrolab/health', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
     expect($answer->json())->toBe(['failing' => substr_count($page, 'class="panel bad"')])
         ->and($answer->json('failing'))->toBeGreaterThan(0);
+});
+
+it('has Reports in the menu once there is a report', function () {
+    local();
+    answering(overviewAnswer());
+    $menu = fn (string $url): string => (string) strstr((string) strstr((string) $this->get($url)->assertOk()->getContent(), '<nav id="pages"'), '</nav>', true);
+
+    config(['astrolab.reports.path' => sys_get_temp_dir().'/astrolab-no-reports']);
+    app()->forgetInstance(Settings::class);
+    app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
+    app(\Astrolab\Reports\ReportRegistry::class)->forget();
+    expect($menu('/astrolab'))->not->toContain('Reports')->and($menu('/astrolab/reports'))->toContain('Reports');
+
+    config(['astrolab.reports.path' => __DIR__.'/../Fixtures/Reports']);
+    app()->forgetInstance(Settings::class);
+    app()->forgetInstance(\Astrolab\Reports\ReportRegistry::class);
+    app(\Astrolab\Reports\ReportRegistry::class)->forget();
+    expect($menu('/astrolab'))->toContain('Reports');
 });
 
 it('serves its two files and nothing else', function () {

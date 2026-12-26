@@ -10,7 +10,7 @@ The engine (`core`, `engine`) was not frozen, as PHP runs on it.
 
 | | Laravel PHP | Laravel Rust | Laravel Go |
 | --- | --- | --- | --- |
-| Published | 0.3.2 | 0.1.0, no dashboard | 0.1.0, no dashboard |
+| Published | 0.3.2; 0.3.3 is ready | 0.1.0, no dashboard | 0.1.0, no dashboard |
 | Events, reports, export, doctor, prune | yes | yes | yes |
 | Dashboard, switches in the environment, `astrolab:update` | yes | written, not published | written, not published |
 | Log pages | today's design | the design of commit `a97ebca` | the design of commit `a97ebca` |
@@ -21,7 +21,7 @@ With step 1 applied in a temporary copy, all three gave the same results and err
 
 ## Version numbers until then
 
-The engine is 0.3.0 and the PHP package 0.3.2. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
+The engine is 0.3.0 and the PHP package 0.3.3. Rust, Go and the crate `laravel-astrolab-core` keep 0.1.0:
 
 - `install.sh` gives Rust and Go projects `RUST_GO_VERSION`, and Go the engine of that release. Raise it when they are
   published.
@@ -71,6 +71,9 @@ Read each with `git show <commit> -- adapters/laravel-php docs`. Its tests say w
 | 0.3.2 | A tick marks a problem as done until it happens again (`src/Dashboard/Marks.php`, `DoneController.php`) | Missing |
 | 0.3.2 | `astrolab:nginx` finds nginx's error log and, with `--user=`, lets the website read it after asking; the page `/nginx` gives that one command, `install.sh` asks (`src/Support/Nginx.php`, `Access.php`, `Sudo.php`) | Missing |
 | 0.3.2 | "Sign out" at the foot of the menu, for the dashboard's own password only (`SignInController::destroy`); Reports stands below Overview | Missing |
+| 0.3.3 | `astrolab:uninstall`: the provider before the package, data only when asked, all put back if Composer fails (`UninstallCommand.php`, `Update/Leftovers.php`) | Missing |
+| 0.3.3 | A note on a Laravel log above 500 MB; no warnings for what needs nothing done (no signature, no daemon, no reports) (`Doctor.php`) | Missing |
+| 0.3.3 | Reports is in the menu only once there is a report; the update keeps old configs in `storage/astrolab/backups` | Missing |
 | `53d8177`, `d641e9e`, `3296219` | The Reports page shows every report whole, in cards of any height packed together, each fetched on its own, two at a time. A report has no page of its own: its address leads to its card. This and the first page use the whole width | Missing: a list of links, and a page for each |
 | `6a282ea`, `843a9d0` | Health is out of the menu; a warning at the top of every page when a check fails, asked for by the script | Health is in the menu, no warning |
 

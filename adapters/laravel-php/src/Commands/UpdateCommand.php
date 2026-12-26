@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Astrolab\Commands;
 
 use Astrolab\Support\EngineConfig;
+use Astrolab\Support\Quiet;
 use Astrolab\Support\Settings;
 use Astrolab\Update\ConfigUpdate;
 use Astrolab\Update\Engine;
@@ -15,7 +16,6 @@ use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Foundation\CachesRoutes;
 use Illuminate\Support\Env;
 use RuntimeException;
-use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Updates the package, then, in a new process so that the new code does it, the engine binary,
@@ -23,6 +23,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 final class UpdateCommand extends Command
 {
+    use RunsPrograms;
+
     protected $signature = 'astrolab:update
         {--yes : Do not ask}
         {--dry-run : Show what would be done and change nothing}
@@ -30,8 +32,6 @@ final class UpdateCommand extends Command
         {--recache : Internal: cache the configuration again at the end}';
 
     protected $description = 'Update Astrolab: the package, the engine binary and the configuration.';
-
-    private Host $host;
 
     public function handle(Host $host): int
     {
@@ -280,7 +280,7 @@ final class UpdateCommand extends Command
             $original = (string) Files::read($file);
             $backup = $this->backUp($file, $original, $before);
             if ($backup !== null && Files::replace($file, $config->code)) {
-                $changed[] = 'config/astrolab.php: '.implode(', ', $config->added).' (the old file: '.basename($backup).')';
+                $changed[] = 'config/astrolab.php: '.implode(', ', $config->added).' (the old file: '.(str_starts_with($backup, $this->laravel->basePath().'/') ? substr($backup, strlen($this->laravel->basePath()) + 1) : $backup).')';
             } else {
                 $failed = true;
                 $backup = null;
@@ -373,9 +373,13 @@ final class UpdateCommand extends Command
         );
     }
 
-    /** Never writes over a backup that holds something else. */
+    /** Never writes over a backup that holds something else. Kept in storage/astrolab, which git leaves out. */
     private function backUp(string $file, string $contents, string $version): ?string
     {
+        $dir = $this->laravel->storagePath('astrolab/backups');
+        if (is_dir($dir) || Quiet::call(static fn () => mkdir($dir, 0750, true)) === true) {
+            $file = $dir.'/'.basename($file);
+        }
         for ($n = 1; $n < 100; $n++) {
             $backup = $file.'.bak-'.$version.($n === 1 ? '' : '.'.$n);
             if (Files::read($backup) === $contents) {
@@ -392,43 +396,5 @@ final class UpdateCommand extends Command
     private function configFile(): string
     {
         return $this->laravel->configPath('astrolab.php');
-    }
-
-    /** @return list<string> */
-    private function composer(): array
-    {
-        $phar = $this->laravel->basePath('composer.phar');
-
-        return [...(is_file($phar) ? [PHP_BINARY, $phar] : ['composer']), '--working-dir='.$this->laravel->basePath(), '--no-interaction'];
-    }
-
-    /**
-     * Another process of this application, so that it reads the files as they now are. What it
-     * prints is shown.
-     *
-     * @param  list<string>  $arguments
-     */
-    private function artisanCommand(array $arguments): int
-    {
-        $environment = $this->hasOption('env') ? $this->option('env') : null;
-        [$exit, $stdout, $errors] = $this->host->run([
-            PHP_BINARY, $this->laravel->basePath('artisan'), ...$arguments,
-            '--no-interaction',
-            ...(is_string($environment) && $environment !== '' ? ['--env='.$environment] : []),
-            ...($this->output->isDecorated() ? ['--ansi'] : []),
-        ]);
-        $this->raw($stdout);
-        if ($exit !== 0) {
-            $this->raw($errors);
-        }
-
-        return $exit;
-    }
-
-    private function raw(string $text): void
-    {
-        if ($text !== '') {
-            $this->output->write(rtrim($text)."\n", false, OutputInterface::OUTPUT_RAW);
-        }
     }
 }

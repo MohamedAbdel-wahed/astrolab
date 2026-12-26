@@ -39,6 +39,14 @@ final class FakeHost extends Host
 
     public ?string $loadError = null;
 
+    /** @var array<string, string> what getfacl prints, by path */
+    public array $access = [];
+
+    /** What `$look` saw when composer removed the package. */
+    public mixed $atRemoval = null;
+
+    public ?\Closure $look = null;
+
     public function __construct(public string $release, public string $package) {}
 
     public function installedVersion(): ?string
@@ -87,6 +95,19 @@ final class FakeHost extends Host
 
             return [0, '', ''];
         }
+        if ($command[0] === 'getfacl') {
+            return [0, $this->access[end($command)] ?? '', ''];
+        }
+        if (in_array('remove', $command, true)) {
+            if ($this->requireError !== null) {
+                file_put_contents(base_path('composer.lock'), 'half done');
+
+                return [2, '', $this->requireError];
+            }
+            $this->atRemoval = ($this->look)();
+
+            return [0, '', ''];
+        }
         if (in_array('install', $command, true)) {
             return [0, '', ''];
         }
@@ -127,7 +148,7 @@ final class FakeHost extends Host
         if ($name === 'astrolab:doctor') {
             return [$this->doctorStatus, "doctor ran\n", ''];
         }
-        if (in_array($name, ['config:clear', 'config:cache', 'route:cache'], true)) {
+        if (in_array($name, ['config:clear', 'config:cache', 'route:clear', 'route:cache', 'view:clear'], true)) {
             return [0, '', ''];
         }
         if ($name === 'astrolab:install' && $this->loadError !== null) {

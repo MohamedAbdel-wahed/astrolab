@@ -17,6 +17,7 @@ use Astrolab\Commands\MakeReportCommand;
 use Astrolab\Commands\NginxCommand;
 use Astrolab\Commands\PasswordCommand;
 use Astrolab\Commands\PruneCommand;
+use Astrolab\Commands\UninstallCommand;
 use Astrolab\Commands\UpdateCommand;
 use Astrolab\Contracts\AstrolabClient;
 use Astrolab\Http\FlushAstrolabEvents;
@@ -105,6 +106,7 @@ final class AstrolabServiceProvider extends ServiceProvider
                 DoctorCommand::class,
                 NginxCommand::class,
                 PasswordCommand::class,
+                UninstallCommand::class,
                 UpdateCommand::class,
             ]);
         }

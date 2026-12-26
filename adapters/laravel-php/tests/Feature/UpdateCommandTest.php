@@ -309,14 +309,16 @@ it('puts the old config back when the application does not load the new one', fu
 it('backs up the old config, once, and never over another backup', function () {
     copy(dirname(__DIR__).'/Fixtures/configs/v0.1.0.php', $this->config);
     $before = file_get_contents($this->config);
-    file_put_contents($this->config.'.bak-0.2.0', 'an earlier one');
+    mkdir($this->root.'/storage/astrolab/backups');
+    file_put_contents($this->root.'/storage/astrolab/backups/astrolab.php.bak-0.2.0', 'an earlier one');
 
     ($this->update)(['--yes' => true]);
 
-    expect(file_get_contents($this->config.'.bak-0.2.0'))->toBe('an earlier one')
-        ->and(file_get_contents($this->config.'.bak-0.2.0.2'))->toBe($before)
+    expect(file_get_contents($this->root.'/storage/astrolab/backups/astrolab.php.bak-0.2.0'))->toBe('an earlier one')
+        ->and(file_get_contents($this->root.'/storage/astrolab/backups/astrolab.php.bak-0.2.0.2'))->toBe($before)
         ->and(file_get_contents($this->config))->not->toBe($before)
-        ->and(glob($this->config.'.*'))->toHaveCount(2);
+        ->and(glob($this->config.'.*'))->toBe([])
+        ->and(glob($this->root.'/storage/astrolab/backups/*'))->toHaveCount(2);
 });
 
 it('runs astrolab:install where the dashboard provider is missing, and not otherwise', function () {

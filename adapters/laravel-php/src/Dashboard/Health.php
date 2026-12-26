@@ -23,7 +23,7 @@ final class Health
     public function groups(): array
     {
         $checks = [];
-        foreach ((new Doctor($this->settings, $this->reports, $this->schedule, public_path()))->run() as $check) {
+        foreach ((new Doctor($this->settings, $this->reports, $this->schedule, public_path(), dailyLogs: Doctor::dailyLogs((array) config('logging'))))->run() as $check) {
             array_push($checks, ...($check->name === 'engine doctor' ? self::split($check) : [$check]));
         }
 

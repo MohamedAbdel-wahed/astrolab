@@ -21,13 +21,32 @@ use Illuminate\Console\Scheduling\Schedule;
  */
 final class Doctor
 {
+    /** Bytes of one log. Longer searches of it start to take seconds. */
+    private const BIG = 500_000_000;
+
     public function __construct(
         private readonly Settings $settings,
         private readonly ReportRegistry $reports,
         private readonly ?Schedule $schedule = null,
         private readonly ?string $publicPath = null,
         private readonly bool $console = PHP_SAPI === 'cli',
+        private readonly string $dailyLogs = '',
     ) {}
+
+    /**
+     * What makes Laravel write a file for each day and delete the old ones, from its logging settings.
+     *
+     * @param  array<array-key, mixed>  $logging
+     */
+    public static function dailyLogs(array $logging): string
+    {
+        $default = $logging['default'] ?? null;
+        $channels = $default === 'stack' ? (array) ($logging['channels']['stack']['channels'] ?? []) : [$default];
+
+        return in_array('daily', $channels, true)
+            ? 'It is from before there was a file for each day'
+            : ($default === 'stack' ? 'LOG_STACK' : 'LOG_CHANNEL').'=daily';
+    }
 
     /**
      * @return list<Check>
@@ -95,9 +114,10 @@ final class Doctor
         }
 
         $signature = $this->settings->get('engine.signature');
-        $checks[] = is_string($signature) && $signature !== ''
-            ? new Check(Check::WARN, 'engine signature', 'configured, but cosign/minisign verification is performed by the installer and by `astrolab doctor`, not by PHP')
-            : new Check(Check::WARN, 'engine signature', 'astrolab.engine.signature is not set');
+        if (is_string($signature) && $signature !== '') {
+            // No release is signed yet, so one that is not set is nothing to tell.
+            $checks[] = new Check(Check::WARN, 'engine signature', 'configured, but Astrolab does not check it: use cosign or minisign');
+        }
 
         return $checks;
     }
@@ -189,7 +209,7 @@ final class Doctor
         if (! file_exists($path)) {
             return [$mode === 'daemon'
                 ? new Check(Check::FAIL, 'daemon socket', 'engine.mode = daemon but the socket does not exist')
-                : new Check(Check::WARN, 'daemon socket', 'not present; mode = auto will use the CLI')];
+                : new Check(Check::PASS, 'daemon socket', 'no daemon runs, which is fine: the engine is started when it is needed')];
         }
 
         $checks = [];
@@ -244,13 +264,13 @@ final class Doctor
             }
 
             // 4b: ownership, writability, hard links. Warnings: legitimate tools create them.
-            $perms = fileperms($dir);
-            $owner = function_exists('posix_geteuid') ? fileowner($dir) === posix_geteuid() : true;
-            if (! $owner || ($perms & 0022) !== 0) {
-                $checks[] = new Check(Check::WARN, $label.' permissions', 'base_dir is not owned by the app user or is group/other-writable');
+            // Another owner, or a group that may write, is how Laravel's own storage/logs is set up on most servers.
+            if ((fileperms($dir) & 0002) !== 0) {
+                $checks[] = new Check(Check::WARN, $label.' permissions', 'any user of the server may write in base_dir');
             }
             $links = 0;
             $closed = [];
+            $big = [];
             foreach (new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS) as $i => $file) {
                 if ($i >= 10_000) {
                     break;
@@ -262,6 +282,13 @@ final class Doctor
                 if (fnmatch((string) ($source['glob'] ?? '*'), $file->getFilename()) && ! preg_match('/\.(gz|bz2|xz|zst)$/D', $file->getFilename()) && $file->isFile() && ! $file->isReadable()) {
                     $closed[] = $file->getPathname();
                 }
+                // A file for each day is closed by its date; this one only grows.
+                if (($source['parser'] ?? null) === 'laravel' && $stat !== false && $stat['size'] >= self::BIG && preg_match('/^[\w-]+\.log$/D', $file->getFilename()) === 1 && preg_match('/\d{4}-\d\d-\d\d/', $file->getFilename()) !== 1) {
+                    $big[] = [$file->getPathname(), $stat['size']];
+                }
+            }
+            foreach ($big as [$path, $size]) {
+                $checks[] = new Check(Check::WARN, $label.' size', sprintf('%s is %.1f GB. %s', $path, $size / 1_000_000_000, $this->dailyLogs));
             }
             $checks[] = $closed === []
                 ? new Check(Check::PASS, $label, 'base_dir readable')
@@ -360,7 +387,7 @@ final class Doctor
         }
 
         $checks = [$map === []
-            ? new Check(Check::WARN, 'reports', 'none discovered in '.$this->settings->get('reports.path', 'app/Reports'))
+            ? new Check(Check::PASS, 'reports', 'none yet; php artisan astrolab:make-report makes the first')
             : new Check(Check::PASS, 'reports', implode(', ', array_keys($map)))];
 
         foreach ($this->reports->skipped() as $skipped) {
@@ -422,6 +449,8 @@ final class Doctor
         $text = trim($stdout);
         [$text, $failures] = $this->withoutWhatIsMeant($text);
         $exit = $failures === 0 ? 0 : $exit;
+        // Said by every installation, with nothing to do about it; its last line counted them.
+        $text = trim((string) preg_replace('/^(?:\[WARN\] \S+ +(?:engine\.signature is not set|no daemon socket exists).*|\d+ failed, \d+ warnings)(?:\R|\z)/m', '', $text));
 
         return [new Check($exit === 0 ? Check::PASS : Check::FAIL, 'engine doctor', $text === '' ? 'exit '.$exit : $text)];
     }

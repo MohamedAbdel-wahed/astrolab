@@ -24,6 +24,11 @@ final class Marks
 
     public function __construct(private readonly string $path) {}
 
+    public function file(): string
+    {
+        return $this->path;
+    }
+
     /**
      * @param  array<string, mixed>  $entry
      * @param  mixed  $at  Its time, or that of the latest of a group.

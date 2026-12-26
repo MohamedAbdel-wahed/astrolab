@@ -79,6 +79,7 @@ final class Advice
 
             $check->name === 'daemon socket', $check->name === 'socket mode', $check->name === 'socket owner', $check->name === 'daemon ping', $is('/^(engine\.mode is daemon|engine\.socket exists|socket |daemon answered)/') => $make('daemon', 'The engine that should be running does not answer', 'It has to run as the same user as PHP. Its socket: '.$this->short($this->settings->socket()).'.', [['Start it, or restart it in your process manager:', 'php artisan astrolab:daemon']]),
 
+            str_ends_with($check->name, ' size') => $this->big($check),
             $is('/ Run: /') => $this->closed($check),
             preg_match('/^source (.+) hard links$/', $check->name, $m) === 1, preg_match('/^(\S+?)\/.*link count is/', $said, $m) === 1 => $make('links '.$m[1], 'Some files in “'.$this->label($m[1]).'” have a second name', 'They are hard links, so Astrolab may be reading a file that belongs somewhere else. If you or your backup tool made them, nothing is wrong.', [['See which:', 'find '.$this->folder($m[1]).' -type f -links +1']]),
             preg_match('/^(\S+): directory is group- or other-writable \(mode (\d+)\)/', $said, $m) === 1 => (octdec($m[2]) & 0002) === 0 ? null : $make('open '.$m[1], 'Any user of the server can change “'.$this->label($m[1]).'”', 'They could add false entries or remove real ones.', [['Allow only its owner and group:', 'chmod o-w '.$this->folder($m[1])]]),
@@ -90,7 +91,6 @@ final class Advice
 
             $check->name === 'hash key', $is('/^ip_strategy is hash|shorter than 32 bytes/') => $make('hash key', 'The key that hides IP addresses is missing or too short', 'Without a good key, a hidden address can be worked out again.', [['Make one:', 'php -r "echo bin2hex(random_bytes(32));"'], ['Put it in .env:', $this->settings->get('ingest.privacy.hash_key_env', 'ASTROLAB_HASH_KEY').'=the key']]),
 
-            $check->name === 'reports' && $check->status === Check::WARN => $make('reports', 'No reports yet', 'The Reports page shows every class in '.$this->settings->get('reports.path', 'app/Reports').'.', [['Make the first one:', 'php artisan astrolab:make-report NewUsers']]),
             $check->name === 'reports' => $make('reports', 'Two reports have the same name', $said, [['Rename one of the classes.', null]]),
             $check->name === 'reports skipped' => $make('skipped '.$said, 'A report is left out', $said, []),
             str_starts_with($check->name, 'schedule') => $make('schedule', 'Old events are not tidied up', 'It is switched on in config/astrolab.php, but Laravel’s scheduler does not have it.', [['See what the scheduler has:', 'php artisan schedule:list']]),
@@ -110,6 +110,17 @@ final class Advice
                 ['If you did not, get the published one again. It says which line to put in .env:', 'rm '.$file.' && '.self::UPDATE],
             ])
             : new Problem($check->status, 'checksum', 'Nobody would notice if the engine were replaced', 'With its checksum in .env, Astrolab warns you when the file changes.', [['Add this line to .env:', $line]]);
+    }
+
+    private function big(Check $check): Problem
+    {
+        preg_match('/^(.+) is ([\d.]+ GB)\. (.*)$/D', $check->message, $m);
+        [, $path, $size, $fix] = $m + ['', '', '', ''];
+        $delete = ['Delete the old file once you no longer need what is in it:', 'rm '.$this->short($path)];
+
+        return new Problem($check->status, $check->name, 'Your Laravel log is very big', basename($path).' is '.$size.'. It fills the disk and takes long to search.', str_contains($fix, '=')
+            ? [['Make a new file each day and keep 14 days. Put this in .env:', $fix."\nLOG_DAILY_DAYS=14"], ['If your site caches its settings, load the new ones:', 'php artisan config:cache'], $delete]
+            : [$delete]);
     }
 
     /** Doctor already names the file and the command that opens it. */

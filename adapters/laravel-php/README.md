@@ -72,7 +72,7 @@ It does this:
    differs, checks it against the release's `SHA256SUMS`, and replaces the old one. It changes
    `ASTROLAB_BINARY_SHA256` in `.env` only if it holds the old binary's checksum; else it prints the line.
 3. Adds settings that are new to your `config/astrolab.php`, keeping your values, comments and order.
-   The old file is kept as `config/astrolab.php.bak-<old version>`. What it cannot place safely it
+   The old file is kept in `storage/astrolab/backups`. What it cannot place safely it
    prints. It does not add to `sources`.
 4. Clears Laravel's compiled views, writes `astrolab.toml` again and runs `astrolab:doctor`.
 
@@ -85,6 +85,22 @@ run is interrupted, run it again.
 
 0.2.0 and older do not have the command. Run `composer require
 mohamedabdel-wahed/laravel-astrolab` once, which gets the newest version, then `php artisan astrolab:update`.
+
+## Uninstalling
+
+```bash
+php artisan astrolab:uninstall            # shows what it will remove and asks
+php artisan astrolab:uninstall --dry-run  # only look
+```
+
+Do not start with `composer remove`: `app/Providers/AstrolabServiceProvider.php` needs the package, so every page would
+fail. The command takes that file and its line in `bootstrap/providers.php` out first, then the package, then
+`config/astrolab.php`, the engine in `storage/astrolab`, and the `ASTROLAB_` lines in `.env`. If Composer fails, everything is put back.
+
+- If your own code uses Astrolab, such as `Astrolab::track()` or a report, it lists the lines and changes nothing: take them out first.
+- Recorded events and done marks stay, unless you say yes to the second question (or pass `--data`). Nothing brings them back.
+- Your logs are not touched. If you let the website read nginx's log with `--user`, it prints how to take that back.
+- Stop a running `astrolab:daemon` yourself.
 
 ## Configuration and the engine binary
 
@@ -188,7 +204,8 @@ On many Ubuntu and Debian servers PHP runs as `www-data`, which may read the fil
 makes in its folder. It shows what it will run as root, and asks first. Do not add
 the user to the group `adm`: it may read nearly every log of the server. nginx's access log is for reports; these pages do not list it.
 
-The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read.
+The Health page (and `astrolab:doctor`, for the user that runs it) names a file that cannot be read, and a Laravel log
+above 500 MB, with the lines for `.env` that start a new file each day.
 If the server has several sites, give each its own `error_log`: one shared file shows the errors of all.
 
 The Overview, log and Health pages work without JavaScript. The charts, the results on the Reports page, and the warning
@@ -469,6 +486,7 @@ paths elsewhere, keep them out of git yourself.
 | --- | --- |
 | `astrolab:install` `[--force] [--no-publish] [--engine-config]` | Publish config and the dashboard's provider, create storage, write `astrolab.toml`, check the binary |
 | `astrolab:update` `[--yes] [--dry-run]` | Update the package, the engine and the configuration ([above](#updating)) |
+| `astrolab:uninstall` `[--yes] [--data] [--dry-run]` | Take Astrolab out of the application ([above](#uninstalling)) |
 | `astrolab:password` `[--remove]` | Choose the password that opens the dashboard |
 | `astrolab:make-report Name` `[--force]` | Create a report class |
 | `astrolab:daemon` | Run the engine daemon in the foreground |
