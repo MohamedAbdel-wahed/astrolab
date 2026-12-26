@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Astrolab\Commands;
 
 use Astrolab\Dashboard\Marks;
+use Astrolab\Support\Access;
 use Astrolab\Support\Settings;
 use Astrolab\Update\Env;
 use Astrolab\Update\Files;
@@ -124,7 +125,7 @@ final class UninstallCommand extends Command
         $recache = $this->laravel instanceof CachesConfiguration && $this->laravel->configurationIsCached();
         $reroute = $this->laravel instanceof CachesRoutes && $this->laravel->routesAreCached();
         // From here on the package's files may be gone: nothing of it is loaded for the first time below.
-        class_exists(Env::class);
+        array_map(class_exists(...), [Env::class, Access::class]);
         if (! $this->removePackage($provider, $changes, $dev, $recache, $reroute)) {
             return self::FAILURE;
         }
@@ -144,7 +145,7 @@ final class UninstallCommand extends Command
                 if (! $left->isOurs($path)) {
                     $failed[] = $short($path).': you chose this folder, so look what else is in it before you delete it';
                 } elseif (! Leftovers::remove($path)) {
-                    $failed[] = $short($path).' belongs to the user the website runs as: sudo rm -r '.escapeshellarg($short($path));
+                    $failed[] = $short($path).' belongs to the user the website runs as: sudo rm -r '.Access::word($short($path));
                 }
             }
             $left->removeEngine();

@@ -64,7 +64,7 @@ final class Access
     {
         $account = function_exists('posix_getpwuid') ? posix_getpwuid(posix_geteuid()) : false;
         $user = is_array($account) ? $account['name'] : 'PHP_USER';
-        $word = static fn (string $path): string => preg_match('#^[\w./@%+:,-]+$#D', $path) === 1 ? $path : "'".str_replace("'", "'\\''", $path)."'";
+        $word = self::word(...);
         $named = count($files) > self::LISTED && $common !== null ? $word($common).'*' : implode(' ', array_map($word, $files));
         $dir = $word(dirname($files[0]));
 
@@ -75,5 +75,11 @@ final class Access
             // For what is made there later: rotation makes a new file, which has none of the old one's permissions.
             'keep' => "sudo setfacl -d -m u:$user:r $dir",
         ];
+    }
+
+    /** A path as it is typed in a terminal. */
+    public static function word(string $path): string
+    {
+        return preg_match('#^[\w./@%+:,-]+$#D', $path) === 1 ? $path : "'".str_replace("'", "'\\''", $path)."'";
     }
 }

@@ -103,7 +103,7 @@ it('finishes although the website’s data may not be deleted, and says how to',
     chmod($this->root.'/storage/app/astrolab/events', 0);
     [$status, $out] = ($this->uninstall)(['--yes' => true, '--data' => true]);
     chmod($this->root.'/storage/app/astrolab/events', 0750);
-    expect($status)->toBe(0)->and($out)->toContain('Astrolab is removed', "sudo rm -r 'storage/app/astrolab'")
+    expect($status)->toBe(0)->and($out)->toContain('Astrolab is removed', "sudo rm -r storage/app/astrolab")
         ->and(file_exists($this->root.'/config/astrolab.php'))->toBeFalse()
         ->and(is_dir($this->root.'/storage/astrolab'))->toBeFalse()
         ->and(file_get_contents($this->root.'/.env'))->not->toContain('ASTROLAB_B');
